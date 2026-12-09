@@ -197,17 +197,17 @@
   {
     "release": "v1.11.3",
     "name": "CloakFrame-Linux-x86_64.AppImage",
-    "downloads": 3
-  },
-  {
-    "release": "v1.11.3",
-    "name": "CloakFrame-macOS-arm64.dmg",
     "downloads": 4
   },
   {
     "release": "v1.11.3",
+    "name": "CloakFrame-macOS-arm64.dmg",
+    "downloads": 5
+  },
+  {
+    "release": "v1.11.3",
     "name": "CloakFrame-Windows-x64-Setup.exe",
-    "downloads": 6
+    "downloads": 7
   },
   {
     "release": "v1.12.0",
@@ -222,32 +222,32 @@
   {
     "release": "v1.12.0",
     "name": "CloakFrame-1.12.0-Linux-x86_64.AppImage",
-    "downloads": 4
+    "downloads": 5
   },
   {
     "release": "v1.12.0",
     "name": "CloakFrame-1.12.0-macOS-arm64.dmg",
-    "downloads": 3
+    "downloads": 4
   },
   {
     "release": "v1.12.0",
     "name": "CloakFrame-1.12.0-Windows-x64-Setup.exe",
-    "downloads": 4
+    "downloads": 5
   },
   {
     "release": "v1.12.1",
     "name": "CloakFrame-1.12.1-Linux-x86_64.AppImage",
-    "downloads": 52
+    "downloads": 53
   },
   {
     "release": "v1.12.1",
     "name": "CloakFrame-1.12.1-macOS-arm64.dmg",
-    "downloads": 17
+    "downloads": 18
   },
   {
     "release": "v1.12.1",
     "name": "CloakFrame-1.12.1-Windows-x64-Setup.exe",
-    "downloads": 37
+    "downloads": 38
   },
   {
     "release": "v1.2.0",
