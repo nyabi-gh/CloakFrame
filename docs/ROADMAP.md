@@ -93,9 +93,6 @@ close it. Check the caller and the full scope before recording a change of state
 - **Japanese translations.** Messages under `## needs review` in
   `crates/cloakframe-app/assets/i18n/ja.ftl` are machine drafts that need a Japanese
   reviewer.
-- **Release documents.** Rewrite the README for CloakFrame 2 and write the CHANGELOG from
-  [CHANGES_FROM_1.12.md](CHANGES_FROM_1.12.md), with the note that 1.x users install 2
-  as a new app.
 
 ## After stable (M9)
 

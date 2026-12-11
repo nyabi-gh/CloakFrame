@@ -4,6 +4,72 @@ What changed in each CloakFrame release, written for the people using it. A vers
 
 ## Unreleased
 
+CloakFrame 2 is a full rewrite in Rust. See [docs/CHANGES_FROM_1.12.md](docs/CHANGES_FROM_1.12.md)
+for the complete technical list of behavioral changes from 1.12.1.
+
+### Coming from 1.x
+
+- CloakFrame 1.x does not auto-update to 2.0 — install CloakFrame 2 as a new app. It sits beside
+  1.12.1 with its own settings and data folder (`%LocalAppData%\CloakFrameData` on Windows) while
+  automatically reusing detection models 1.12.1 already downloaded.
+
+### Highlights
+
+- **Small-face tile detection:** photos and videos now run overlapping 640 px tiles in addition to
+  the whole view by default, finding small faces that 1.12.1 missed while filtering magnified
+  texture false positives against coarser views.
+- **Saved post-run review sessions:** photos and videos waiting for review are stored in sessions
+  (detections, track summaries, and decisions — never source pixels), so you can close the app and
+  resume reviewing later without re-analyzing.
+- **Redesigned desktop interface:** 3-pane layout with a live sample preview, centered Settings
+  dialog (General, Detection, Output, Detection models), 8-point resize handles, `Cmd/Ctrl+Enter`
+  approval, bidirectional `F6` pane switching, and confirmation guards before leaving unsaved edits
+  or active renders.
+- **Custom image masking everywhere:** mask photos and videos with your own PNG, JPEG, WebP, BMP,
+  or TIFF image (with EXIF orientation, ICC conversion to sRGB, premultiplied downscaling, and
+  live sample/editor previews).
+- **Linux GPU acceleration:** optional NVIDIA CUDA GPU pack in Settings (or `cloakframe-cli
+  gpu-pack fetch --accept-terms`).
+- **Headless CLI:** `cloakframe-cli` supports batch runs, scripted review decisions, model/GPU-pack
+  management, and matching masking, sensitivity, shape, coverage, and audio flags.
+
+### Photos and masking
+
+- **Default masking method:** solid fill is now the default; blur always uses soft edges; mosaic
+  strength is now cell count along the short side (4–12, displayed 1–9 in the UI) so every setting
+  visibly changes large faces.
+- **Color management (D2):** preserves sRGB, Display P3, and Adobe RGB ICC profiles (embedding
+  standard profiles and accurate EXIF `ColorSpace`), converts other profiles to sRGB, and reads
+  BMP V5 embedded profiles.
+- **Encoding and safety (D6, D9):** JPEG writes q92 with source chroma subsampling (swapping 4:2:2
+  axes after 90°/270° EXIF rotation); lossy WebP writes q90; raw-byte source copying is removed.
+  CMYK and JPEG-compressed TIFFs are refused instead of decoded with wrong colors.
+- **Hardening:** guards against WebP `ICCP` preallocation bombs, reserves `MemoryBudget` before
+  reading source bytes, rejects out-of-bounds manual photo areas, and preserves output folder ACLs
+  and umask without copying originals into system temp directories (D4, D12).
+
+### Video and tracking
+
+- **Timeline and output verification (D1, P-3, P-4, P-5):** analyzes every frame of VFR videos
+  without dropping frames, preserves source color matrix/range tags, duplicates edge rows/columns
+  on odd dimensions instead of cropping, trims re-encoded audio accurately, and fully decodes
+  encoded outputs before publishing.
+- **Tracking and scene cuts (P-2, P-6):** 2-second reconnection, interpolation, and scene-cut
+  boundary windows with extended constant-velocity reconnection (up to 6× box side) for steadily
+  moving subjects; optimal Hungarian matching; smoothing never shrinks interpolated boxes;
+  multi-frame fading flashes no longer trigger false cuts; fixed video-coordinate mosaic grids per
+  track resist multi-frame reconstruction on still faces.
+- **Source-built FFmpeg:** bundles FFmpeg 9.0.2 built from source with only the codecs CloakFrame
+  uses, accompanied by its GPL source archive.
+
+### Privacy, security, and updates
+
+- Release builds disable OS crash dumps, verify every pinned model by SHA-256 on load, restrict
+  model downloads to GitHub allowlisted HTTPS hosts, and check cancellation after `sync_all` before
+  publishing.
+- Signed updates (Ed25519) read from this repository's `updates` feed and store Linux update caches
+  under `$XDG_CACHE_HOME/cloakframe/updates` rather than `/var/tmp`.
+
 ## 1.12.1
 
 ### Fixed
