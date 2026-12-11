@@ -453,6 +453,15 @@ impl SessionLock {
     }
 }
 
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        // On Unix, a concurrent fork-before-exec (such as spawning FFmpeg) duplicates open
+        // descriptors until execve closes O_CLOEXEC handles, so close() alone would leave flock
+        // held. Unlocking releases the shared open file description immediately.
+        let _ = self._file.unlock();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,6 +470,18 @@ mod tests {
     use cloakframe_core::detection::ModelId;
     use cloakframe_core::geometry::Rect;
     use cloakframe_core::review::{Digest, ReviewKey};
+
+    #[test]
+    fn dropping_a_lock_releases_it_even_if_a_duplicate_handle_is_still_open() {
+        let dir = TestDir::new();
+        let store = SessionStore::new(dir.path());
+        let id = SessionId::generate();
+        let lock = store.lock(&id).unwrap();
+        let duplicate = lock._file.try_clone().unwrap();
+        drop(lock);
+        assert!(store.lock(&id).is_ok());
+        drop(duplicate);
+    }
 
     fn session(dir: &TestDir) -> Session {
         let input = dir.write("in/photo.jpg");
