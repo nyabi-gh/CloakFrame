@@ -227,3 +227,11 @@ main `47210be`에서 브랜치를 만들어 Windows 11 Pro에서 확인하고, �
 - **고친 것:** `app_dirs`의 Windows 데이터 폴더, `legacy` 문서·시험(같은 폴더는 이제 macOS뿐), CI `tools/ci/app_window.ps1`의 `settings.toml` 경로. Windows 2.0은 공개된 적이 없어 옛 위치의 데이터는 옮기지 않는다.
 - **시험:** `app_dirs` `windows_keeps_data_outside_both_installations`(데이터 폴더가 두 설치 폴더 밖이고 `CloakFrameData`)가 고치기 전에 실패하고 고친 뒤 통과한다. `packId` 자체는 M7 설치본 workflow가 생기면 그 완료 기준(1.12.1이 설치된 컴퓨터에 설치·제거)에서 확인한다.
 - 확인 뒤 1.12.1 제거로 이 PC의 상태는 처음과 같고, 복사 확인에 만든 두 폴더도 지웠다.
+
+## 후속 낮음·문서 항목 처리(2026-12-11, `be3d0f5`–`74fbdef`)
+
+- **앱(`be3d0f5`, `ec5a003`):** 영상 M 미리보기 세대 매칭, 일시정지 텍스처 8,192 px 캡, 디코드 실패 무한 재요청 중단, `progress.rs` O(N) 최적화, 스레드 패닉 채널 단절 처리, 사진 타일 LRU 캐시, 렌더 중 검토 이탈 시 취소·완료 대기, 키 자동 반복 차단, 드래그 중 제스처 정리, Windows `ShellExecuteW`, 미사용 번역 키 정리, 릴리스 빌드 크래시 덤프 차단을 모두 반영했다.
+- **engine·CLI(`be3d0f5`, `92267f2`, `5615ea0`, `707010d`, `16e23fb`):** 세션 폴더 fsync 경고 전환, 서브커맨드별 CLI 인자 검증, WebP `ICCP` 할당 전 검증, 2단계 `MemoryBudget` 원본 읽기 및 오버레이 작업 버퍼 반영, 90° 회전 4:2:2 JPEG 크로마 축 보정, `sync_all` 중 취소 중단, `process_ordered` 선두 대기 해소, CoreML 캐시 폴더 생성 실패 시 무캐시 폴백을 완료했다.
+- **core(`707010d`):** 길이 정보 없는 단일 프레임 WebM 출력 프레임 1개 보장, 사용자 이미지 오버레이 크롭 전용 premultiply, 이미지 밖 수동 사진 영역 거부(`EditError::AreaOutside`)를 반영했다.
+- **문서(`74fbdef`):** `README.md`, `CHANGELOG.md`, `docs/PREVIEW_NOTES.md`, `docs/ROADMAP.md`를 CloakFrame 2 기준으로 현행화했다.
+- **upstream 대기:** `winit`이 `applicationShouldTerminate:`를 노출하지 않는 macOS Dock Quit 제약은 [ROADMAP](ROADMAP.md#waiting-on-upstream)으로 옮겼다.

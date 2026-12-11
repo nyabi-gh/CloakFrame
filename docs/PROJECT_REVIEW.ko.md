@@ -1,12 +1,13 @@
 # CloakFrame 2 프로젝트 종합 분석 및 검토 보고서
 
 - **작성일**: 2026-12-11
-- **분석 대상**: `main` 브랜치 `HEAD` (`b9c8ca8`, 워크스페이스 버전 `2.0.0-preview.4`)
-- **사전 검증 결과**:
+- **최초 분석 기준**: `main` 브랜치 `b9c8ca8` (워크스페이스 버전 `2.0.0-preview.4`)
+- **최종 현행화 기준**: `main` 브랜치 `74fbdef` (후속 회귀 수정·하드닝·영상 감지/추적·`CustomImage` 통합·UI 모듈 분할·2.0 문서 개정 전수 반영)
+- **검증 결과**:
   - `cargo fmt --check`: 통과
   - `cargo clippy --workspace --all-targets -- -D warnings`: 경고 0건 통과 (`--all-features`는 로컬 Windows 환경에 `nasm`이 없어 `turbojpeg-sys`의 `require-simd` 빌드 단계에서 중단)
-  - `cargo test --workspace --locked`: 외부 시험 자산·FFmpeg·ORT·FAT32 환경변수(`CLOAKFRAME_*`)를 요구하는 시험을 제외한 단위·통합·UI 시험 전수 통과 (`cloakframe-core` 103개, `cloakframe-engine` 단위·파이프라인 270+개, `cloakframe-app` 85개 등)
-  - 전체 3개 크레이트(`cloakframe-core`, `cloakframe-engine`, `cloakframe-app`), 최신 UI/UX 전면 개편 커밋(`b9c8ca8`), 다국어 리소스(`.ftl`), CI/CD 워크플로, 패키징 스크립트, 매니페스트 및 프로젝트 문서 전수 대조
+  - `cargo test --workspace --locked`: 외부 시험 자산·FFmpeg·ORT·FAT32 환경변수(`CLOAKFRAME_*`)를 요구하는 시험을 제외한 단위·통합·UI 시험 전수 통과 (`cloakframe-core` 113개, `cloakframe-engine` 단위·파이프라인 270+개, `cloakframe-app` 단위 64개·UI 37개 등)
+  - GitHub Actions `CI`(Ubuntu/Windows/macOS + `cargo-deny`), `Benchmark`, `Video benchmark` (`tiles-on: 852`, `tiles-off: 5,322`) 통과 확인
 
 ---
 
@@ -24,7 +25,7 @@
 
 ## 2. 현재 진행 상황
 
-[재작성 계획](RUST_PORT_PLAN.md) 기준 **M0~M6 완료**, **M7 상당 부분 완료(~75%)**, **M8 착수 초입** 상태입니다.
+[재작성 계획](RUST_PORT_PLAN.md) 기준 **M0~M6 완료**, **M7 상당 부분 완료(~75%)**, **M8 로컬 개발·하드닝·문서 완료(외부 실기기 비교·원어민 검수 대기)** 상태입니다.
 
 | 마일스톤 | 상태 | 핵심 달성 내역 |
 | --- | --- | --- |
@@ -36,7 +37,7 @@
 | **M5** 영상 감지·추적·검토 | 완료 | 스트리밍 양방향 추적(영상 길이와 무관한 RAM), 장면 전환(P-6), 세션 레코드, gap 해결 규칙, 저해상도 미리보기 |
 | **M6** 데스크톱 앱(GUI) | 완료 | 3단 데스크톱 UX, 사진 타일/영상 타임라인 편집기, 설정/모델/업데이트 UI, CoreML `batch=1` 최적화 |
 | **M7** 패키징·업데이트 | **진행 중 (~75%)** | Windows Velopack 설치본, Linux AppImage, 소스 빌드 FFmpeg `9.0.2-1`, Ed25519 서명 피드(`2.0.0-preview.1`~`preview.4` 배포 완료), Linux CUDA GPU 팩 구현 |
-| **M8** 검증·안정화 | **초입** | 최근 커밋 `b9c8ca8`에서 UI/UX 전면 개편(모달 표준화, 8점 리사이즈 핸들, 모자이크 슬라이더 방향 수정, `F6`/`Cmd+Enter` 단축키, 검토 이탈 확인 등) 반영 |
+| **M8** 검증·안정화 | **로컬 작업 완료** | UI/UX 전면 개편(`b9c8ca8`), 회귀·안전성 핫픽스(`be3d0f5`~`5615ea0`), 영상 감지·추적 위험 2건 해소(`4192e04`, `cd23513`), `CustomImage` 전 경로 통합(`a57be23`, `9b76ab1`), 남은 저위험 9건 해소(`707010d`, `16e23fb`), UI 모듈 분할(`79741ba`), 2.0 릴리스 문서 개정(`74fbdef`) 완료 |
 
 ---
 
@@ -63,9 +64,11 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
 
 ---
 
-## 4. 버그 및 회귀(Regression) 점검 결과
+## 4. 버그 및 회귀(Regression) 점검 결과 (`b9c8ca8` 최초 분석 기록 — A·B·C 전 항목 후속 조치 완료)
 
-### A. 높음 — 즉시 수정 권장 (최신 커밋 `b9c8ca8` 유입 회귀 포함)
+> 아래 4~8장은 `b9c8ca8` 시점의 최초 점검 기록이며, A(5건)·B(13건)·C 및 6~8장의 코드·문서 항목은 9장에 기록된 커밋(`be3d0f5`~`74fbdef`)에서 모두 조치 완료되었습니다.
+
+### A. 높음 — 즉시 수정 권장 (모두 완료: `be3d0f5`)
 
 #### 1. [회귀 · 개인정보 위험] `Cmd/Ctrl+Enter` 승인 단축키가 차단 상태에서 얼굴/트랙 마스킹을 해제함
 - **위치**: [`crates/cloakframe-app/src/editor.rs:1972-1987`](../crates/cloakframe-app/src/editor.rs), [`crates/cloakframe-app/src/video_editor.rs:656-671`](../crates/cloakframe-app/src/video_editor.rs)
@@ -149,12 +152,12 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
 | 불변식 | 평가 | 근거 및 보완점 |
 | --- | --- | --- |
 | **메타데이터 제거** | 양호 | 사진은 픽셀 재인코딩 후 allowlist EXIF만 작성(IFD1/썸네일/XMP/IPTC/MakerNote 제거, GPS 별도 동의). 영상은 `-map_metadata -1 -map_chapters -1` + P-4 검증 |
-| **게시 게이트 (P-1)** | 양호 | `PublishPermit`은 `Verified` 상태와 미해결 근거 없음(또는 명시적 내보내기)을 강제. 게시 직전 원본 identity 재확인 + no-replace rename. (`sync_all` 중 취소 경합만 경미한 틈) |
+| **게시 게이트 (P-1)** | 양호 | `PublishPermit`은 `Verified` 상태와 미해결 근거 없음(또는 명시적 내보내기)을 강제. 게시 직전 원본 identity 재확인 + no-replace rename. `sync_all` 직후 취소 확인도 `707010d`에서 보완 |
 | **업데이트 서명 (P-7)** | 양호 | `ring` Ed25519 고정 공개키 검증, 키 없는 릴리스 빌드 차단, `channel/version/file_name/sha256` 바인딩, Velopack 자동 적용 차단, Linux 패키지 경로 `~/.cache/cloakframe/updates` 격리 |
 | **모델 무결성·네트워크** | 양호 | HTTPS 전용 + OS 인증서 저장소 + 리다이렉트 홉마다 호스트 allowlist 검증 + 로드 시마다 SHA-256 검증. (Linux GPU 팩은 설치 시 아카이브 SHA-256 검증, 로드 시 크기만 확인; 스테이징 경로 고정명 충돌 가능) |
 | **FFmpeg 인자 안전성** | 양호 | `-nostdin`, `-protocol_whitelist file`/`pipe`, `file:` 입력 접두사, ISO 639 언어 코드 검증 |
 | **ORT 텔레메트리 차단** | 양호 | `ORT_DISABLE_TELEMETRY=1` 미설정 시 로드 거부 + `with_telemetry(false)` |
-| **크래시 덤프 차단** | **미구현** | 계획 5장 요구사항 미이행 (4장 A-4 참조) |
+| **크래시 덤프 차단** | 양호 | `be3d0f5`에서 릴리스 빌드 앱·CLI 모두에 Unix `RLIMIT_CORE=0` / Linux `PR_SET_DUMPABLE=0` / Windows `SetErrorMode`·`WerSetFlags` 적용 완료 |
 
 ---
 
