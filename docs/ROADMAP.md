@@ -77,9 +77,13 @@ close it. Check the caller and the full scope before recording a change of state
   in Advanced Options. The maintainer's review of the layout on 2026-11-08 (#104) turned
   Advanced Options into Settings with tabs at the sidebar's foot and moved Start to the panel's
   foot. #105 stopped editor clicks from acting on hidden boxes and on items not yet seen. #108
-  named a run waiting for review apart from the sidebar's list of waiting reviews. Still
-  open: the maintainer's look at the app, and #98, the native Settings menu item and #105's
-  clicks in the Windows app.
+  named a run waiting for review apart from the sidebar's list of waiting reviews. Follow-up
+  work (`b9c8ca8`, `be3d0f5`, `ec5a003`) standardized centered modals, raised the minimum window
+  size to 860×580, inverted the mosaic strength slider so rightward means stronger, added 8-point
+  resize handles, `Cmd/Ctrl+Enter` approve, bidirectional `F6` pane switching, unsaved/rendering
+  leave-review guards, LRU tile caching, and timeline scrollbar alignment. Still open: the
+  maintainer's look at the app, and #98, the native Settings menu item and #105's clicks in the
+  Windows app.
   Record in [M6_UX](M6_UX.md#ui-다듬기2026-11-01).
 - **Comparison with 1.12.1.** Detection quality and speed, long runs, and Windows DML on
   NVIDIA, Intel and AMD hardware.
@@ -97,13 +101,14 @@ close it. Check the caller and the full scope before recording a change of state
 - **"Image" masking method.** Core and the photo pipeline have it, but the video pipeline,
   the saved settings and sessions, and the app do not. Add them together, design first
   ([M6_UX](M6_UX.md), decision 2026-10-27).
-- **CLI options.** The CLI cannot remove audio or set the sensitivity, which the app's
-  settings can (plan 12: every flow in the UI and the CLI).
-- **EXIF fuzz target.** Plan 9.1 fuzzes the EXIF reader and the ffprobe parsers; only the
-  ffprobe targets exist ([M4_PROBE](M4_PROBE.md)).
-- **Low-severity review items.** The lists under "낮음" in [M0_M6_REVIEW](M0_M6_REVIEW.md) and
-  the open rows of 11 in [M0_M5_REVIEW](M0_M5_REVIEW.md) (all but the audio fault and the
-  preview panic, which M6 fixed).
+- **Remaining low-severity review items.** Most items under "낮음" in
+  [M0_M6_REVIEW](M0_M6_REVIEW.md) and row 11 of [M0_M5_REVIEW](M0_M5_REVIEW.md) were closed in
+  `be3d0f5`, `ec5a003`, `92267f2` and `5615ea0` (including CLI options and the EXIF fuzz
+  target). Still open: macOS Dock Quit outside Cmd+Q, WebP ICCP preallocation (`image-webp`),
+  reading source bytes before acquiring a memory permit, 90°-rotated 4:2:2 JPEG chroma axis,
+  cancel during `sync_all`, `process_ordered` head-of-line blocking, CoreML cache directory
+  fallback, single-frame WebM without duration, custom-image overlay memory estimate, and
+  out-of-bounds manual photo regions.
 - **Release documents.** Rewrite the README for CloakFrame 2 and write the CHANGELOG from
   [CHANGES_FROM_1.12.md](CHANGES_FROM_1.12.md), with the note that 1.x users install 2
   as a new app.
@@ -125,7 +130,8 @@ close it. Check the caller and the full scope before recording a change of state
 **1.x clients stay on 1.x.** CloakFrame 2 is not offered to 1.x through their updaters
 (plan 0.1), so they keep their version until the user installs 2 by hand.
 
-**Shared Velopack cache on Linux** [CF-002 in the 1.x roadmap]. Velopack keeps packages
-under `/var/tmp`, which every account can write. Another hostile local account is outside
-the threat model. Check in M7 whether Velopack still does this, and reopen if multi-user
-Linux desktops become a supported setup.
+**Shared Velopack cache on Linux** [CF-002 in the 1.x roadmap]. Velopack's default stores
+packages under `/var/tmp`, which every account can write. CloakFrame 2 overrides this to
+`$XDG_CACHE_HOME/cloakframe/updates` and verified in M7 that `/var/tmp/velopack` is not
+created ([record](M7_LINUX.md#시험github-runner-ubuntu-2404-2026-11-09)). Another hostile local
+account remains outside the threat model.

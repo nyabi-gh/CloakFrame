@@ -232,13 +232,19 @@
 
 ## 9. 권장 우선순위별 실행 로드맵
 
-### 1단계: 즉시 수정 (회귀·안전성 핫픽스 — 다음 프리뷰 전 필수) — **완료**
+### 1단계: 즉시 수정 (회귀·안전성 핫픽스 — 다음 프리뷰 전 필수) — **완료 (`be3d0f5`)**
 1. [x] `editor.rs` / `video_editor.rs`: `Cmd/Ctrl+Enter`가 일반 `Enter`(마스킹 토글)로 폴스루되지 않도록 수정 + `F6` 양방향 포커스 전환 수정(회귀 테스트 추가).
 2. [x] `app.rs`: `notices_band` 닫기 버튼 레이아웃 수정, 창 닫기 시 `has_unsaved_edits()` 확인 일관화, `take_run_messages`의 채널 단절(스레드 패닉) 처리.
 3. [x] `main.rs` / `cloakframe-cli.rs`: 릴리스 빌드 크래시 덤프 차단 구현, Windows `accelerators::TABLE` 메뉴 교체/종료 시 `0` 초기화.
 4. [x] `progress.rs`: `overall()` O(N²) → O(N) 최적화.
 5. [x] `video.rs`: 디코드 실패 프레임 무한 재요청 중단, 일시정지 프레임 텍스처 최대 크기(8,192px) 리사이즈/캡, 마스킹 요청 세대 매칭.
 6. [x] `core/mask.rs` & `engine`: `Overlay::new`/`ImageMut::new` `checked_mul`, `VideoProcessor::new`의 `CustomImage` 조기 거부, `session.rs` 폴더 `fsync` 경고 처리 및 `SystemTime` 직렬화 방어, `record.rs` 역방향 블록 길이 검증.
+
+### 후속 완료 내역 (`ec5a003`, `92267f2`, `5615ea0`, CI 수정)
+- [x] **앱 엣지 케이스·i18n·매니페스트(`ec5a003`)**: 렌더 중 검토 이탈 시 취소·완료 대기 후 락 해제, 편집기 키 반복 차단, 타임라인 스크롤바 폭 보정, `Draft::change` 제스처 정리, 사진 타일 캐시 LRU, Linux 단축키 가드 및 `app_id`/아이콘/창 크기 검증, Windows `ShellExecuteW`, 미사용 키 제거 및 3개 국어 용어 정리, `manifests/rust.toml` 동기화.
+- [x] **CLI 기능 동등성·파서 견고성(`92267f2`)**: `--method`, `--mosaic-strength`, `--sensitivity`, `--remove-audio`, `--` 구분자, 서브커맨드별 인자 검증, Unix `SIGHUP` `errno` 보존, 파이프 안전 출력, `CONTRIBUTING.md` 갱신.
+- [x] **엔진·코어 하드닝 및 EXIF fuzz 타깃(`5615ea0`)**: `SessionLock` 경로 동일성 검증 및 `.cloakframe-tmp-*.json` 정리, 폴더별 `NameRule` 충돌 판정(D10), `publish.rs` `NotFound` 무시, `Preview::seconds`/`decode::source_frame` 범위 방어, 트랙 요약 이진 검색, `PostProcessor::ended` 정리, YuNet `i64` NMS, `resize.rs` 버퍼 재사용, `beside_a_digest` 패닉 취소 가드, EXIF 패딩 크기 보정 및 `fuzz/fuzz_targets/exif_reader.rs` CI 연동.
+- [x] **CI 복구**: `serde 1.0.230`, `serde_json 1.0.157`, `url 2.5.9`, `pin-project-lite 0.2.19` 갱신 및 `zip 8.6.0` 신규 권고 4건 사유 기록(`deny.toml`), Windows `test-ffmpeg` URL을 동일 SHA-256의 GitHub 릴리스(`GyanD/codexffmpeg`)로 전환(503 해소).
 
 ### 2단계: M7 완료 (배포 체계 완성)
 1. macOS Developer ID 서명·공증 DMG + Sparkle 2.9.4 통합.
