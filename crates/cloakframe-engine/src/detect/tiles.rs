@@ -169,12 +169,14 @@ impl Finding {
     /// Whether a tile's finding stands (see the module comment).
     fn stands(&self, all: &[Finding], thresholds: &Thresholds) -> bool {
         let d = &self.detection;
+        let threshold = thresholds.of(d.kind()).score();
         self.level == 0
-            || d.score() >= thresholds.of(d.kind()).score() + SURE
+            || d.score() >= threshold + SURE
             || self.coarser_side < MIN_FOUND as f32
             || all.iter().any(|o| {
                 o.level < self.level
                     && o.detection.kind() == d.kind()
+                    && o.detection.score() >= threshold
                     && o.detection.bbox().iou(&d.bbox()) >= SAME_THING
             })
     }
@@ -267,8 +269,8 @@ pub fn merge(whole: Found, tiles: Vec<(Tile, Found)>, thresholds: &Thresholds) -
 }
 
 /// [`merge`] of views detected below the masking thresholds, as a video's are for tracking: NMS
-/// keeps what reaches `thresholds`, and a tile's finding stands on its score alone only `SURE`
-/// above `masking`, as in a photo.
+/// keeps what reaches `thresholds`. As in a photo, a tile finding stands on score alone at
+/// `masking + SURE`, and a coarser view confirms it only if its detection reaches `masking`.
 pub fn merge_judged(
     whole: Found,
     tiles: Vec<(Tile, Found)>,
@@ -535,6 +537,14 @@ mod tests {
         Thresholds { face: t, plate: t }
     }
 
+    fn detection_floor() -> Thresholds {
+        let floor = KindThresholds::new(0.1, 0.4).unwrap();
+        Thresholds {
+            face: floor,
+            plate: floor,
+        }
+    }
+
     fn finds(detections: Vec<Detection>) -> Found {
         Found {
             detections,
@@ -703,7 +713,6 @@ mod tests {
     #[test]
     fn tile_findings_below_the_masking_threshold_are_judged_by_it() {
         let (left, _) = halves();
-        let floor = KindThresholds::new(0.1, 0.4).unwrap();
         let merged = merge_judged(
             Found::default(),
             vec![(
@@ -713,14 +722,66 @@ mod tests {
                     face(0.7, 300.0, 100.0, 80.0, 100.0),
                 ]),
             )],
-            &Thresholds {
-                face: floor,
-                plate: floor,
-            },
+            &detection_floor(),
             &thresholds(),
         );
         let scores: Vec<f32> = merged.detections.iter().map(|d| d.score()).collect();
         assert_eq!(scores, [0.7]);
+    }
+
+    #[test]
+    fn the_whole_view_confirms_a_large_tile_finding_only_at_the_masking_threshold() {
+        let (left, _) = halves();
+        for (whole_score, kept_score) in [(0.12, 0.12), (0.49, 0.49), (0.5, 0.55)] {
+            let merged = merge_judged(
+                finds(vec![face(whole_score, 200.0, 200.0, 160.0, 200.0)]),
+                vec![(left, finds(vec![face(0.55, 100.0, 100.0, 80.0, 100.0)]))],
+                &detection_floor(),
+                &thresholds(),
+            );
+            assert_eq!(
+                merged.detections,
+                [face(kept_score, 200.0, 200.0, 160.0, 200.0)],
+                "whole-view score: {whole_score}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_coarser_tile_confirms_a_finer_tile_at_its_kinds_masking_threshold() {
+        let (left, _) = halves();
+        let masking = Thresholds {
+            plate: KindThresholds::new(0.6, 0.4).unwrap(),
+            ..thresholds()
+        };
+        let merge_with_coarser_score = |score| {
+            merge_judged(
+                Found::default(),
+                vec![
+                    (left, finds(vec![plate(score, 500.0, 50.0, 100.0, 100.0)])),
+                    (finer(), finds(vec![plate(0.65, 40.0, 100.0, 200.0, 200.0)])),
+                ],
+                &detection_floor(),
+                &masking,
+            )
+        };
+        assert!(merge_with_coarser_score(0.59).detections.is_empty());
+        assert_eq!(
+            merge_with_coarser_score(0.6).detections,
+            [plate(0.65, 1000.0, 100.0, 200.0, 200.0)]
+        );
+    }
+
+    #[test]
+    fn a_small_tile_finding_below_masking_stands_without_confirmation() {
+        let (left, _) = halves();
+        let merged = merge_judged(
+            Found::default(),
+            vec![(left, finds(vec![face(0.12, 100.0, 100.0, 66.0, 50.0)]))],
+            &detection_floor(),
+            &thresholds(),
+        );
+        assert_eq!(merged.detections, [face(0.12, 200.0, 200.0, 132.0, 100.0)]);
     }
 
     #[test]
