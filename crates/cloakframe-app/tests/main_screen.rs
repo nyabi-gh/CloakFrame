@@ -483,7 +483,7 @@ fn the_sample_photo_gives_way_to_the_output_folder() {
     assert_eq!(photo(&harness), tall);
 }
 
-/// The shape is chosen next to the method, for every method, and runs take it.
+/// The shape is chosen next to the method for fill, mosaic and blur, and runs take it.
 #[test]
 fn the_shape_is_chosen_under_how() {
     for method in [Method::Fill, Method::Mosaic, Method::Blur] {
@@ -514,6 +514,63 @@ fn the_shape_is_chosen_under_how() {
             cloakframe_core::mask::Shape::Ellipse
         );
     }
+}
+
+#[test]
+fn the_image_method_keeps_coverage_and_requires_a_readable_image() {
+    let dir = Dir::new("custom-image");
+    let mut harness = harness(
+        Language::En,
+        Settings {
+            output: Some(dir.0.join("out")),
+            ..Settings::default()
+        },
+    );
+    harness.state_mut().tools.ort_library = Some(dir.file("libonnxruntime"));
+    drop_files(&mut harness, &[dir.file("a.jpg")]);
+
+    harness
+        .get_by_role_and_label(Role::RadioButton, "Image")
+        .click();
+    harness.run_traced();
+    assert_eq!(harness.state().settings.method, Method::Image);
+    assert!(harness.query_by_label("Shape").is_none());
+    assert!(harness.query_by_label("Rectangle").is_none());
+    harness.get_by_label("Coverage");
+    harness.get_by_role_and_label(Role::RadioButton, "Standard");
+    harness.get_by_role_and_label(Role::Button, "Choose…");
+
+    let start_is_disabled = |harness: &Harness<'_, AppState>| {
+        harness
+            .get_by_role_and_label(Role::Button, "Start")
+            .accesskit_node()
+            .is_disabled()
+    };
+    assert!(start_is_disabled(&harness));
+    assert_eq!(harness.state().start_blocker(), Some("start-needs-image"));
+
+    let path = dir.file("overlay.png");
+    harness.state_mut().settings.custom_image = Some(path.clone());
+    harness.run_traced();
+    assert!(start_is_disabled(&harness));
+    assert_eq!(
+        harness.state().start_blocker(),
+        Some("start-image-unreadable")
+    );
+    harness.get_by_label_contains("Could not read the chosen image:");
+
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([240, 30, 90, 255]))
+        .save(&path)
+        .unwrap();
+    harness.run_traced();
+    assert!(!start_is_disabled(&harness));
+    assert_eq!(harness.state().start_blocker(), None);
+    harness.get_by_label_contains("overlay.png");
+    assert!(
+        harness
+            .query_by_label_contains("Could not read the chosen image:")
+            .is_none()
+    );
 }
 
 /// The coverage is chosen under the shape, standard at first, and runs take it.

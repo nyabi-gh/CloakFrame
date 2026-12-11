@@ -8,6 +8,7 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 
 use cloakframe_core::item::{ItemId, ItemState, ReviewMode};
+use cloakframe_core::mask::Overlay;
 use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::events::Event;
 use cloakframe_engine::media_processor::MediaProcessor;
@@ -62,6 +63,7 @@ pub struct Review {
     /// The session does not say what its run processed with (the CLI made it), so the main
     /// screen's settings are used and the engine refuses what they do not match.
     pub options_guessed: bool,
+    overlay: Option<Arc<Overlay>>,
     processor: Arc<MediaProcessor>,
     jobs: Option<mpsc::Sender<JobItem>>,
     worker: Option<JoinHandle<()>>,
@@ -107,10 +109,12 @@ impl Review {
             .options
             .clone()
             .and_then(|v| serde_json::from_value::<RunOptions>(v).ok());
+        let options_guessed = stored.is_none();
         let options = stored.unwrap_or_else(|| RunOptions::of(settings));
         let processor = Arc::new(
             processor(&options, tools, store.records_dir(&id)).map_err(OpenError::Processor)?,
         );
+        let overlay = processor.photo().settings().overlay.clone().map(Arc::new);
         let (jobs, incoming) = mpsc::channel::<JobItem>();
         let (send, rendered) = mpsc::channel();
         let cancel = CancelToken::new();
@@ -156,7 +160,8 @@ impl Review {
             actions: BTreeMap::new(),
             drafts,
             options,
-            options_guessed: stored.is_none(),
+            options_guessed,
+            overlay,
             processor,
             jobs: Some(jobs),
             worker: Some(worker),
@@ -164,6 +169,10 @@ impl Review {
             cancel,
             problems: Vec::new(),
         })
+    }
+
+    pub fn overlay(&self) -> Option<Arc<Overlay>> {
+        self.overlay.clone()
     }
 
     /// The session's current record of the item; `None` once it is saved.

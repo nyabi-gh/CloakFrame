@@ -5,9 +5,9 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
-use cloakframe_core::mask::{MaskStyle, Region};
+use cloakframe_core::mask::{MaskStyle, Overlay, Region};
 use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::photo::budget::MemoryBudget;
 use cloakframe_engine::photo::decode::{decode, read_source};
@@ -119,6 +119,7 @@ enum Job {
         generation: u64,
         regions: Vec<Region>,
         style: MaskStyle,
+        overlay: Option<Arc<Overlay>>,
     },
 }
 
@@ -193,9 +194,10 @@ impl Picture {
                             generation,
                             regions,
                             style,
+                            overlay,
                         } => {
                             let mut image = DynamicImage::ImageRgb8(base.clone());
-                            match mask::apply(&mut image, &regions, &style, None) {
+                            match mask::apply(&mut image, &regions, &style, overlay.as_deref()) {
                                 Ok(()) => masked = Some((generation, image.into_rgb8())),
                                 Err(e) => {
                                     tell(Made::Failed(e.to_string()));
@@ -276,7 +278,13 @@ impl Picture {
     }
 
     /// Asks for the masking preview `generation` of `regions`, unless it is the last one asked.
-    pub fn mask(&mut self, generation: u64, regions: Vec<Region>, style: MaskStyle) {
+    pub fn mask(
+        &mut self,
+        generation: u64,
+        regions: Vec<Region>,
+        style: MaskStyle,
+        overlay: Option<Arc<Overlay>>,
+    ) {
         if self.masked == Some(generation) {
             return;
         }
@@ -287,6 +295,7 @@ impl Picture {
             generation,
             regions,
             style,
+            overlay,
         });
     }
 
@@ -468,7 +477,7 @@ mod tests {
         assert_eq!(widths, 9000);
 
         let face = Rect::new(100.0, 100.0, 50.0, 50.0).unwrap();
-        picture.mask(1, vec![Region::new(face)], MaskStyle::default());
+        picture.mask(1, vec![Region::new(face)], MaskStyle::default(), None);
         let masked = TileKey {
             masked: Some(1),
             ..key(0, 0, 0)
@@ -485,6 +494,32 @@ mod tests {
             "inside the region"
         );
         assert_eq!(image.pixels[300 * image.size[0] + 300], base, "outside it");
+
+        let pixel = [24, 123, 223, 255];
+        let overlay = Overlay::new(1, 1, pixel.to_vec()).unwrap();
+        picture.mask(
+            2,
+            vec![Region::new(face)],
+            MaskStyle {
+                method: cloakframe_core::mask::Method::CustomImage,
+                ..MaskStyle::default()
+            },
+            Some(Arc::new(overlay)),
+        );
+        let masked = TileKey {
+            masked: Some(2),
+            ..masked
+        };
+        picture.ask(masked);
+        let Ok(Made::Tile(made, Some(image))) = picture.made.recv() else {
+            panic!("a custom image masked tile");
+        };
+        assert_eq!(made, masked);
+        assert_eq!(
+            image.pixels[125 * image.size[0] + 125],
+            egui::Color32::from_rgb(24, 123, 223),
+        );
+        assert_eq!(image.pixels[300 * image.size[0] + 300], base);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

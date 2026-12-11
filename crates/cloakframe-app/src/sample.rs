@@ -3,12 +3,13 @@
 //! at once; the sensitivity and the model, which decide what is found, do not show in it.
 
 use cloakframe_core::geometry::Rect;
-use cloakframe_core::mask::Region;
+use cloakframe_core::mask::{Overlay, Region};
 use cloakframe_engine::photo::mask;
 use eframe::egui;
 use image::{DynamicImage, ImageFormat, RgbImage};
 
 use crate::run::RunOptions;
+use crate::settings::Method;
 
 /// NASA's portrait of Eileen Collins (public domain), made by `tools/sample/make.sh`.
 const PHOTO: &[u8] = include_bytes!("../assets/sample/astronaut.webp");
@@ -20,8 +21,7 @@ fn face() -> Rect {
 
 pub struct Sample {
     photo: RgbImage,
-    /// The texture and the options it was masked with.
-    shown: Option<(RunOptions, egui::TextureHandle)>,
+    shown: Option<(RunOptions, u64, egui::TextureHandle)>,
 }
 
 impl Sample {
@@ -34,32 +34,50 @@ impl Sample {
 
     /// The sample as a run with `options` would save it. Applies the masking style whenever
     /// either faces or license plates is chosen so style changes stay visible in plate-only runs.
-    pub fn masked(&self, options: &RunOptions) -> RgbImage {
+    pub fn masked(&self, options: &RunOptions, overlay: Option<&Overlay>) -> RgbImage {
         let mut image = DynamicImage::ImageRgb8(self.photo.clone());
-        if options.faces || options.plates {
-            mask::apply(&mut image, &[Region::new(face())], &options.style(), None)
-                .expect("an 8-bit RGB photo masks");
+        if (options.faces || options.plates)
+            && (options.method != Method::Image || overlay.is_some())
+        {
+            mask::apply(
+                &mut image,
+                &[Region::new(face())],
+                &options.style(),
+                overlay,
+            )
+            .expect("an 8-bit RGB photo masks");
         }
         image.into_rgb8()
     }
 
-    /// Made again only when what or how changed.
-    pub fn texture(&mut self, ctx: &egui::Context, options: &RunOptions) -> &egui::TextureHandle {
-        let looks_the_same = |shown: &RunOptions| {
+    pub fn texture(
+        &mut self,
+        ctx: &egui::Context,
+        options: &RunOptions,
+        overlay_revision: u64,
+        overlay: Option<&Overlay>,
+    ) -> &egui::TextureHandle {
+        let looks_the_same = |shown: &RunOptions, revision| {
             (shown.faces || shown.plates) == (options.faces || options.plates)
                 && shown.method == options.method
+                && shown.custom_image == options.custom_image
                 && shown.shape == options.shape
                 && shown.coverage == options.coverage
                 && shown.mosaic_strength == options.mosaic_strength
+                && revision == overlay_revision
         };
-        if !self.shown.as_ref().is_some_and(|(o, _)| looks_the_same(o)) {
-            let image = self.masked(options);
+        if !self
+            .shown
+            .as_ref()
+            .is_some_and(|(shown, revision, _)| looks_the_same(shown, *revision))
+        {
+            let image = self.masked(options, overlay);
             let size = [image.width() as usize, image.height() as usize];
             let pixels = egui::ColorImage::from_rgb(size, image.as_raw());
             let texture = ctx.load_texture("sample", pixels, egui::TextureOptions::LINEAR);
-            self.shown = Some((*options, texture));
+            self.shown = Some((options.clone(), overlay_revision, texture));
         }
-        &self.shown.as_ref().expect("just made").1
+        &self.shown.as_ref().expect("just made").2
     }
 }
 
@@ -72,7 +90,7 @@ impl Default for Sample {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{Coverage, Method, Settings, Shape};
+    use crate::settings::{Coverage, Settings, Shape};
 
     fn options(faces: bool, method: Method, strength: u8) -> RunOptions {
         RunOptions {
@@ -89,14 +107,17 @@ mod tests {
     #[test]
     fn what_and_how_change_only_the_face() {
         let sample = Sample::new();
-        let original = sample.masked(&options(false, Method::Fill, 8));
+        let original = sample.masked(&options(false, Method::Fill, 8), None);
         assert_eq!(original, sample.photo);
-        let plates_only = sample.masked(&RunOptions {
-            faces: false,
-            plates: true,
-            method: Method::Fill,
-            ..RunOptions::of(&Settings::default())
-        });
+        let plates_only = sample.masked(
+            &RunOptions {
+                faces: false,
+                plates: true,
+                method: Method::Fill,
+                ..RunOptions::of(&Settings::default())
+            },
+            None,
+        );
         assert_ne!(plates_only, sample.photo);
         let face = face();
         let inside = |x: u32, y: u32| {
@@ -107,13 +128,20 @@ mod tests {
                 && y <= face.y() + face.height() + 20.0
         };
         let mut seen = Vec::new();
+        let overlay = Overlay::new(1, 1, vec![240, 30, 90, 255]).unwrap();
+        assert_eq!(
+            sample.masked(&options(true, Method::Image, 8), None),
+            original
+        );
         for (method, strength) in [
             (Method::Fill, 8),
             (Method::Mosaic, 4),
             (Method::Mosaic, 12),
             (Method::Blur, 8),
+            (Method::Image, 8),
         ] {
-            let masked = sample.masked(&options(true, method, strength));
+            let overlay = (method == Method::Image).then_some(&overlay);
+            let masked = sample.masked(&options(true, method, strength), overlay);
             let mut changed = 0;
             for (x, y, pixel) in masked.enumerate_pixels() {
                 if pixel != original.get_pixel(x, y) {
@@ -137,10 +165,13 @@ mod tests {
         let sample = Sample::new();
         for method in [Method::Fill, Method::Mosaic, Method::Blur] {
             let masked = |shape| {
-                sample.masked(&RunOptions {
-                    shape,
-                    ..options(true, method, 8)
-                })
+                sample.masked(
+                    &RunOptions {
+                        shape,
+                        ..options(true, method, 8)
+                    },
+                    None,
+                )
             };
             let (rectangle, ellipse) = (masked(Shape::Rectangle), masked(Shape::Ellipse));
             let original = &sample.photo;
@@ -170,7 +201,7 @@ mod tests {
                 && y <= (face.bottom() + pad_y).ceil()
         };
         let reaches_past = |method| {
-            let masked = sample.masked(&options(true, method, 8));
+            let masked = sample.masked(&options(true, method, 8), None);
             masked
                 .enumerate_pixels()
                 .any(|(x, y, p)| !padded(x, y) && p != sample.photo.get_pixel(x, y))
@@ -185,10 +216,13 @@ mod tests {
         let sample = Sample::new();
         let changed = |coverage| {
             sample
-                .masked(&RunOptions {
-                    coverage,
-                    ..options(true, Method::Fill, 8)
-                })
+                .masked(
+                    &RunOptions {
+                        coverage,
+                        ..options(true, Method::Fill, 8)
+                    },
+                    None,
+                )
                 .pixels()
                 .zip(sample.photo.pixels())
                 .filter(|(a, b)| a != b)

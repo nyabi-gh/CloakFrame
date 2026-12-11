@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::events::Progress;
+use cloakframe_engine::identity::SourceStamp;
+use cloakframe_engine::photo::mask::load_overlay;
 use cloakframe_engine::run::Note;
 use cloakframe_engine::scan::{MediaKind, ScanRequest, ScanResult, scan};
 use cloakframe_engine::session::{SessionError, SessionId};
@@ -14,6 +16,7 @@ use fluent_bundle::FluentValue;
 
 use cloakframe_core::detection::ModelId;
 use cloakframe_core::item::{ItemId, ItemState, PublishBasis};
+use cloakframe_core::mask::Overlay;
 
 use crate::a11y;
 use crate::clock;
@@ -111,6 +114,13 @@ impl Drop for Scanning {
     }
 }
 
+struct CustomImageCache {
+    path: PathBuf,
+    stamp: Option<SourceStamp>,
+    revision: u64,
+    result: Result<Arc<Overlay>, String>,
+}
+
 pub struct AppState {
     /// Shared so that drawing can hold the words while it changes the rest of the state.
     tr: Rc<Translator>,
@@ -153,6 +163,8 @@ pub struct AppState {
     leaving: Option<LeavingReview>,
     pub quit: Quit,
     sample: Sample,
+    custom_image_cache: Option<CustomImageCache>,
+    next_overlay_revision: u64,
     /// The most height the sample photo may take so that the settings panel fits, from the last
     /// frame; None until measured.
     sample_room: Option<f32>,
@@ -171,7 +183,7 @@ impl AppState {
         let language = settings.language.unwrap_or_else(Language::of_system);
         let tr = Rc::new(Translator::new(language));
         let notices = notices.iter().map(|n| describe(&tr, n)).collect();
-        Self {
+        let mut app = Self {
             tr,
             settings,
             file,
@@ -202,12 +214,16 @@ impl AppState {
             leaving: None,
             quit: Quit::No,
             sample: Sample::new(),
+            custom_image_cache: None,
+            next_overlay_revision: 1,
             sample_room: None,
             dialog_open: false,
             settings_tab: SettingsTab::default(),
             progress_line: None,
             icon: None,
-        }
+        };
+        app.sync_custom_image();
+        app
     }
 
     pub fn with_tools(mut self, tools: Tools, folders: run::Folders) -> Self {
@@ -1594,10 +1610,15 @@ impl AppState {
                             (Method::Fill, tr.get("method-fill")),
                             (Method::Mosaic, tr.get("method-mosaic")),
                             (Method::Blur, tr.get("method-blur")),
+                            (Method::Image, tr.get("method-image")),
                         ];
                         ui.push_id("method", |ui| {
                             style::segmented(ui, &mut self.settings.method, &methods);
                         });
+                        self.sync_custom_image();
+                        if self.settings.method == Method::Image {
+                            self.custom_image_button(ui, &tr);
+                        }
                         self.shape(ui, &tr);
                         if self.settings.method == Method::Mosaic {
                             self.strength(ui, &tr);
@@ -1644,17 +1665,83 @@ impl AppState {
         }
     }
 
+    fn sync_custom_image(&mut self) {
+        if self.settings.method != Method::Image {
+            return;
+        }
+        let Some(path) = &self.settings.custom_image else {
+            self.custom_image_cache = None;
+            return;
+        };
+        let stamp = SourceStamp::of(path).ok();
+        if self
+            .custom_image_cache
+            .as_ref()
+            .is_some_and(|cached| cached.path == *path && cached.stamp == stamp)
+        {
+            return;
+        }
+        self.custom_image_cache = Some(CustomImageCache {
+            path: path.clone(),
+            stamp,
+            revision: self.next_overlay_revision,
+            result: load_overlay(path).map(Arc::new).map_err(|e| e.to_string()),
+        });
+        self.next_overlay_revision += 1;
+    }
+
+    fn custom_image_button(&mut self, ui: &mut egui::Ui, tr: &Translator) {
+        let label_width = how_label_width(ui, tr);
+        style::field(ui, label_width, &tr.get("custom-image"), |ui| {
+            if path_button(
+                ui,
+                self.settings.custom_image.as_deref(),
+                tr,
+                "choose-image",
+                "change-image",
+            )
+            .clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter(
+                        tr.get("image-filter"),
+                        &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"],
+                    )
+                    .pick_file()
+            {
+                self.settings.custom_image = Some(path);
+                self.sync_custom_image();
+            }
+        });
+        if let Some(CustomImageCache {
+            result: Err(err), ..
+        }) = &self.custom_image_cache
+        {
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(tr.with(
+                        "image-unreadable",
+                        &[("error", FluentValue::from(err.as_str()))],
+                    ))
+                    .color(Palette::of(ui).failed),
+                )
+                .wrap(),
+            );
+        }
+    }
+
     fn shape(&mut self, ui: &mut egui::Ui, tr: &Translator) {
         let label_width = how_label_width(ui, tr);
-        style::field(ui, label_width, &tr.get("shape"), |ui| {
-            let shapes = [
-                (Shape::Rectangle, tr.get("shape-rectangle")),
-                (Shape::Ellipse, tr.get("shape-ellipse")),
-            ];
-            ui.push_id("shape", |ui| {
-                style::segmented(ui, &mut self.settings.shape, &shapes);
+        if self.settings.method != Method::Image {
+            style::field(ui, label_width, &tr.get("shape"), |ui| {
+                let shapes = [
+                    (Shape::Rectangle, tr.get("shape-rectangle")),
+                    (Shape::Ellipse, tr.get("shape-ellipse")),
+                ];
+                ui.push_id("shape", |ui| {
+                    style::segmented(ui, &mut self.settings.shape, &shapes);
+                });
             });
-        });
+        }
         style::field(ui, label_width, &tr.get("coverage"), |ui| {
             let coverages = [
                 (Coverage::Narrow, tr.get("coverage-narrow")),
@@ -1702,7 +1789,14 @@ impl AppState {
     /// the height drawn and the height it would have with room to spare.
     fn sample_preview(&mut self, ui: &mut egui::Ui) -> (f32, f32) {
         let options = run::RunOptions::of(&self.settings);
-        let texture = self.sample.texture(ui.ctx(), &options);
+        let (revision, overlay) = self
+            .custom_image_cache
+            .as_ref()
+            .filter(|cached| options.custom_image.as_ref() == Some(&cached.path))
+            .map_or((0, None), |cached| {
+                (cached.revision, cached.result.as_deref().ok())
+            });
+        let texture = self.sample.texture(ui.ctx(), &options, revision, overlay);
         let width = ui.available_width();
         let natural = (width * SAMPLE_ASPECT).round();
         let height = self.sample_room.map_or(natural, |room| {
@@ -1741,31 +1835,13 @@ impl AppState {
     }
 
     fn output_button(&mut self, ui: &mut egui::Ui, tr: &Translator) {
-        let p = *Palette::of(ui);
-        let (shown, change) = match self.output() {
-            Some(folder) => (
-                folder.file_name().map_or_else(
-                    || folder.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                ),
-                Some(tr.get("change-folder")),
-            ),
-            None => (tr.get("choose-folder"), None),
-        };
-        let mut button = egui::Button::new(shown)
-            .min_size(egui::vec2(ui.available_width(), style::BUTTON_HEIGHT))
-            .corner_radius(style::BUTTON_RADIUS)
-            .truncate();
-        if let Some(change) = change {
-            button = button.right_text(egui::RichText::new(change).color(p.secondary));
-        }
-        let mut response = ui
-            .add(button)
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        style::focus_ring(ui, &response);
-        if let Some(folder) = self.output() {
-            response = response.on_hover_text(folder.display().to_string());
-        }
+        let response = path_button(
+            ui,
+            self.output().map(PathBuf::as_path),
+            tr,
+            "choose-folder",
+            "change-folder",
+        );
         if response.clicked()
             && let Some(folder) = rfd::FileDialog::new().pick_folder()
         {
@@ -2112,6 +2188,14 @@ impl AppState {
             Some("running")
         } else if !self.settings.faces && !self.settings.plates {
             Some("models-need-one")
+        } else if self.settings.method == Method::Image && self.settings.custom_image.is_none() {
+            Some("start-needs-image")
+        } else if self.settings.method == Method::Image
+            && !self.custom_image_cache.as_ref().is_some_and(|cached| {
+                self.settings.custom_image.as_ref() == Some(&cached.path) && cached.result.is_ok()
+            })
+        {
+            Some("start-image-unreadable")
         } else if self.scanning.is_some() {
             Some("start-scanning")
         } else if self.found.as_ref().is_none_or(|f| f.files.is_empty()) {
@@ -2633,10 +2717,42 @@ impl SessionRow {
 
 /// The names of the rows under How share one column, so their controls start together.
 fn how_label_width(ui: &egui::Ui, tr: &Translator) -> f32 {
-    ["shape", "coverage", "strength"]
+    ["shape", "coverage", "strength", "custom-image"]
         .into_iter()
         .map(|id| style::text_width(ui, &tr.get(id)))
         .fold(34.0, f32::max)
+}
+
+fn path_button(
+    ui: &mut egui::Ui,
+    path: Option<&Path>,
+    tr: &Translator,
+    choose: &str,
+    change: &str,
+) -> egui::Response {
+    let shown = match path {
+        Some(path) => path.file_name().map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        ),
+        None => tr.get(choose),
+    };
+    let mut button = egui::Button::new(shown)
+        .min_size(egui::vec2(ui.available_width(), style::BUTTON_HEIGHT))
+        .corner_radius(style::BUTTON_RADIUS)
+        .truncate();
+    if path.is_some() {
+        button =
+            button.right_text(egui::RichText::new(tr.get(change)).color(Palette::of(ui).secondary));
+    }
+    let response = ui
+        .add(button)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    style::focus_ring(ui, &response);
+    match path {
+        Some(path) => response.on_hover_text(path.display().to_string()),
+        None => response,
+    }
 }
 
 fn theme_preference(theme: Theme) -> egui::ThemePreference {

@@ -53,14 +53,9 @@
 
 ### M8 (검증·기능 완성·안정화)
 1. **1.12.1 대비 종합 비교**: 감지 품질·속도, 장시간 실행, Windows DirectML(NVIDIA/Intel/AMD) 실기기 검증, 네트워크 감시(`netwatch`).
-2. **영상 감지 위험 2건 해소**([`M0_M5_REVIEW.md`](M0_M5_REVIEW.md) #7, #10):
-   - 영상 타일의 성긴 보기 확인이 점수 `0.1` 감지에도 통과해 사진보다 느슨함([`crates/cloakframe-engine/src/detect/tiles.rs:170-180`](../crates/cloakframe-engine/src/detect/tiles.rs), [`crates/cloakframe-engine/src/video/analysis.rs:312`](../crates/cloakframe-engine/src/video/analysis.rs)).
-   - 움직이는 대상이 예측 이동 상한(박스 한 변)과 IoU 0.3 게이트로 2초 전에 새 트랙으로 끊기며 사이 프레임이 미보고 노출됨([`crates/cloakframe-core/src/tracking/tracker.rs:37-51, 169`](../crates/cloakframe-core/src/tracking/tracker.rs)).
-3. **"사용자 이미지(CustomImage)" 가리기 방식 완성**: core와 사진 파이프라인에는 있으나 영상 파이프라인·세션/설정 저장·GUI에는 미구현.
-4. **CLI 기능 동등성 확보**: `--method`, `--mosaic-strength`, `--sensitivity`, `--remove-audio` 추가 및 서브커맨드별 부적합 플래그 검증.
-5. **EXIF Fuzz 타깃 추가**: 현재 `fuzz/`에는 ffprobe 파서 2개만 존재.
-6. **실제 OS 접근성·다국어 검수**: Windows Narrator/VoiceOver, CJK IME, HiDPI, 원격 데스크톱, **`ja.ftl` 미검토 346건(86.1%)** 일본어 원어민 검수.
-7. **릴리스 문서 전면 개정**: `README.md`, `CHANGELOG.md`, `PREVIEW_NOTES.md`, `ROADMAP.md`, `M6_UX.md` 현행화.
+2. **실제 OS 접근성·다국어 검수**: Windows Narrator/VoiceOver, CJK IME, HiDPI, 원격 데스크톱, `ja.ftl` 일본어 원어민 검수.
+3. **낮은 심각도의 남은 검토 항목**: [`ROADMAP.md`](ROADMAP.md)의 `Remaining low-severity review items` 참조.
+4. **릴리스 문서 전면 개정**: `README.md`, `CHANGELOG.md`, `PREVIEW_NOTES.md`, `ROADMAP.md`, `M6_UX.md` 현행화.
 
 ### M9 (Stable 이후)
 - **HEIC/HEIF 사진 입력 및 10비트/HDR 영상 입력(SDR 톤매핑 출력)**.
@@ -252,16 +247,18 @@
   - #7(`4192e04`): `tiles.rs`의 `Finding::stands`가 성긴 보기 확인 시 해당 종류의 가림 임계값 이상 감지만 인정하도록 정합화(사진 C-run 기준 일치, 임계값 미만 전체 보기 감지는 추적용 유지).
   - #10: `ByteTracker`에 기존 1변 예측 뒤 남은 미매칭 트랙·고신뢰 감지 대상 2차 등속 외삽 재연결(관측 3회 이상, 최대 6배 변, 클램핑 벽 금지, `size_jump_too_large`·`motion_too_fast` 게이트 유지) 추가. 40 px 얼굴 2–4 px/프레임 이동 시 2초(59프레임) 전체 재연결·선형 보간, 영상 추적 벤치마크 `tiles-on` 노출 `912 → 852`(−60프레임, `tiles-off` `5,322` 유지).
 
+- [x] **`"Image"` (`CustomImage`) 가리기 방식 통합**: `a57be23`의 이미지 로더·영상 처리·CLI 연동에 이어 데스크톱 앱의 설정·세션 저장, 이미지 선택과 시작 검증, 샘플 및 사진·영상 검토 미리보기를 연결하고 영어·한국어·일본어 문구를 추가했다.
+
 ### 2단계: M7 완료 (배포 체계 완성)
 1. macOS Developer ID 서명·공증 DMG + Sparkle 2.9.4 통합.
 2. Windows 10 1903 VM 및 실제 Linux 데스크톱(Wayland) 검증.
 3. 릴리스 워크플로에 SBOM·`manifests/native.toml` 첨부, 정식 릴리스 경로 정비, 모델 미러 구축.
 
 ### 3단계: M8 품질·기능·문서 완성 (2.0.0 Stable)
-1. **다음 1순위 — `"Image"` (`CustomImage`) 가리기 방식 통합** (설계 선행 → 영상 파이프라인·세션/설정·앱 UI·CLI 연동) 및 1.12.1 대비 품질·속도 비교.
+1. **다음 1순위 — 1.12.1 대비 감지 품질·속도 비교** 및 장시간 실행과 Windows DirectML 실기기 검증.
 2. `app.rs`(3,500줄+)·`editor.rs`(2,400줄+) 모듈 분할, 남은 저위험 항목(`ROADMAP.md` `Remaining low-severity review items`) 정리.
-3. `ja.ftl` 원어민 검수(346키), `README.md`·`CHANGELOG.md` 2.0 정식 릴리스 전환.
+3. `ja.ftl` 원어민 검수, `README.md`·`CHANGELOG.md` 2.0 정식 릴리스 전환.
 
 ### 다음 세션 시작 가이드
 - **먼저 확인할 것**: `gh run list --limit 5`로 최신 `CI` 및 `Video benchmark` 워크플로 통과 여부 확인.
-- **권장 시작 작업**: `docs/ROADMAP.md`의 `"Image" masking method` (설계 선행 후 영상 파이프라인·세션/설정·앱 통합) 또는 남은 저위험 엔진/코어 항목 정리.
+- **권장 시작 작업**: 1.12.1과 같은 사진·영상에서 감지 품질과 처리 속도를 비교하거나, [`ROADMAP.md`](ROADMAP.md)에 남은 저위험 엔진·코어 항목을 정리한다.

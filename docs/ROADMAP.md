@@ -93,9 +93,6 @@ close it. Check the caller and the full scope before recording a change of state
 - **Japanese translations.** Messages under `## needs review` in
   `crates/cloakframe-app/assets/i18n/ja.ftl` are machine drafts that need a Japanese
   reviewer.
-- **"Image" masking method.** Core and the photo pipeline have it, but the video pipeline,
-  the saved settings and sessions, and the app do not. Add them together, design first
-  ([M6_UX](M6_UX.md), decision 2026-10-27).
 - **Remaining low-severity review items.** Most items under "낮음" in
   [M0_M6_REVIEW](M0_M6_REVIEW.md) and row 11 of [M0_M5_REVIEW](M0_M5_REVIEW.md) were closed in
   `be3d0f5`, `ec5a003`, `92267f2`, `5615ea0` and `f6b4eb3` (including CLI options, the EXIF fuzz

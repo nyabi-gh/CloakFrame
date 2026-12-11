@@ -9,6 +9,7 @@ use cloakframe_core::coverage::{CoverageEvidence, Problem, Resolution};
 use cloakframe_core::detection::DetectionKind;
 use cloakframe_core::geometry::Rect;
 use cloakframe_core::item::ItemId;
+use cloakframe_core::mask::Overlay;
 use cloakframe_engine::media_processor::MediaProcessor;
 use cloakframe_engine::review::{Action, Rejection};
 use cloakframe_engine::scan::MediaKind;
@@ -597,6 +598,7 @@ impl ReviewScreen {
                     .layout(egui::Layout::top_down(egui::Align::Min)),
                 |ui| {
                     ui.set_clip_rect(left.intersect(ui.clip_rect()));
+                    let overlay = self.review.overlay();
                     let Some(draft) = self.review.drafts.get_mut(&item) else {
                         return (CanvasAct::None, false);
                     };
@@ -614,6 +616,7 @@ impl ReviewScreen {
                                         draft,
                                         detections,
                                         &self.review.options,
+                                        overlay,
                                         open,
                                         can_approve,
                                         switch_pane,
@@ -1757,6 +1760,7 @@ fn canvas(
     draft: &mut Draft,
     detections: &[cloakframe_core::detection::Detection],
     options: &crate::run::RunOptions,
+    overlay: Option<Arc<Overlay>>,
     open: bool,
     can_approve: bool,
     suppress_focus: bool,
@@ -2090,7 +2094,12 @@ fn canvas(
             Some((doc, n)) if *doc == draft.doc => *n,
             previous => {
                 let n = previous.as_ref().map_or(1, |(_, n)| n + 1);
-                picture.mask(n, draft.doc.edits.regions(detections), options.style());
+                picture.mask(
+                    n,
+                    draft.doc.edits.regions(detections),
+                    options.style(),
+                    overlay,
+                );
                 editor.previewed = Some((draft.doc.clone(), n));
                 n
             }

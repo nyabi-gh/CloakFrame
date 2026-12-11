@@ -26,6 +26,7 @@ pub enum Method {
     Fill,
     Mosaic,
     Blur,
+    Image,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -157,6 +158,8 @@ pub struct Settings {
     pub faces: bool,
     pub plates: bool,
     pub method: Method,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_image: Option<PathBuf>,
     pub shape: Shape,
     pub coverage: Coverage,
     pub mosaic_strength: u8,
@@ -178,6 +181,7 @@ impl Default for Settings {
             faces: true,
             plates: false,
             method: Method::default(),
+            custom_image: None,
             shape: Shape::default(),
             coverage: Coverage::default(),
             mosaic_strength: cloakframe_core::mask::MosaicStrength::default().cells(),
@@ -294,13 +298,14 @@ impl Settings {
                 height: 0.0,
             }),
             output: Some(PathBuf::new()),
+            custom_image: Some(PathBuf::new()),
             ..Self::default()
         }
     }
 
     /// Keys left out when unset, which saving must remove from the file.
     fn optional_keys() -> &'static [&'static str] {
-        &["language", "window", "output"]
+        &["language", "window", "output", "custom_image"]
     }
 }
 
@@ -401,6 +406,31 @@ mod tests {
         assert_eq!(table["advanced"]["face_model"].as_str(), Some("fast"));
         let (_, back, notices) = SettingsFile::load(&path);
         assert_eq!((back, notices), (changed, vec![]));
+    }
+
+    #[test]
+    fn custom_image_round_trips_and_is_removed_when_unset() {
+        let dir = Dir::new("custom-image");
+        let path = dir.0.join("settings.toml");
+        let (mut file, settings, _) = SettingsFile::load(&path);
+        let mut settings = Settings {
+            method: Method::Image,
+            custom_image: Some(PathBuf::from("overlay.png")),
+            ..settings
+        };
+        file.save(&settings).unwrap();
+        let table: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+        assert_eq!(table["method"].as_str(), Some("image"));
+        assert_eq!(table["custom_image"].as_str(), Some("overlay.png"));
+        let (mut file, back, notices) = SettingsFile::load(&path);
+        assert_eq!((back, notices), (settings.clone(), vec![]));
+
+        settings.custom_image = None;
+        file.save(&settings).unwrap();
+        let table: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+        assert!(!table.contains_key("custom_image"));
+        let (_, back, notices) = SettingsFile::load(&path);
+        assert_eq!((back, notices), (settings, vec![]));
     }
 
     #[test]

@@ -35,6 +35,10 @@ impl MediaProcessor {
         }
     }
 
+    pub fn photo(&self) -> &PhotoProcessor {
+        &self.photo
+    }
+
     /// The video processor, which the preview of a video under review opens with.
     pub fn video(&self) -> Result<&VideoProcessor, StepError> {
         self.video.as_ref().ok_or_else(|| {

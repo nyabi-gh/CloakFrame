@@ -21,6 +21,12 @@ how = 隠し方
 method-fill = 塗りつぶし
 method-mosaic = モザイク
 method-blur = ぼかし
+method-image = 画像
+custom-image = 画像
+choose-image = 選択…
+change-image = 変更…
+image-filter = 画像
+image-unreadable = 選んだ画像を読み込めませんでした: { $error }
 strength = 強さ
 shape = 形
 shape-rectangle = 四角形
@@ -38,6 +44,8 @@ choose-folder = 選択…
 start = 開始
 ## needs review
 start-needs-files = 先に写真または動画を追加してください。
+start-needs-image = 先にマスクに使う画像を選んでください。
+start-image-unreadable = 読み込める画像を選んでください。
 start-scanning = 写真と動画を探し終わるまでお待ちください。
 start-needs-output = 先に保存先を選んでください。
 

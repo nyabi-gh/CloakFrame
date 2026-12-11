@@ -9,7 +9,9 @@ use std::time::{Duration, Instant, SystemTime};
 use cloakframe_core::detection::ModelId;
 use cloakframe_core::detection::{KindThresholds, Thresholds};
 use cloakframe_core::item::{ItemId, ItemState, ReviewMode};
-use cloakframe_core::mask::{MaskStyle, Method as MaskMethod, MosaicStrength, Shape as MaskShape};
+use cloakframe_core::mask::{
+    MaskError, MaskStyle, Method as MaskMethod, MosaicStrength, Shape as MaskShape,
+};
 use cloakframe_engine::batch::{Kept, job_from_scan, keep_for_review, remove_stale_outputs};
 use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::detect::fallback::Acceleration;
@@ -20,6 +22,7 @@ use cloakframe_engine::gpu_pack::GpuPack;
 use cloakframe_engine::media::encode::{OutputCodec, Quality};
 use cloakframe_engine::media_processor::MediaProcessor;
 use cloakframe_engine::model_files::{ModelStore, model_file};
+use cloakframe_engine::photo::mask::load_overlay;
 use cloakframe_engine::photo::metadata::MetadataPolicy;
 use cloakframe_engine::photo::process::{PhotoProcessor, PhotoSettings};
 use cloakframe_engine::run::{Failure as ItemFailure, ItemProcessor, Note, RunReport, start_under};
@@ -197,11 +200,13 @@ fn other(e: impl std::fmt::Display) -> Failure {
 
 /// The settings a run processes with, which its review session keeps so that the review renders
 /// with them whatever the main screen says by then.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunOptions {
     pub faces: bool,
     pub plates: bool,
     pub method: Method,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_image: Option<PathBuf>,
     /// Missing from sessions saved before the shape could be chosen, which ran with rectangles.
     #[serde(default)]
     pub shape: Shape,
@@ -222,6 +227,9 @@ impl RunOptions {
             faces: settings.faces,
             plates: settings.plates,
             method: settings.method,
+            custom_image: (settings.method == Method::Image)
+                .then(|| settings.custom_image.clone())
+                .flatten(),
             shape: settings.shape,
             coverage: settings.coverage,
             mosaic_strength: settings.mosaic_strength,
@@ -235,6 +243,7 @@ impl RunOptions {
                 Method::Fill => MaskMethod::Fill,
                 Method::Mosaic => MaskMethod::Mosaic,
                 Method::Blur => MaskMethod::Blur,
+                Method::Image => MaskMethod::CustomImage,
             },
             shape: match self.shape {
                 Shape::Rectangle => MaskShape::Rectangle,
@@ -296,11 +305,21 @@ pub fn processor(
 ) -> Result<MediaProcessor, Failure> {
     let models = options.models()?;
     let advanced = &options.advanced;
+    let overlay = if options.method == Method::Image {
+        let path = options
+            .custom_image
+            .as_deref()
+            .ok_or_else(|| other(MaskError::MissingOverlay))?;
+        Some(load_overlay(path).map_err(other)?)
+    } else {
+        None
+    };
     let photo = PhotoProcessor::new(PhotoSettings {
         models,
         thresholds: options.thresholds(&models),
         tiles: advanced.tiles,
         style: options.style(),
+        overlay,
         metadata: if advanced.keep_metadata {
             MetadataPolicy::Allowlist {
                 gps: advanced.keep_gps,
@@ -308,7 +327,6 @@ pub fn processor(
         } else {
             MetadataPolicy::Strip
         },
-        ..PhotoSettings::default()
     })
     .map_err(other)?;
     let video = match (&tools.ffmpeg, &tools.ffprobe) {
@@ -322,6 +340,7 @@ pub fn processor(
                     ..AnalysisSettings::default()
                 },
                 style: photo_settings.style,
+                overlay: photo_settings.overlay.clone(),
                 codec: match advanced.video_codec {
                     VideoCodec::H264 => OutputCodec::H264,
                     VideoCodec::Hevc => OutputCodec::Hevc,
@@ -888,7 +907,7 @@ mod tests {
             },
             ..RunOptions::of(&Settings::default())
         };
-        let stored = serde_json::to_value(options).unwrap();
+        let stored = serde_json::to_value(&options).unwrap();
         assert_eq!(
             serde_json::from_value::<RunOptions>(stored).unwrap(),
             options
@@ -897,10 +916,84 @@ mod tests {
             "faces": true, "plates": false, "method": "mosaic", "mosaic_strength": 8
         });
         let before = serde_json::from_value::<RunOptions>(before).unwrap();
+        assert!(before.custom_image.is_none());
         assert_eq!(
             (before.shape, before.coverage, before.advanced),
             (Shape::Rectangle, Coverage::Standard, Advanced::default())
         );
+    }
+
+    #[test]
+    fn sessions_keep_the_custom_image_only_for_the_image_method() {
+        let mut settings = Settings {
+            method: Method::Image,
+            custom_image: Some(PathBuf::from("overlay.png")),
+            ..Settings::default()
+        };
+        let options = RunOptions::of(&settings);
+        let stored = serde_json::to_value(&options).unwrap();
+        assert_eq!(stored["method"], "image");
+        assert_eq!(stored["custom_image"], "overlay.png");
+        assert_eq!(
+            serde_json::from_value::<RunOptions>(stored).unwrap(),
+            options
+        );
+
+        for method in [Method::Fill, Method::Mosaic, Method::Blur] {
+            settings.method = method;
+            let options = RunOptions::of(&settings);
+            assert!(options.custom_image.is_none());
+            assert!(
+                serde_json::to_value(&options)
+                    .unwrap()
+                    .get("custom_image")
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn custom_image_processors_require_and_use_the_overlay() {
+        let dir =
+            std::env::temp_dir().join(format!("cloakframe-run-overlay-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("overlay.png");
+        let tools = Tools {
+            ffmpeg: Some(PathBuf::from("ffmpeg")),
+            ffprobe: Some(PathBuf::from("ffprobe")),
+            ..Tools::default()
+        };
+        let build = |options: &RunOptions| processor(options, &tools, dir.join("records"));
+        let mut options = RunOptions {
+            method: Method::Image,
+            ..RunOptions::of(&Settings::default())
+        };
+        assert!(matches!(
+            build(&options),
+            Err(Failure::Other(error)) if error == MaskError::MissingOverlay.to_string()
+        ));
+
+        options.custom_image = Some(path.clone());
+        std::fs::write(&path, b"not an image").unwrap();
+        let unreadable = load_overlay(&path).unwrap_err().to_string();
+        assert!(matches!(build(&options), Err(Failure::Other(error)) if error == unreadable));
+
+        let video_fingerprint = |pixel| {
+            image::RgbaImage::from_pixel(2, 1, image::Rgba(pixel))
+                .save(&path)
+                .unwrap();
+            let processor = build(&options).unwrap();
+            let photo = processor.photo().settings();
+            assert_eq!(photo.style.method, MaskMethod::CustomImage);
+            assert!(!photo.style.soft_edges);
+            assert_eq!(photo.overlay.as_ref().unwrap().rgba(), pixel.repeat(2));
+            processor.video().unwrap().fingerprint(Path::new("a.mp4"))
+        };
+        assert_ne!(
+            video_fingerprint([30, 60, 90, 255]),
+            video_fingerprint([90, 60, 30, 255]),
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Each coverage pads by its own amount, and the standard one by 1.12.1's; it reaches the

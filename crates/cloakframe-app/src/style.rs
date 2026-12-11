@@ -558,7 +558,7 @@ pub fn link(ui: &mut egui::Ui, text: &str) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// One choice of several, side by side in equal parts of a recessed track, as the masking method
+/// One choice of several, side by side in a recessed track, as the masking method
 /// is chosen. The chosen part is a raised tab rather than a filled one, so it does not weigh as
 /// much as the screen's primary button. Each part is a selectable button, so a screen reader
 /// hears which is chosen.
@@ -574,12 +574,31 @@ pub fn segmented<T: PartialEq + Copy>(
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, BUTTON_HEIGHT), egui::Sense::hover());
     ui.painter().rect_filled(rect, BUTTON_RADIUS, p.sidebar);
     let inner = rect.shrink(INSET);
-    let part_width = inner.width() / parts.len() as f32;
-    for (i, (choice, text)) in parts.iter().enumerate() {
+    let equal_width = inner.width() / parts.len() as f32;
+    let label_widths: Vec<f32> = parts
+        .iter()
+        .map(|(_, text)| {
+            ui.painter()
+                .layout_no_wrap(text.clone(), medium(13.0), p.text)
+                .size()
+                .x
+                + 8.0
+        })
+        .collect();
+    let spare = inner.width() - label_widths.iter().sum::<f32>();
+    let needs_room = spare >= 0.0 && label_widths.iter().any(|&width| width > equal_width);
+    let mut left = inner.left();
+    for (i, ((choice, text), label_width)) in parts.iter().zip(label_widths).enumerate() {
+        let part_width = if needs_room {
+            label_width + spare / parts.len() as f32
+        } else {
+            equal_width
+        };
         let part = egui::Rect::from_min_size(
-            inner.min + egui::vec2(part_width * i as f32, 0.0),
+            egui::pos2(left, inner.top()),
             egui::vec2(part_width, inner.height()),
         );
+        left = part.right();
         let response = ui.interact(
             part,
             ui.make_persistent_id(("segment", i)),
