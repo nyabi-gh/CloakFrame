@@ -265,11 +265,11 @@ impl Picture {
                 let name = format!("{}#{key:?}", self.path.display());
                 self.textures
                     .insert(key, ctx.load_texture(name, image, options));
-                self.order.push_back(key);
-                while self.order.len() > KEPT {
-                    if let Some(old) = self.order.pop_front() {
-                        self.textures.remove(&old);
-                    }
+                self.touch(key);
+                if self.order.len() > KEPT
+                    && let Some(old) = self.order.pop_front()
+                {
+                    self.textures.remove(&old);
                 }
             }
         }
@@ -294,6 +294,13 @@ impl Picture {
         if !self.textures.contains_key(&key) && self.error.is_none() && self.asked.insert(key) {
             let _ = self.jobs.send(Job::Tile(key));
         }
+    }
+
+    fn touch(&mut self, key: TileKey) {
+        if let Some(index) = self.order.iter().position(|&cached| cached == key) {
+            self.order.remove(index);
+        }
+        self.order.push_back(key);
     }
 
     /// Draws the photo with its top left corner at `origin` and `scale` points per photo pixel,
@@ -342,17 +349,17 @@ impl Picture {
                     y: y >> shift,
                     masked,
                 };
-                self.textures
-                    .get(&parent)
-                    .map(|t| (t, tile_area(size, &parent)))
+                self.textures.get(&parent).map(|t| (t.id(), parent))
             });
-            if let Some((texture, (pl, pt, pr, pb))) = shown {
+            if let Some((texture, shown)) = shown {
+                self.touch(shown);
+                let (pl, pt, pr, pb) = tile_area(size, &shown);
                 let (w, h) = ((pr - pl) as f32, (pb - pt) as f32);
                 let uv = egui::Rect::from_min_max(
                     egui::pos2((area.0 - pl) as f32 / w, (area.1 - pt) as f32 / h),
                     egui::pos2((area.2 - pl) as f32 / w, (area.3 - pt) as f32 / h),
                 );
-                painter.image(texture.id(), screen(area), uv, egui::Color32::WHITE);
+                painter.image(texture, screen(area), uv, egui::Color32::WHITE);
             }
         }
     }
@@ -406,6 +413,34 @@ mod tests {
 
     /// A photo wider than the GPU's texture limit is shown in tiles no larger than one, and the
     /// masking preview's tiles come from the masked pixels.
+    #[test]
+    fn painting_a_cached_tile_keeps_it_when_other_tiles_fill_the_cache() {
+        let ctx = egui::Context::default();
+        let mut picture = Picture::open(Path::new("unused.png"), &ctx).unwrap();
+        picture.size = Some((512 * (KEPT as u32 + 1), 512));
+        let tile = |x| {
+            Made::Tile(
+                key(0, x, 0),
+                Some(egui::ColorImage::filled([1, 1], egui::Color32::WHITE)),
+            )
+        };
+        picture.made_now(tile(0), &ctx);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.painter_at(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(100.0, 100.0),
+            ));
+            for x in 1..=KEPT as u32 {
+                picture.paint(&painter, egui::Pos2::ZERO, 1.0, None);
+                picture.made_now(tile(x), &ctx);
+            }
+        });
+        output.textures_delta.clear();
+        assert_eq!(picture.textures.len(), KEPT);
+        assert!(picture.textures.contains_key(&key(0, 0, 0)));
+        assert!(!picture.textures.contains_key(&key(0, 1, 0)));
+    }
+
     #[test]
     fn a_wide_photo_is_tiled_and_previewed_masked() {
         let dir = std::env::temp_dir().join(format!("cloakframe-tiles-{}", std::process::id()));

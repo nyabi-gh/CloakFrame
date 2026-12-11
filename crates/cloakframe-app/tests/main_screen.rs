@@ -758,6 +758,69 @@ fn command_enter_never_unmasks_a_detection_when_approval_is_blocked() {
 }
 
 #[test]
+fn holding_enter_toggles_a_detection_only_once() {
+    let dir = Dir::new("repeat-enter");
+    let mut harness = photo_review(&dir, vec![]);
+    let excluded = |h: &Harness<'_, AppState>| {
+        h.state().review.as_ref().unwrap().review.drafts[&ItemId(0)].is_excluded(0)
+    };
+    assert!(harness.get_by_label("Photo editor").is_focused());
+    harness.key_down(egui::Key::Enter);
+    harness.step();
+    assert!(excluded(&harness));
+    harness.key_down(egui::Key::Enter);
+    harness.step();
+    assert!(excluded(&harness));
+    harness.key_up(egui::Key::Enter);
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+    assert!(!excluded(&harness));
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[test]
+fn global_shortcuts_do_not_open_settings_or_quit_behind_shortcuts_help() {
+    let dir = Dir::new("modal-shortcuts");
+    let mut harness = photo_review(&dir, vec![]);
+    harness.event(egui::Event::Text("?".into()));
+    harness.run();
+    harness.get_by_label("Shortcuts");
+    let command_down = |harness: &Harness<'_, AppState>, key| {
+        harness.event(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+        harness.event(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        });
+    };
+    for key in [egui::Key::Comma, egui::Key::Q] {
+        command_down(&harness, key);
+        harness.step();
+        assert!(
+            !harness.output().viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Dialog, "Settings")
+                .is_none()
+        );
+        assert!(harness.query_by_label("Shortcuts").is_some());
+        harness.key_up_modifiers(egui::Modifiers::COMMAND, key);
+        harness.step();
+    }
+    harness.get_by_role_and_label(Role::Button, "Close").click();
+    harness.run();
+    command_down(&harness, egui::Key::Comma);
+    harness.run();
+    harness.get_by_role_and_label(Role::Dialog, "Settings");
+}
+
+#[test]
 fn f6_switches_between_the_photo_canvas_and_inspector() {
     let dir = Dir::new("f6");
     let mut harness = photo_review(
@@ -2206,7 +2269,7 @@ fn settings_are_saved_and_run_with() {
         .get_by_role_and_label(Role::Button, "Detection")
         .click();
     harness.run_traced();
-    harness.get_by_label("Fast  ·  YuNet").click();
+    harness.get_by_label("Fast · YuNet").click();
     harness
         .get_by_role_and_label(Role::Slider, "Sensitivity")
         .set_value_accesskit(5.0);
@@ -2274,7 +2337,7 @@ fn settings_are_saved_and_run_with() {
     harness.run_traced();
     assert!(
         harness
-            .get_by_label("Accurate  ·  YOLO5Face-n")
+            .get_by_label("Accurate · YOLO5Face-n")
             .accesskit_node()
             .is_disabled()
     );

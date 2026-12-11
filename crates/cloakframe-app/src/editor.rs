@@ -302,7 +302,6 @@ impl ReviewScreen {
         video: Option<VideoTools>,
     ) -> Option<ScreenAct> {
         let ctx = ui.ctx().clone();
-        self.review.take();
         let act = if self.editor.is_some() {
             self.editor_ui(ui, tr)
         } else {
@@ -2013,13 +2012,18 @@ fn canvas(
                 egui::Event::Key {
                     key,
                     pressed: true,
+                    repeat,
                     modifiers: m,
                     ..
                 } => match key {
-                    egui::Key::Escape if editor.help => editor.help = false,
-                    egui::Key::Escape => draft.selected = None,
+                    egui::Key::Escape if !repeat && editor.help => editor.help = false,
+                    egui::Key::Escape if !repeat => draft.selected = None,
                     egui::Key::Enter
-                        if m.command && open && can_approve && draft.unresolved() == 0 =>
+                        if !repeat
+                            && m.command
+                            && open
+                            && can_approve
+                            && draft.unresolved() == 0 =>
                     {
                         act = CanvasAct::Approve;
                     }
@@ -2029,12 +2033,12 @@ fn canvas(
                     egui::Key::Tab => {
                         draft.selected = cycle(draft, detections.len(), !m.shift);
                     }
-                    egui::Key::Enter if open && !m.command => {
+                    egui::Key::Enter if !repeat && open && !m.command => {
                         if let Some(Pick::Detection(i)) = draft.selected {
                             draft.toggle(i);
                         }
                     }
-                    egui::Key::Delete | egui::Key::Backspace if open => {
+                    egui::Key::Delete | egui::Key::Backspace if !repeat && open => {
                         if let Some(Pick::Added(i)) = draft.selected {
                             draft.remove(i);
                         }
@@ -2069,8 +2073,8 @@ fn canvas(
                         };
                     }
                     egui::Key::Num1 => zoom_at(view, 1.0 / ppp / view.scale, rect.center()),
-                    egui::Key::PageDown => act = CanvasAct::Go(Go::Step(1)),
-                    egui::Key::PageUp => act = CanvasAct::Go(Go::Step(-1)),
+                    egui::Key::PageDown if !repeat => act = CanvasAct::Go(Go::Step(1)),
+                    egui::Key::PageUp if !repeat => act = CanvasAct::Go(Go::Step(-1)),
                     _ => {}
                 },
                 _ => {}

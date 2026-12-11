@@ -634,29 +634,34 @@ fn keys(
             egui::Event::Key {
                 key,
                 pressed: true,
+                repeat,
                 modifiers: m,
                 ..
             } => {
                 let step = if m.shift { 10.0 } else { 1.0 };
                 match key {
-                    egui::Key::Escape if *help => *help = false,
-                    egui::Key::Escape => draft.selected = None,
+                    egui::Key::Escape if !repeat && *help => *help = false,
+                    egui::Key::Escape if !repeat => draft.selected = None,
                     egui::Key::Enter
-                        if m.command && open && can_approve && draft.unresolved() == 0 =>
+                        if !repeat
+                            && m.command
+                            && open
+                            && can_approve
+                            && draft.unresolved() == 0 =>
                     {
                         act = CanvasAct::Approve;
                     }
-                    egui::Key::Space => editor.toggle_playback(draft),
+                    egui::Key::Space if !repeat => editor.toggle_playback(draft),
                     egui::Key::Z if open && m.command && m.shift => draft.redo(),
                     egui::Key::Z if open && m.command => draft.undo(),
                     egui::Key::Y if open && m.command => draft.redo(),
                     egui::Key::Tab => draft.selected = cycle(draft, tracked, manual, !m.shift),
-                    egui::Key::Enter if open && !m.command => {
+                    egui::Key::Enter if !repeat && open && !m.command => {
                         if let Some(Pick::Track(id)) = draft.selected {
                             draft.toggle_track(id);
                         }
                     }
-                    egui::Key::Delete | egui::Key::Backspace if open => {
+                    egui::Key::Delete | egui::Key::Backspace if !repeat && open => {
                         if let Some(Pick::Manual(i)) = draft.selected {
                             draft.remove_track(i);
                         }
@@ -705,8 +710,8 @@ fn keys(
                         let factor = 1.0 / ppp / view.scale;
                         zoom(view, factor, fit, ppp);
                     }
-                    egui::Key::PageDown => act = CanvasAct::Go(Go::Step(1)),
-                    egui::Key::PageUp => act = CanvasAct::Go(Go::Step(-1)),
+                    egui::Key::PageDown if !repeat => act = CanvasAct::Go(Go::Step(1)),
+                    egui::Key::PageUp if !repeat => act = CanvasAct::Go(Go::Step(-1)),
                     _ => {}
                 }
             }
@@ -899,18 +904,6 @@ fn timeline(
         })
         .fold(GUTTER, f32::max);
     let ruler_height = 18.0;
-    let ruler = egui::Rect::from_min_size(
-        egui::pos2(outer.left() + gutter, outer.top()),
-        egui::vec2((outer.width() - gutter).max(1.0), ruler_height),
-    );
-    let frames_f = frames.max(1) as f32;
-    let x_of = |k: f32| ruler.left() + (k / frames_f) * ruler.width();
-    let frame_at = |x: f32| {
-        (((x - ruler.left()) / ruler.width() * frames_f)
-            .floor()
-            .max(0.0) as u64)
-            .min(frames.saturating_sub(1))
-    };
 
     let manual_spans: Vec<(u64, u64)> = draft
         .doc
@@ -933,8 +926,11 @@ fn timeline(
     let rows: usize = groups.iter().map(|(_, n)| n).sum();
     let group_gap = 8.0;
     let lane_gap = 3.0;
-    let lanes_view = egui::Rect::from_min_max(egui::pos2(outer.left(), ruler.bottom()), outer.max);
-    let room = lanes_view.height() - group_gap * groups.len().saturating_sub(1) as f32;
+    let lanes_view = egui::Rect::from_min_max(
+        egui::pos2(outer.left(), outer.top() + ruler_height),
+        outer.max,
+    );
+    let room = lanes_view.height() - lane_gap - group_gap * groups.len().saturating_sub(1) as f32;
     let row_height = (room / rows.max(1) as f32 - lane_gap).clamp(6.0, 18.0);
     let row_step = row_height + lane_gap;
     let mut group_offsets = Vec::new();
@@ -944,9 +940,22 @@ fn timeline(
         rel_top += *n as f32 * row_step + group_gap;
     }
     let content_height = (rel_top - group_gap).max(lanes_view.height());
+    let width = lane_width(lanes_view, content_height, &ui.spacing().scroll);
+    let ruler = egui::Rect::from_min_size(
+        egui::pos2(outer.left() + gutter.min(width - 1.0), outer.top()),
+        egui::vec2((width - gutter).max(1.0), ruler_height),
+    );
+    let frames_f = frames.max(1) as f32;
+    let x_of = |k: f32| ruler.left() + (k / frames_f) * ruler.width();
+    let frame_at = |x: f32| {
+        (((x - ruler.left()) / ruler.width() * frames_f)
+            .floor()
+            .max(0.0) as u64)
+            .min(frames.saturating_sub(1))
+    };
 
     // Ruler stays pinned above the scrollable lanes.
-    let ruler_painter = ui.painter_at(outer.expand(2.0));
+    let ruler_painter = ui.painter_at(ruler);
     let total = preview.seconds(frames.saturating_sub(1));
     let step = ruler_step(total, ruler.width());
     let mut s = 0.0;
@@ -973,7 +982,7 @@ fn timeline(
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     let (area, _) = ui.allocate_exact_size(
-                        egui::vec2(lanes_view.width(), content_height),
+                        egui::vec2(width, content_height),
                         egui::Sense::hover(),
                     );
                     let rect = egui::Rect::from_x_y_ranges(
@@ -999,7 +1008,9 @@ fn timeline(
                         egui::Rect::from_min_max(
                             egui::pos2(x_of(first as f32), top),
                             egui::pos2(
-                                x_of((last + 1) as f32).max(x_of(first as f32) + MIN_BAR_WIDTH),
+                                x_of((last + 1) as f32)
+                                    .max(x_of(first as f32) + MIN_BAR_WIDTH)
+                                    .min(ruler.right()),
                                 top + height,
                             ),
                         )
@@ -1088,7 +1099,7 @@ fn timeline(
                         }
                     }
 
-                    let painter = ui.painter();
+                    let painter = &ui.painter_at(area);
                     for ((label, _), &top) in groups.iter().zip(&group_tops) {
                         painter.text(
                             egui::pos2(area.left(), top + row_height / 2.0),
@@ -1165,7 +1176,7 @@ fn timeline(
     let x = x_of(editor.at as f32 + 0.5);
     ruler_painter.vline(x, ruler.y_range(), egui::Stroke::new(2.0, p.text));
     if focused {
-        ruler_painter.rect_stroke(
+        ui.painter_at(outer.expand(4.0)).rect_stroke(
             outer.expand(1.0),
             style::BUTTON_RADIUS,
             egui::Stroke::new(1.5, p.text),
@@ -1173,6 +1184,20 @@ fn timeline(
         );
     }
     focused
+}
+
+fn lane_width(
+    lanes_view: egui::Rect,
+    content_height: f32,
+    scroll: &egui::style::ScrollStyle,
+) -> f32 {
+    let width = lanes_view.width();
+    if content_height > lanes_view.height() {
+        // Floating scrollbars still occupy this space when expanded.
+        (width - scroll.bar_width - scroll.bar_inner_margin - scroll.bar_outer_margin).max(1.0)
+    } else {
+        width.max(1.0)
+    }
 }
 
 /// Room at the timeline's left for each row group's name, unless a name needs more.
@@ -1216,5 +1241,23 @@ fn hatch(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
             stroke,
         );
         x += 6.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overflowing_lanes_reserve_the_full_scrollbar_width_even_when_floating() {
+        let lanes = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0));
+        for scroll in [
+            egui::style::ScrollStyle::solid(),
+            egui::style::ScrollStyle::floating(),
+        ] {
+            assert_eq!(lane_width(lanes, lanes.height(), &scroll), lanes.width());
+            let reserved = scroll.bar_width + scroll.bar_inner_margin + scroll.bar_outer_margin;
+            assert_eq!(lane_width(lanes, 120.0, &scroll), lanes.width() - reserved);
+        }
     }
 }

@@ -117,14 +117,30 @@ mod accelerators {
 }
 
 fn options(settings: &Settings, renderer: eframe::Renderer) -> eframe::NativeOptions {
+    const MIN_SIZE: [f32; 2] = [860.0, 580.0];
+    const ICON: &[u8] = include_bytes!("../../../assets/icons/cloakframe.png");
+    let icon = image::load_from_memory_with_format(ICON, image::ImageFormat::Png)
+        .expect("the bundled CloakFrame icon is a PNG")
+        .resize_exact(64, 64, image::imageops::FilterType::Lanczos3)
+        .into_rgba8();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("CloakFrame")
+        .with_app_id("CloakFrameApp")
+        .with_icon(egui::IconData {
+            width: icon.width(),
+            height: icon.height(),
+            rgba: icon.into_raw(),
+        })
         .with_inner_size([1100.0, 760.0])
-        .with_min_inner_size([860.0, 580.0]);
+        .with_min_inner_size(MIN_SIZE);
     if let Some(place) = settings.window {
-        viewport = viewport
-            .with_position([place.x, place.y])
-            .with_inner_size([place.width, place.height]);
+        if place.x.is_finite() && place.y.is_finite() {
+            viewport = viewport.with_position([place.x, place.y]);
+        }
+        if place.width.is_finite() && place.height.is_finite() {
+            viewport = viewport
+                .with_inner_size([place.width.max(MIN_SIZE[0]), place.height.max(MIN_SIZE[1])]);
+        }
     }
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions {
@@ -306,11 +322,55 @@ fn cannot_draw(errors: &str) {
         .show();
 }
 
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "windows")]
     use std::sync::atomic::Ordering;
 
+    #[test]
+    fn native_viewport_uses_the_packaged_identity_and_icon() {
+        let viewport = options(&Settings::default(), eframe::Renderer::Glow).viewport;
+        assert_eq!(viewport.app_id.as_deref(), Some("CloakFrameApp"));
+        let icon = viewport.icon.unwrap();
+        assert_eq!((icon.width, icon.height), (64, 64));
+        assert_eq!(icon.rgba.len(), 64 * 64 * 4);
+        assert!(
+            icon.rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] > 0)
+        );
+    }
+
+    #[test]
+    fn invalid_window_coordinates_and_sizes_use_safe_defaults() {
+        let mut settings = Settings {
+            window: Some(WindowPlace {
+                x: f32::NAN,
+                y: 40.0,
+                width: f32::INFINITY,
+                height: 500.0,
+            }),
+            ..Settings::default()
+        };
+        let viewport = options(&settings, eframe::Renderer::Glow).viewport;
+        assert_eq!(viewport.position, None);
+        assert_eq!(viewport.inner_size, Some(egui::vec2(1100.0, 760.0)));
+
+        settings.window = Some(WindowPlace {
+            x: -100.0,
+            y: 50.0,
+            width: 900.0,
+            height: 200.0,
+        });
+        let viewport = options(&settings, eframe::Renderer::Glow).viewport;
+        assert_eq!(viewport.position, Some(egui::pos2(-100.0, 50.0)));
+        assert_eq!(viewport.inner_size, Some(egui::vec2(900.0, 580.0)));
+    }
+
+    #[cfg(target_os = "windows")]
     #[test]
     fn replacing_the_menu_and_dropping_the_app_clear_the_accelerator_table() {
         let ctx = egui::Context::default();

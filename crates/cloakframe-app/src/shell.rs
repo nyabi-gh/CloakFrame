@@ -51,9 +51,41 @@ pub fn reveal(path: &Path) -> io::Result<()> {
 
 #[cfg(target_os = "windows")]
 pub fn open(path: &Path) -> io::Result<()> {
-    let mut command = explorer();
-    command.arg(path);
-    launch(command)
+    use std::ptr::null;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let path = shell_path(path)?;
+    #[allow(unsafe_code)]
+    // SAFETY: path is NUL-terminated and remains live through the call. Other parameters are
+    // optional and null, so the shell uses the file's default verb.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            null(),
+            path.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result as isize > 32 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn shell_path(path: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if wide.contains(&0) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"));
+    }
+    wide.push(0);
+    Ok(wide)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -104,6 +136,18 @@ fn file_uri(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_shell_path_keeps_commas_spaces_and_unicode_in_one_wide_string() {
+        let path = r"C:\Photos\사진, 1.png";
+        let expected: Vec<_> = path.encode_utf16().chain([0]).collect();
+        assert_eq!(shell_path(Path::new(path)).unwrap(), expected);
+        assert_eq!(
+            open(Path::new("photo.png\0other.png")).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
 
     #[test]
     fn file_uris_escape_everything_but_unreserved_bytes() {

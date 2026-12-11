@@ -130,6 +130,7 @@ impl Draft {
 
     /// Changes the document as one step of the history.
     pub fn change(&mut self, f: impl FnOnce(&mut Doc, Option<(f32, f32)>)) {
+        self.end_gesture();
         let before = self.doc.clone();
         f(&mut self.doc, self.bounds);
         self.settle();
@@ -145,6 +146,7 @@ impl Draft {
     }
 
     pub fn gesture(&mut self, f: impl FnOnce(&mut Doc, Option<(f32, f32)>)) {
+        self.gesture.get_or_insert_with(|| self.doc.clone());
         f(&mut self.doc, self.bounds);
         self.settle();
     }
@@ -711,6 +713,30 @@ mod tests {
         assert_eq!(draft.doc.edits.added.len(), 1);
         draft.toggle(0);
         assert!(!draft.can_redo(), "a new change drops what was undone");
+    }
+
+    #[test]
+    fn a_discrete_edit_ends_the_drag_before_recording_its_own_undo_step() {
+        let mut draft = Draft::new(&item());
+        let added = draft.add(rect(10.0, 10.0, 20.0, 20.0)).unwrap();
+        let before = draft.doc.clone();
+        draft.begin_gesture();
+        draft.gesture(|doc, bounds| Draft::shift(doc, added, (5.0, 0.0), bounds));
+        let dragged = draft.doc.clone();
+        draft.change(|doc, bounds| Draft::shift(doc, added, (0.0, 1.0), bounds));
+        let nudged = draft.doc.clone();
+        draft.end_gesture();
+        draft.undo();
+        assert_eq!(draft.doc, dragged);
+        draft.undo();
+        assert_eq!(draft.doc, before);
+
+        draft.redo();
+        draft.redo();
+        draft.gesture(|doc, bounds| Draft::shift(doc, added, (3.0, 0.0), bounds));
+        draft.end_gesture();
+        draft.undo();
+        assert_eq!(draft.doc, nudged);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
+use std::thread::JoinHandle;
 
 use cloakframe_core::item::{ItemId, ItemState, ReviewMode};
 use cloakframe_engine::cancel::CancelToken;
@@ -63,7 +64,8 @@ pub struct Review {
     /// screen's settings are used and the engine refuses what they do not match.
     pub options_guessed: bool,
     processor: Arc<MediaProcessor>,
-    jobs: mpsc::Sender<JobItem>,
+    jobs: Option<mpsc::Sender<JobItem>>,
+    worker: Option<JoinHandle<()>>,
     rendered: mpsc::Receiver<Rendered>,
     cancel: CancelToken,
     pub problems: Vec<RunNote>,
@@ -113,13 +115,13 @@ impl Review {
         let (jobs, incoming) = mpsc::channel::<JobItem>();
         let (send, rendered) = mpsc::channel();
         let cancel = CancelToken::new();
-        let (token, repaint, worker) = (cancel.clone(), ctx.clone(), Arc::clone(&processor));
-        std::thread::Builder::new()
+        let (token, repaint, renderer) = (cancel.clone(), ctx.clone(), Arc::clone(&processor));
+        let worker = std::thread::Builder::new()
             .name("cloakframe-app-review".into())
             .spawn(move || {
                 for job in incoming {
                     let item = job.id;
-                    let done = render(job, &worker, &token).map_or_else(
+                    let done = render(job, &renderer, &token).map_or_else(
                         |e| Rendered::Failed(item, e),
                         |o| Rendered::Outcome(Box::new(o)),
                     );
@@ -158,7 +160,8 @@ impl Review {
             options,
             options_guessed: stored.is_none(),
             processor,
-            jobs,
+            jobs: Some(jobs),
+            worker: Some(worker),
             rendered,
             cancel,
             problems: Vec::new(),
@@ -219,7 +222,11 @@ impl Review {
         }
         for job in applied.jobs {
             self.status.insert(job.id, Status::Rendering);
-            if self.jobs.send(job).is_err() {
+            if !self
+                .jobs
+                .as_ref()
+                .is_some_and(|jobs| jobs.send(job).is_ok())
+            {
                 self.status
                     .insert(item, Status::Failed(internal("the render thread ended")));
             }
@@ -229,9 +236,25 @@ impl Review {
     /// Takes the renders that ended since the last frame and saves the session after them.
     pub fn take(&mut self) -> bool {
         let mut any = false;
-        while let Ok(rendered) = self.rendered.try_recv() {
-            self.rendered_now(rendered);
-            any = true;
+        loop {
+            match self.rendered.try_recv() {
+                Ok(rendered) => {
+                    self.rendered_now(rendered);
+                    any = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    for status in self
+                        .status
+                        .values_mut()
+                        .filter(|s| **s == Status::Rendering)
+                    {
+                        *status = Status::Failed(internal("the render thread ended"));
+                        any = true;
+                    }
+                    break;
+                }
+            }
         }
         if any {
             self.save();
@@ -277,6 +300,7 @@ impl Review {
     /// Stores what the session still holds; once it holds nothing, removes it.
     fn save(&mut self) {
         let result = if self.session.items.is_empty() {
+            self.join_worker();
             // Windows does not remove a lock file that is open.
             self.lock = None;
             self.store.remove(&self.id)
@@ -293,6 +317,13 @@ impl Review {
     /// Stops the renders in progress; they end as failed and the items stay in the session.
     pub fn cancel(&self) {
         self.cancel.cancel();
+    }
+
+    fn join_worker(&mut self) {
+        self.jobs.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 
     pub fn is_done(&self) -> bool {
@@ -323,11 +354,33 @@ impl Review {
             .iter()
             .any(|i| i.item == item && matches!(i.media, StoredMedia::Video { .. }))
     }
+
+    #[cfg(test)]
+    pub(crate) fn hold_published_render(
+        &mut self,
+        outcome: ItemOutcome,
+    ) -> (CancelToken, mpsc::Sender<()>, mpsc::Receiver<()>) {
+        self.join_worker();
+        let (release, gate) = mpsc::channel();
+        let (send, rendered) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        self.status.insert(outcome.item, Status::Rendering);
+        self.rendered = rendered;
+        self.worker = Some(std::thread::spawn(move || {
+            if gate.recv_timeout(std::time::Duration::from_secs(5)).is_ok() {
+                let _ = send.send(Rendered::Outcome(Box::new(outcome)));
+                let _ = finished.send(());
+            }
+        }));
+        (self.cancel.clone(), release, done)
+    }
 }
 
 impl Drop for Review {
     fn drop(&mut self) {
         self.cancel.cancel();
+        self.join_worker();
+        self.take();
     }
 }
 

@@ -14,12 +14,12 @@ evidence = "docs/RUST_PORT_PLAN.md#3-기술-스택"
 version = "=2.0.0-rc.15"
 default-features = false
 features = ["std", "load-dynamic", "api-27"]
+features-linux = ["cuda"]
 features-macos = ["coreml"]
 features-windows = ["directml"]
 # api-N은 세 OS 중 가장 낮은 ORT(Windows ML 2.4.89 안의 1.27.1)가 정한다. api-30이면 Windows에서 BadVersion.
 # 세션마다 with_auto_device(PreferCPU)로 기본 EP 자동 선택(MaxEfficiency)을 덮는다.
 # rc.14는 세션 출력마다 OrtTypeInfo를 놓지 않아 rc.15로 올림(docs/M5_VERIFY.md).
-# coreml·directml은 M3에서 engine Cargo.toml의 대상별 feature로 붙였다.
 evidence = "docs/M0_ORT_SPIKE.md"
 
 [crates.eframe]
@@ -56,8 +56,14 @@ evidence = "docs/M6_PLAN.md"
 
 [crates.fluent-bundle]
 version = "=0.16.0"
-# 앱 문장(영어 원문 en.ftl, ko·ja). fluent-syntax =0.12.0은 시험에서 메시지 id를 셈(dev).
+# 앱 문장(영어 원문 en.ftl, ko·ja).
 evidence = "docs/M6_PLAN.md"
+
+[crates.fluent-syntax]
+version = "=0.12.0"
+dev = true
+# 번역에 영어 원문과 같은 메시지 ID가 있는지 검사한다.
+evidence = "crates/cloakframe-app/src/i18n.rs"
 
 [crates.unic-langid]
 version = "=0.9.6"
@@ -114,11 +120,12 @@ evidence = "docs/M0_EXIF_WRITER.md"
 
 [crates.windows-sys]
 version = "=0.61.2"
-features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"]
+features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_ErrorReporting", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"]
 targets = ["windows"]
 # 파일 identity(GetFileInformationByHandleEx FileIdInfo), no-replace 이동(MoveFileExW), 앱 데이터 폴더
 # (SHGetKnownFolderPath), 메모리 예산의 실제 RAM(GlobalMemoryStatusEx), FFmpeg 프로세스 트리를 묶는 Job Object, 앱의 DLL 검색 제한(SetDefaultDllDirectories). 앱 데이터 폴더를 directories crate로 찾지 않는 이유는 그 의존성 option-ext가
 # MPL-2.0이기 때문(2026-10-18 결정, deny.toml 허용 목록 유지).
+# 릴리스 빌드에서 충돌 덤프 생성을 막고, 파일 열기는 경로를 직접 받는 ShellExecuteW를 쓴다.
 evidence = "crates/cloakframe-engine/src/identity.rs"
 
 [crates.winresource]
@@ -129,7 +136,7 @@ build = true
 evidence = "docs/M7_WINDOWS.md"
 
 [crates.rustix]
-version = "=1.1.5"
+version = "=1.1.6"
 features = ["fs", "process"]
 targets = ["linux", "macos"]
 # no-replace rename(Linux renameat2 NOREPLACE, macOS renameatx_np RENAME_EXCL). 계획 3장의 파일시스템 항목.
@@ -215,7 +222,45 @@ evidence = "docs/M3_MODELS.md"
 [crates.velopack]
 version = "=1.2.161"
 default-features = false
+features = ["public-utils"]
 # Windows·Linux 설치본의 설치·업데이트·제거 hook. vpk 도구도 같은 1.2.161(tools/package/windows.ps1).
-# zip 8의 extract() 권고 3건과 derivative는 deny.toml 예외로 두고 zip 9를 쓰는 안정판에서 올린다.
+# zip 8의 extract() 권고 4건과 derivative는 deny.toml 예외로 두고 zip 9를 쓰는 안정판에서 올린다.
 targets = ["windows", "linux"]
 evidence = "docs/M7_WINDOWS.md"
+
+[crates.semver]
+version = "=1.0.28"
+targets = ["windows", "linux"]
+# Velopack의 업데이트 버전이 현재 설치 버전보다 높은지 확인한다.
+evidence = "crates/cloakframe-app/src/updates.rs"
+
+[crates.base64]
+version = "=0.23.1"
+default-features = false
+features = ["alloc"]
+# 업데이트 서명의 Base64 문자를 디코딩한다.
+evidence = "crates/cloakframe-engine/src/update.rs"
+
+[crates.ring]
+version = "=0.17.14"
+default-features = false
+# 업데이트의 Ed25519 서명을 검증한다.
+evidence = "crates/cloakframe-engine/src/update.rs"
+
+[crates.flate2]
+version = "=1.1.10"
+# GPU 팩의 tar.gz에서 gzip 압축을 푼다.
+evidence = "crates/cloakframe-engine/src/gpu_pack.rs"
+
+[crates.tar]
+version = "=0.4.46"
+default-features = false
+# GPU 팩의 tar.gz에서 필요한 파일만 읽는다.
+evidence = "crates/cloakframe-engine/src/gpu_pack.rs"
+
+[crates.zip]
+version = "=8.6.0"
+default-features = false
+features = ["deflate-flate2-zlib-rs"]
+# GPU 팩의 ZIP은 extract() 대신 필요한 항목만 직접 읽는다.
+evidence = "crates/cloakframe-engine/src/gpu_pack.rs"

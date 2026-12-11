@@ -2,7 +2,7 @@
 
 app-name = CloakFrame
 
-drop-hint = Drop images, videos, or folders here
+drop-hint = Drop photos, videos, or folders here
 drop-release = Release to add { $count ->
     [one] one item
    *[other] { $count } items
@@ -11,13 +11,6 @@ add-files = Add Files…
 add-folder = Add Folder…
 clear-list = Remove All
 scanning = Looking for photos and videos…
-found-summary = { $photos ->
-    [one] one photo
-   *[other] { $photos } photos
-}, { $videos ->
-    [one] one video
-   *[other] { $videos } videos
-}
 unreadable = Cannot read { $path }
 
 what = What to hide
@@ -40,7 +33,6 @@ models-need-one = Choose faces, license plates, or both.
 
 output-folder = Output folder
 choose-folder = Choose…
-no-output-folder = No folder chosen
 start = Start
 start-needs-files = Add photos or videos first.
 start-scanning = Wait until the photos and videos are found.
@@ -176,7 +168,6 @@ session-changed = { $count ->
    *[other] { $count } originals changed
 }
 session-unreadable = Cannot read it: { $error }
-session-open = Open
 session-discard = Discard…
 session-item-changed = The original changed or is gone; run it again
 discard-title = Discard this review?
@@ -394,8 +385,8 @@ run-note-left-out-not-analyzed = { $name } cannot wait for review: the run kept 
 run-note-left-out-changed = { $name } cannot wait for review: it changed or went away after it was analyzed.
 
 face-model = Face model
-face-model-accurate = Accurate  ·  YOLO5Face-n
-face-model-fast = Fast  ·  YuNet
+face-model-accurate = Accurate · YOLO5Face-n
+face-model-fast = Fast · YuNet
 sensitivity = Sensitivity
 sensitivity-lowest = Lowest
 sensitivity-low = Low
@@ -421,7 +412,6 @@ video-codec-hevc = HEVC (smaller files)
 video-codec-hint = Codec for re-encoded videos. HEVC produces smaller files but may not play on older devices.
 gpu = Use GPU acceleration
 gpu-hint = Runs detection models and video encoding on the GPU when available. Applies from the next run.
-sample-title = Preview
 sample-alt = Anonymization style preview
 
 found-list = Photos and videos to process
@@ -504,7 +494,7 @@ start-needs-models = Download the detection models first.
 output-group = Save
 result-title-review = Needs review
 editor-back = List
-drop-formats = JPG, PNG, WebP, TIFF, BMP · MP4, MOV, WebM
+drop-formats = JPG, PNG, WebP, TIFF, BMP · MP4, MOV, M4V, WebM
 strength-hint = Higher makes the mosaic blocks larger and hides more detail.
 face-model-disabled = Turn on Faces on the main screen to choose a face model.
 model-download-accept = Accept the terms below before downloading.

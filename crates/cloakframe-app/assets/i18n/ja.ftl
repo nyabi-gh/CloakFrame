@@ -10,7 +10,6 @@ add-files = ファイルを追加…
 add-folder = フォルダーを追加…
 clear-list = すべて外す
 scanning = 写真と動画を探しています…
-found-summary = 写真 { $photos } 件、動画 { $videos } 件
 unreadable = { $path } を読み込めません
 
 ## 1.12.1
@@ -36,9 +35,6 @@ models-need-one = 顔とナンバープレートのどちらか、または両�
 output-folder = 保存先
 ## 1.12.1
 choose-folder = 選択…
-## needs review
-no-output-folder = フォルダーが選ばれていません
-## 1.12.1
 start = 開始
 ## needs review
 start-needs-files = 先に写真または動画を追加してください。
@@ -86,8 +82,6 @@ settings-newer = 新しいバージョンの CloakFrame が書いた設定です
 
 ## 1.12.1
 review-first = 保存前に確認
-## needs review
-## 1.12.1
 cancel = キャンセル
 ## needs review
 state-queued = 待機中
@@ -151,7 +145,6 @@ session-age = { $days ->
 session-row = { $output } に保存する項目 { $items } 件
 session-changed = 元のファイルが変わった項目 { $count } 件
 session-unreadable = 読み込めません: { $error }
-session-open = 開く
 session-discard = 破棄…
 session-item-changed = 元のファイルが変わったか、見つかりません。もう一度実行してください
 discard-title = この確認を破棄しますか？
@@ -204,7 +197,7 @@ editor-problem-covered = 隠して解決
 editor-problem-dismissed = 隠すものなし
 editor-cover = 隠す
 editor-dismiss = 隠すものなし
-editor-reopen = 元に戻す
+editor-reopen = 再編集
 ## 1.12.1
 editor-undo = 元に戻す
 editor-redo = やり直す
@@ -261,9 +254,9 @@ refused-invalid-name = 出力名がファイル名として正しくありませ
 refused-unresolved = この項目には未解決の問題が残っています。
 refused-not-covered = 追加した領域で覆ったとした問題を、その領域が覆わなくなりました。
 refused-internal = CloakFrame の不具合のため、判断が拒否されました: { $reason }
-confirm-warnings-title = 未解決の問題があるまま書き出しますか？
+confirm-warnings-title = 未解決の問題があるまま保存しますか？
 confirm-warnings-body = 問題 { $count } 件が未解決のため、隠れていない顔やナンバープレートが残る可能性があります。この項目は正常完了として数えません。
-confirm-warnings = 警告付きで書き出す
+confirm-warnings = 警告付きで保存
 confirm-plain-title = 匿名化せずに書き出しますか？
 confirm-plain-body = 何も隠さず、メタデータの規則だけを適用して保存し直します。この項目は正常完了として数えません。
 confirm-plain = 匿名化せずに書き出す
@@ -351,12 +344,11 @@ run-note-records-left = { $path } の動画分析記録を削除できません:
 run-note-left-out-not-analyzed = { $name } は確認待ちにできません。実行が分析内容の記録を残していません。
 run-note-left-out-changed = { $name } は確認待ちにできません。分析後に変更されたか、なくなりました。
 
-## 1.12.1
 ## needs review
 face-model = 顔モデル
 ## 1.12.1
-face-model-accurate = 高精度  ·  YOLO5Face-n
-face-model-fast = 高速  ·  YuNet
+face-model-accurate = 高精度 · YOLO5Face-n
+face-model-fast = 高速 · YuNet
 ## needs review
 sensitivity = 感度
 sensitivity-lowest = 最低
@@ -388,9 +380,7 @@ video-codec-hevc = HEVC（小さなファイル）
 video-codec-hint = 再エンコードする動画のコーデックです。HEVC はファイルが小さくなりますが、古い端末では再生できないことがあります。
 gpu = GPU アクセラレーションを使用
 gpu-hint = 利用できる場合は、検出モデルと動画のエンコードを GPU で実行します。次回の実行から有効になります。
-## needs review
 ## 1.12.1
-sample-title = プレビュー
 sample-alt = 匿名化スタイルのプレビュー
 
 ## needs review
@@ -475,7 +465,7 @@ start-needs-models = 先に検出モデルをダウンロードしてくださ�
 output-group = 保存
 result-title-review = 確認が必要
 editor-back = 一覧
-drop-formats = JPG, PNG, WebP, TIFF, BMP · MP4, MOV, WebM
+drop-formats = JPG, PNG, WebP, TIFF, BMP · MP4, MOV, M4V, WebM
 strength-hint = 高くするとモザイクのブロックが大きくなり、より強く隠します。
 face-model-disabled = 顔モデルを選ぶにはメイン画面で顔をオンにしてください。
 model-download-accept = ダウンロードする前に下の条件に同意してください。

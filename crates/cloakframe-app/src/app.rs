@@ -150,7 +150,7 @@ pub struct AppState {
     /// The saved session the user asked to discard, until they confirm.
     pub discarding: Option<SessionId>,
     /// Leaving a review that has active renders or unapproved edits, until the user confirms.
-    leaving: Option<LeaveReview>,
+    leaving: Option<LeavingReview>,
     pub quit: Quit,
     sample: Sample,
     /// The most height the sample photo may take so that the settings panel fits, from the last
@@ -364,6 +364,17 @@ impl AppState {
             self.scanning = None;
         }
         self.take_run_messages();
+        if let Some(screen) = &mut self.review {
+            screen.review.take();
+        }
+        if matches!(self.leaving, Some(LeavingReview::Waiting(_))) {
+            self.commands.clear();
+            if !self.review_is_rendering()
+                && let Some(LeavingReview::Waiting(target)) = self.leaving.take()
+            {
+                self.leave_review(target, &ctx);
+            }
+        }
         if self.running.is_some() {
             ctx.request_repaint_after(PROGRESS_REDRAW);
         }
@@ -384,22 +395,26 @@ impl AppState {
             self.add_inputs(dropped, &ctx);
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        if !self.any_modal_open() {
-            ctx.input(|i| {
-                if i.modifiers.command {
-                    if i.key_pressed(egui::Key::O) {
-                        if i.modifiers.shift {
-                            self.commands.push(Command::AddFolder);
-                        } else {
-                            self.commands.push(Command::AddFiles);
+        {
+            // egui's default Ctrl+Q runs at the end of the pass, outside our modal check.
+            ctx.options_mut(|options| options.quit_shortcuts.clear());
+            if !self.any_modal_open() {
+                ctx.input(|i| {
+                    if i.modifiers.command {
+                        if i.key_pressed(egui::Key::O) {
+                            if i.modifiers.shift {
+                                self.commands.push(Command::AddFolder);
+                            } else {
+                                self.commands.push(Command::AddFiles);
+                            }
+                        } else if i.key_pressed(egui::Key::Comma) {
+                            self.commands.push(Command::Settings);
+                        } else if i.key_pressed(egui::Key::Q) {
+                            self.commands.push(Command::Quit);
                         }
-                    } else if i.key_pressed(egui::Key::Comma) {
-                        self.commands.push(Command::Settings);
-                    } else if i.key_pressed(egui::Key::Q) {
-                        self.commands.push(Command::Quit);
                     }
-                }
-            });
+                });
+            }
         }
         for command in std::mem::take(&mut self.commands) {
             self.run(command, &ctx);
@@ -439,7 +454,10 @@ impl AppState {
             || self.discarding.is_some()
             || self.leaving.is_some()
             || self.quit != Quit::No
-            || self.review.as_ref().is_some_and(|r| r.confirm.is_some())
+            || self
+                .review
+                .as_ref()
+                .is_some_and(|r| r.confirm.is_some() || r.editor.as_ref().is_some_and(|e| e.help))
     }
 
     fn screen(&self) -> Screen {
@@ -882,7 +900,7 @@ impl AppState {
             None => {}
             Some(SidebarAct::Close) => {
                 if self.review_needs_confirm() {
-                    self.leaving = Some(LeaveReview::Close);
+                    self.leaving = Some(LeavingReview::Asking(LeaveReview::Close));
                 } else {
                     self.review = None;
                     self.sessions_read = false;
@@ -890,7 +908,7 @@ impl AppState {
             }
             Some(SidebarAct::Open(id)) => {
                 if self.review_needs_confirm() {
-                    self.leaving = Some(LeaveReview::Open(id));
+                    self.leaving = Some(LeavingReview::Asking(LeaveReview::Open(id)));
                 } else {
                     let ctx = ui.ctx().clone();
                     self.open_review(id, None, &ctx);
@@ -946,19 +964,27 @@ impl AppState {
 
     /// A run, or a review's renders, still working.
     fn working(&self) -> bool {
-        self.running.is_some()
-            || self
-                .review
-                .as_ref()
-                .is_some_and(|r| r.review.is_rendering())
+        self.running.is_some() || self.review_is_rendering()
+    }
+
+    fn review_is_rendering(&self) -> bool {
+        self.review
+            .as_ref()
+            .is_some_and(|r| r.review.is_rendering())
     }
 
     /// Keeps the window open until the user agrees to cancel work or discard review edits.
     fn watch_close(&mut self, ctx: &egui::Context) {
+        if self.leaving.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            return;
+        }
         let working = self.working();
         if working && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if self.quit == Quit::No {
+            if self.running.is_none() && self.quit == Quit::No {
+                self.leaving = Some(LeavingReview::Asking(LeaveReview::Quit));
+            } else if self.quit == Quit::No {
                 self.quit = Quit::Asking;
             }
         }
@@ -973,7 +999,7 @@ impl AppState {
                     .is_some_and(|r| r.review.has_unsaved_edits())
             {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.leaving = Some(LeaveReview::Quit);
+                self.leaving = Some(LeavingReview::Asking(LeaveReview::Quit));
             }
             self.quit = Quit::No;
         }
@@ -1008,15 +1034,29 @@ impl AppState {
     }
 
     fn leave_review_dialog(&mut self, ctx: &egui::Context) {
-        let Some(target) = self.leaving.clone() else {
-            return;
+        let target = match &self.leaving {
+            None => return,
+            Some(LeavingReview::Asking(target)) => target.clone(),
+            Some(LeavingReview::Waiting(_)) => {
+                ctx.request_repaint_after(PROGRESS_REDRAW);
+                egui::Modal::new(egui::Id::unique("leave-review-waiting"))
+                    .frame(style::dialog_frame(ctx))
+                    .backdrop_color(style::dialog_backdrop(ctx))
+                    .show(ctx, |ui| {
+                        egui::Frame::NONE
+                            .inner_margin(egui::Margin::symmetric(24, 18))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(self.tr.get("state-cancelling"));
+                                });
+                            });
+                    });
+                return;
+            }
         };
-        let rendering = self
-            .review
-            .as_ref()
-            .is_some_and(|r| r.review.is_rendering());
         let tr = &self.tr;
-        let body = tr.get(if rendering {
+        let body = tr.get(if self.review_is_rendering() {
             "leave-review-body-rendering"
         } else {
             "leave-review-body-edits"
@@ -1030,25 +1070,31 @@ impl AppState {
             &tr.get("leave-review-stay"),
             true,
         ) {
-            Some(true) => {
-                self.leaving = None;
-                match target {
-                    LeaveReview::Close => {
-                        self.review = None;
-                        self.sessions_read = false;
-                    }
-                    LeaveReview::Open(id) => {
-                        self.review = None;
-                        self.open_review(id, None, ctx);
-                    }
-                    LeaveReview::Quit => {
-                        self.review = None;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                }
-            }
+            Some(true) => self.confirm_leave_review(target, ctx),
             Some(false) => self.leaving = None,
             None => {}
+        }
+    }
+
+    fn confirm_leave_review(&mut self, target: LeaveReview, ctx: &egui::Context) {
+        if let Some(screen) = &self.review
+            && screen.review.is_rendering()
+        {
+            screen.review.cancel();
+            self.leaving = Some(LeavingReview::Waiting(target));
+            ctx.request_repaint_after(PROGRESS_REDRAW);
+        } else {
+            self.leave_review(target, ctx);
+        }
+    }
+
+    fn leave_review(&mut self, target: LeaveReview, ctx: &egui::Context) {
+        self.leaving = None;
+        self.review = None;
+        match target {
+            LeaveReview::Close => self.sessions_read = false,
+            LeaveReview::Open(id) => self.open_review(id, None, ctx),
+            LeaveReview::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
 
@@ -2222,7 +2268,6 @@ impl AppState {
         let Self {
             board: Some(board),
             thumbnails,
-            found,
             tr,
             ..
         } = self
@@ -2256,10 +2301,7 @@ impl AppState {
                             egui::vec2(ui.available_width(), ROW_HEIGHT),
                         );
                         let thumbnail = if ui.is_rect_visible(next) {
-                            let kind = found
-                                .as_ref()
-                                .and_then(|f| f.files.iter().find(|f| &f.path == input))
-                                .map_or(MediaKind::Image, |f| f.kind);
+                            let kind = MediaKind::of(input).unwrap_or(MediaKind::Image);
                             thumbnails
                                 .as_mut()
                                 .and_then(|t| t.get(input, kind).flatten())
@@ -2514,6 +2556,11 @@ enum LeaveReview {
     Close,
     Open(SessionId),
     Quit,
+}
+
+enum LeavingReview {
+    Asking(LeaveReview),
+    Waiting(LeaveReview),
 }
 
 /// A review waiting in the sidebar: the folder it saves to, when its run was, and how many
@@ -3354,6 +3401,107 @@ fn state_id(state: ItemState) -> &'static str {
 mod tests {
     use super::*;
     use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn confirming_leave_cancels_and_waits_for_a_published_render_to_be_recorded() {
+        use cloakframe_core::review::{Digest, ReviewKey, ReviewRevision};
+        use cloakframe_engine::identity::SourceStamp;
+        use cloakframe_engine::run::ItemOutcome;
+        use cloakframe_engine::session::{FORMAT_VERSION, Session, SessionItem, StoredMedia};
+
+        let id = SessionId::generate();
+        let path = std::env::temp_dir().join(format!("cloakframe-leave-review-{}", id.as_str()));
+        let folders = run::Folders {
+            data: Some(path.clone()),
+            models: None,
+            app_models: false,
+        };
+        let store = folders.sessions().unwrap();
+        let input = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let item = |item: ItemId| SessionItem {
+            item,
+            input: input.clone(),
+            destination: PathBuf::from(format!("photo-{}.png", item.0)),
+            conflict: None,
+            suggestion: None,
+            source: SourceStamp::of(&input).unwrap(),
+            revision: ReviewRevision::first(ReviewKey {
+                input: Digest([1; 32]),
+                models: Digest([2; 32]),
+                settings: Digest([3; 32]),
+                timeline: Digest([4; 32]),
+            }),
+            media: StoredMedia::Photo {
+                detections: Vec::new(),
+                edits: Default::default(),
+            },
+            evidence: Vec::new(),
+        };
+        let published = item(ItemId(1));
+        let remaining = item(ItemId(2));
+        let session = Session {
+            version: FORMAT_VERSION,
+            output: path.join("out"),
+            items: vec![published.clone(), remaining.clone()],
+            options: None,
+        };
+        store.save(&id, &session).unwrap();
+        let settings = Settings {
+            language: Some(Language::En),
+            ..Settings::default()
+        };
+        let tools = Tools::default();
+        let state = AppState::new(settings, None, Vec::new()).with_tools(tools, folders);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1100.0, 760.0))
+            .build_ui_state(|ui, state: &mut AppState| state.ui(ui), state);
+        let ctx = harness.ctx.clone();
+        let state = harness.state_mut();
+        state.open_review(id.clone(), None, &ctx);
+        let (cancel, release, done) =
+            state
+                .review
+                .as_mut()
+                .unwrap()
+                .review
+                .hold_published_render(ItemOutcome {
+                    item: published.item,
+                    input: published.input,
+                    destination: session.output.join(published.destination),
+                    state: ItemState::Published(PublishBasis::Reviewed),
+                    analysis: Default::default(),
+                    failure: None,
+                    notes: Vec::new(),
+                });
+        harness.run();
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "New Task")
+            .click();
+        harness.run();
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Leave")
+            .click();
+        harness.step();
+        assert!(cancel.is_cancelled());
+        assert!(matches!(
+            harness.state().leaving,
+            Some(LeavingReview::Waiting(LeaveReview::Close))
+        ));
+        assert!(matches!(store.lock(&id), Err(SessionError::InUse)));
+        assert_eq!(store.load(&id).unwrap().items, session.items);
+        harness.step();
+        assert!(harness.state().review.is_some());
+
+        release.send(()).unwrap();
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        harness.step();
+        assert!(harness.state().review.is_none());
+        assert!(harness.state().leaving.is_none());
+        assert!(store.lock(&id).is_ok());
+        assert_eq!(store.load(&id).unwrap().items, [remaining]);
+        drop(harness);
+        std::fs::remove_dir_all(path).unwrap();
+    }
 
     #[test]
     fn a_long_notice_wraps_without_pushing_its_close_button_outside_the_column() {
