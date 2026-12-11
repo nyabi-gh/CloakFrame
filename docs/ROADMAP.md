@@ -93,11 +93,6 @@ close it. Check the caller and the full scope before recording a change of state
 - **Japanese translations.** Messages under `## needs review` in
   `crates/cloakframe-app/assets/i18n/ja.ftl` are machine drafts that need a Japanese
   reviewer.
-- **Video detection before the comparison.** Two risks from [M0_M5_REVIEW](M0_M5_REVIEW.md),
-  on their own branch before the comparison with 1.12.1 (plan M6 decision 2026-10-25):
-  the coarse-view check of video tiles passes on a detection of any score, looser than for
-  photos (7), and a moving subject becomes a new track well before 2 s, leaving the frames
-  between unmasked and unreported (10).
 - **"Image" masking method.** Core and the photo pipeline have it, but the video pipeline,
   the saved settings and sessions, and the app do not. Add them together, design first
   ([M6_UX](M6_UX.md), decision 2026-10-27).

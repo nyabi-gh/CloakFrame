@@ -152,9 +152,9 @@ impl Default for PostProcessConfig {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TrackingWindows {
     /// Two seconds, where 1.12.1 gave one: a subject missed for longer started a new track, and
-    /// the frames between were published bare without a warning (docs/M5_RENDER.md). A moving
-    /// subject can start one sooner: the predicted box moves at most one side of the box, so one
-    /// that moved further fails the overlap test (docs/M0_M5_REVIEW.md, item 10).
+    /// the frames between were published bare without a warning (docs/M5_RENDER.md). For steadily
+    /// moving subjects, the tracker also tries an extrapolation of up to six times the box's longer
+    /// side. Extreme speed or a direction change can still start a new track.
     pub max_lost: f64,
     pub max_since_high: f64,
     pub max_since_high_moving: f64,

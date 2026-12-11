@@ -240,7 +240,7 @@
 5. [x] `video.rs`: 디코드 실패 프레임 무한 재요청 중단, 일시정지 프레임 텍스처 최대 크기(8,192px) 리사이즈/캡, 마스킹 요청 세대 매칭.
 6. [x] `core/mask.rs` & `engine`: `Overlay::new`/`ImageMut::new` `checked_mul`, `VideoProcessor::new`의 `CustomImage` 조기 거부, `session.rs` 폴더 `fsync` 경고 처리 및 `SystemTime` 직렬화 방어, `record.rs` 역방향 블록 길이 검증.
 
-### 후속 완료 내역 (`ec5a003`, `92267f2`, `5615ea0`, CI 수정)
+### 후속 완료 내역 (`ec5a003`, `92267f2`, `5615ea0`, CI 수정, `4192e04`·영상 추적 개선)
 - [x] **앱 엣지 케이스·i18n·매니페스트(`ec5a003`)**: 렌더 중 검토 이탈 시 취소·완료 대기 후 락 해제, 편집기 키 반복 차단, 타임라인 스크롤바 폭 보정, `Draft::change` 제스처 정리, 사진 타일 캐시 LRU, Linux 단축키 가드 및 `app_id`/아이콘/창 크기 검증, Windows `ShellExecuteW`, 미사용 키 제거 및 3개 국어 용어 정리, `manifests/rust.toml` 동기화.
 - [x] **CLI 기능 동등성·파서 견고성(`92267f2`)**: `--method`, `--mosaic-strength`, `--sensitivity`, `--remove-audio`, `--` 구분자, 서브커맨드별 인자 검증, Unix `SIGHUP` `errno` 보존, 파이프 안전 출력, `CONTRIBUTING.md` 갱신.
 - [x] **엔진·코어 하드닝 및 EXIF fuzz 타깃(`5615ea0`)**: `SessionLock` 경로 동일성 검증 및 `.cloakframe-tmp-*.json` 정리, 폴더별 `NameRule` 충돌 판정(D10), `publish.rs` `NotFound` 무시, `Preview::seconds`/`decode::source_frame` 범위 방어, 트랙 요약 이진 검색, `PostProcessor::ended` 정리, YuNet `i64` NMS, `resize.rs` 버퍼 재사용, `beside_a_digest` 패닉 취소 가드, EXIF 패딩 크기 보정 및 `fuzz/fuzz_targets/exif_reader.rs` CI 연동.
@@ -248,6 +248,9 @@
   - `serde 1.0.230`, `serde_json 1.0.157`, `url 2.5.9`, `pin-project-lite 0.2.19` 갱신 및 `zip 8.6.0` 신규 권고 4건 사유 기록(`deny.toml`).
   - Windows `test-ffmpeg` URL을 동일 SHA-256의 GitHub 릴리스(`GyanD/codexffmpeg`)로 전환(503 해소).
   - `SessionLock::drop`에서 명시적 `File::unlock()` 호출 추가(Unix에서 FFmpeg `fork`→`execve` 중 복제된 fd로 인해 `flock`이 잠시 남아 `InUse`가 발생하던 경합 해소).
+- [x] **영상 감지·추적 위험 2건 해소 (`4192e04`, M0_M5_REVIEW #7·#10)**:
+  - #7(`4192e04`): `tiles.rs`의 `Finding::stands`가 성긴 보기 확인 시 해당 종류의 가림 임계값 이상 감지만 인정하도록 정합화(사진 C-run 기준 일치, 임계값 미만 전체 보기 감지는 추적용 유지).
+  - #10: `ByteTracker`에 기존 1변 예측 뒤 남은 미매칭 트랙·고신뢰 감지 대상 2차 등속 외삽 재연결(관측 3회 이상, 최대 6배 변, 클램핑 벽 금지, `size_jump_too_large`·`motion_too_fast` 게이트 유지) 추가. 40 px 얼굴 2–4 px/프레임 이동 시 2초(59프레임) 전체 재연결·선형 보간, 영상 추적 벤치마크 `tiles-on` 노출 `912 → 852`(−60프레임, `tiles-off` `5,322` 유지).
 
 ### 2단계: M7 완료 (배포 체계 완성)
 1. macOS Developer ID 서명·공증 DMG + Sparkle 2.9.4 통합.
@@ -255,10 +258,10 @@
 3. 릴리스 워크플로에 SBOM·`manifests/native.toml` 첨부, 정식 릴리스 경로 정비, 모델 미러 구축.
 
 ### 3단계: M8 품질·기능·문서 완성 (2.0.0 Stable)
-1. **다음 세션 1순위 — 영상 감지·추적 위험 2건 개선** (`M0_M5_REVIEW` #7 영상 타일 성긴 보기 확인 기준 정합화, #10 움직이는 대상 재연결 창 검토·개선) 및 1.12.1 대비 품질·속도 벤치마크.
-2. `CustomImage` 영상/앱 통합 (설계 선행 → 영상 파이프라인·세션/설정·앱 UI).
-3. `app.rs`(3,500줄+)·`editor.rs`(2,400줄+) 모듈 분할, `ja.ftl` 원어민 검수(346키), `README.md`·`CHANGELOG.md` 2.0 정식 릴리스 전환.
+1. **다음 1순위 — `"Image"` (`CustomImage`) 가리기 방식 통합** (설계 선행 → 영상 파이프라인·세션/설정·앱 UI·CLI 연동) 및 1.12.1 대비 품질·속도 비교.
+2. `app.rs`(3,500줄+)·`editor.rs`(2,400줄+) 모듈 분할, 남은 저위험 항목(`ROADMAP.md` `Remaining low-severity review items`) 정리.
+3. `ja.ftl` 원어민 검수(346키), `README.md`·`CHANGELOG.md` 2.0 정식 릴리스 전환.
 
 ### 다음 세션 시작 가이드
-- **먼저 확인할 것**: `gh run list --limit 5`로 최신 `CI` 및 `Benchmark` 워크플로가 3개 OS 모두 통과했는지 확인.
-- **권장 시작 작업**: `docs/ROADMAP.md`의 `Video detection before the comparison` (`crates/cloakframe-engine/src/detect/tiles.rs`, `video/analysis.rs`, `crates/cloakframe-core/src/tracking/tracker.rs`)부터 착수.
+- **먼저 확인할 것**: `gh run list --limit 5`로 최신 `CI` 및 `Video benchmark` 워크플로 통과 여부 확인.
+- **권장 시작 작업**: `docs/ROADMAP.md`의 `"Image" masking method` (설계 선행 후 영상 파이프라인·세션/설정·앱 통합) 또는 남은 저위험 엔진/코어 항목 정리.
