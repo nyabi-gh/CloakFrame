@@ -19,6 +19,7 @@ use cloakframe_engine::media::encode::{OutputCodec, Quality};
 use cloakframe_engine::media_processor::MediaProcessor;
 use cloakframe_engine::model_files::download::{Https, download};
 use cloakframe_engine::model_files::{MODEL_FILES, ModelStore, Status, model_file};
+use cloakframe_engine::photo::mask::load_overlay;
 use cloakframe_engine::photo::metadata::MetadataPolicy;
 use cloakframe_engine::photo::process::{PhotoProcessor, PhotoSettings};
 use cloakframe_engine::review::{ReviewDecisions, apply};
@@ -29,12 +30,17 @@ use cloakframe_engine::startup::{self, StartError, Started};
 use cloakframe_engine::video::analysis::AnalysisSettings;
 use cloakframe_engine::video::process::{Tools, VideoProcessor, VideoSettings};
 
+#[cfg(test)]
+#[path = "../../tests/common/mod.rs"]
+mod test_support;
+
 const USAGE: &str = "\
 usage:
   cloakframe-cli run --output DIR --ort-library FILE [--models DIR]
                      [--faces yolo5face-n|yunet|off] [--plates on|off] [--tiles on|off]
                      [--gpu on|off] [--gpu-pack DIR] [--sensitivity 1..5]
-                     [--method fill|mosaic|blur] [--mosaic-strength 4..12] [--shape rectangle|ellipse]
+                     [--method fill|mosaic|blur|image] [--image FILE]
+                     [--mosaic-strength 4..12] [--shape rectangle|ellipse]
                      [--coverage narrow|standard|wide] [--review required|off]
                      [--keep-metadata [--keep-gps]] [--recursive] [--workers N] [--sessions DIR]
                      [--videos --ffmpeg FILE --ffprobe FILE [--mask X,Y,W,H...]
@@ -42,8 +48,8 @@ usage:
                        [--hardware-encode on|off] [--remove-audio]] [--] INPUT...
   cloakframe-cli review --session ID --decisions FILE [--faces yolo5face-n|yunet|off]
                          [--plates on|off] [--tiles on|off] [--sensitivity 1..5]
-                         [--method fill|mosaic|blur] [--mosaic-strength 4..12]
-                         [--shape rectangle|ellipse]
+                          [--method fill|mosaic|blur|image] [--image FILE]
+                          [--mosaic-strength 4..12] [--shape rectangle|ellipse]
                         [--coverage narrow|standard|wide]
                         [--keep-metadata [--keep-gps]] [--workers N] [--sessions DIR]
                         [--videos --ffmpeg FILE --ffprobe FILE [--mask X,Y,W,H...]
@@ -70,8 +76,9 @@ build can, and a model the GPU fails moves to the CPU for the rest of the run. -
 masks an ellipse in the padded box, which still covers all of the detected box; by default the
 whole padded box is masked. --coverage is how far past each detected box the mask reaches on
 every side: narrow 8%, standard 18% (the default, as in 1.12.1) or wide 30% of the box's size.
---method selects solid fill (default), mosaic, or blur with soft edges. --mosaic-strength is
-the number of cells along the short side of the mask, from 4 to 12 (default 8).
+--method selects solid fill (default), mosaic, blur with soft edges, or a custom image.
+--method image requires --image FILE on run and review. --mosaic-strength is the number of
+cells along the short side of the mask, from 4 to 12 (default 8).
 --sensitivity sets the face and plate score thresholds from 1 (0.70) to 5 (0.30);
 the default is 3 (0.50). After --, arguments are positional, even if they start with --.
 Pass review the same analysis and output settings, including video options, that made the
@@ -160,6 +167,7 @@ struct Options {
     plates: Option<bool>,
     tiles: Option<bool>,
     method: Option<Method>,
+    image: Option<PathBuf>,
     mosaic_strength: Option<MosaicStrength>,
     sensitivity_score: Option<f32>,
     shape: Option<Shape>,
@@ -280,9 +288,15 @@ fn parse(command: &str, args: Vec<String>) -> Result<Options, String> {
                     "fill" => Method::Fill,
                     "mosaic" => Method::Mosaic,
                     "blur" => Method::Blur,
-                    other => return Err(format!("--method is fill, mosaic or blur, not {other}")),
+                    "image" => Method::CustomImage,
+                    other => {
+                        return Err(format!(
+                            "--method is fill, mosaic, blur or image, not {other}"
+                        ));
+                    }
                 })
             }
+            "--image" => o.image = Some(args.value(&arg)?.into()),
             "--mosaic-strength" => {
                 let value = args.value(&arg)?;
                 o.mosaic_strength = Some(
@@ -392,6 +406,11 @@ fn parse(command: &str, args: Vec<String>) -> Result<Options, String> {
     if o.keep_gps && !o.keep_metadata {
         return Err("--keep-gps needs --keep-metadata".into());
     }
+    match (o.method, &o.image) {
+        (Some(Method::CustomImage), None) => return Err("--method image needs --image FILE".into()),
+        (Some(Method::CustomImage), Some(_)) | (_, None) => {}
+        (_, Some(_)) => return Err("--image can only be used with --method image".into()),
+    }
     let video_flags = o.ffmpeg.is_some()
         || o.ffprobe.is_some()
         || !o.masks.is_empty()
@@ -437,6 +456,12 @@ fn photo_settings(o: &Options) -> Result<PhotoSettings, CliError> {
     };
     let style = MaskStyle::default();
     let method = o.method.unwrap_or(style.method);
+    let overlay = o
+        .image
+        .as_deref()
+        .map(load_overlay)
+        .transpose()
+        .map_err(|e| failed(e.to_string()))?;
     Ok(PhotoSettings {
         models,
         thresholds: Thresholds {
@@ -451,8 +476,8 @@ fn photo_settings(o: &Options) -> Result<PhotoSettings, CliError> {
             soft_edges: method == Method::Blur,
             mosaic_strength: o.mosaic_strength.unwrap_or(style.mosaic_strength),
         },
+        overlay,
         metadata,
-        ..PhotoSettings::default()
     })
 }
 
@@ -465,6 +490,7 @@ fn video_settings(o: &Options, photo: &PhotoSettings) -> VideoSettings {
         remove_audio: o.remove_audio,
         masks: o.masks.clone(),
         style: photo.style,
+        overlay: photo.overlay.clone(),
         analysis: AnalysisSettings {
             models: photo.models,
             thresholds: photo.thresholds,
@@ -1389,6 +1415,7 @@ fn report(result: Result<u8, CliError>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TestDir;
 
     fn parsed(args: &[&str]) -> Result<Options, String> {
         parse("run", args.iter().map(|&arg| arg.to_owned()).collect())
@@ -1409,8 +1436,63 @@ mod tests {
         }
         assert!(matches!(
             parsed(&["--method", "pixelate"]),
-            Err(message) if message == "--method is fill, mosaic or blur, not pixelate"
+            Err(message) if message == "--method is fill, mosaic, blur or image, not pixelate"
         ));
+    }
+
+    #[test]
+    fn run_and_review_load_the_custom_image_for_photos_and_videos() {
+        let dir = TestDir::new();
+        let path = dir.path().join("mask image.png");
+        let pixel = [35, 85, 135, 185];
+        image::RgbaImage::from_pixel(1, 1, image::Rgba(pixel))
+            .save(&path)
+            .unwrap();
+        for command in ["run", "review"] {
+            let options = parse(
+                command,
+                ["--method", "image", "--image", path.to_str().unwrap()]
+                    .map(str::to_owned)
+                    .into(),
+            )
+            .unwrap();
+            assert_eq!(options.image.as_deref(), Some(path.as_path()));
+            assert_eq!(options.method, Some(Method::CustomImage));
+            let photo = photo_settings(&options).unwrap();
+            assert_eq!(photo.style.method, Method::CustomImage);
+            assert!(!photo.style.soft_edges);
+            assert_eq!(photo.overlay.as_ref().unwrap().rgba(), pixel);
+            let video = video_settings(&options, &photo);
+            assert_eq!(video.style, photo.style);
+            assert_eq!(video.overlay, photo.overlay);
+        }
+    }
+
+    #[test]
+    fn image_flag_and_method_require_each_other() {
+        assert!(matches!(
+            parsed(&["--method", "image"]),
+            Err(message) if message == "--method image needs --image FILE"
+        ));
+        for args in [
+            ["--image", "mask.png"].as_slice(),
+            &["--method", "fill", "--image", "mask.png"],
+        ] {
+            assert!(matches!(
+                parsed(args),
+                Err(message) if message == "--image can only be used with --method image"
+            ));
+        }
+    }
+
+    #[test]
+    fn image_flag_is_only_allowed_on_run_and_review() {
+        for command in ["models", "sessions", "gpu-pack"] {
+            assert!(matches!(
+                parse(command, ["--image", "mask.png"].map(str::to_owned).into()),
+                Err(message) if message == format!("{command} does not take --image")
+            ));
+        }
     }
 
     #[test]

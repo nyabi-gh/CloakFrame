@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use cloakframe_core::detection::DetectionKind;
 use cloakframe_core::geometry::Rect;
 use cloakframe_core::item::{ItemId, PublishBasis, PublishPermit};
-use cloakframe_core::mask::{MaskError, MaskStyle, Method, MosaicGrid, Region};
+use cloakframe_core::mask::{MaskError, MaskStyle, Method, MosaicGrid, Overlay, Region};
 use cloakframe_core::review::{Digest, ManualTrack, VideoEdits};
 use cloakframe_core::tracking::TrackId;
 use image::{DynamicImage, RgbImage};
@@ -61,6 +61,7 @@ pub struct VideoSettings {
     /// Areas masked in every frame, in display pixels.
     pub masks: Vec<Rect>,
     pub style: MaskStyle,
+    pub overlay: Option<Overlay>,
     pub analysis: AnalysisSettings,
 }
 
@@ -73,6 +74,7 @@ impl Default for VideoSettings {
             remove_audio: false,
             masks: Vec::new(),
             style: MaskStyle::default(),
+            overlay: None,
             analysis: AnalysisSettings::default(),
         }
     }
@@ -103,6 +105,14 @@ impl VideoSettings {
                 m.width().to_bits(),
                 m.height().to_bits()
             ));
+        }
+        if let Some(overlay) = &self.overlay {
+            h.update(format!(
+                "overlay {}x{}\n",
+                overlay.width(),
+                overlay.height()
+            ));
+            h.update(overlay.rgba());
         }
         Digest(h.finalize().into())
     }
@@ -329,7 +339,7 @@ impl VideoProcessor {
 
     /// Each item's records go in a folder of its own under `records`, made when it is analyzed.
     pub fn new(tools: Tools, settings: VideoSettings, records: PathBuf) -> Result<Self, MaskError> {
-        if settings.style.method == Method::CustomImage {
+        if settings.style.method == Method::CustomImage && settings.overlay.is_none() {
             return Err(MaskError::MissingOverlay);
         }
         let encoders = Mutex::new(Encoders::new(settings.hardware_encode));
@@ -533,6 +543,7 @@ pub(super) fn mask_frame(
     frame: &mut Rgb8Image,
     regions: &[Region],
     style: &MaskStyle,
+    overlay: Option<&Overlay>,
 ) -> Result<(), ApplyError> {
     if regions.is_empty() {
         return Ok(());
@@ -540,7 +551,7 @@ pub(super) fn mask_frame(
     let buffer = RgbImage::from_raw(frame.width, frame.height, std::mem::take(&mut frame.data))
         .expect("the reader sizes the buffer to the frame");
     let mut image = DynamicImage::ImageRgb8(buffer);
-    let result = mask::apply(&mut image, regions, style, None);
+    let result = mask::apply(&mut image, regions, style, overlay);
     frame.data = image.into_rgb8().into_raw();
     result
 }
@@ -608,7 +619,13 @@ impl VideoProcessor {
                     }
                 }
                 masks.frame(read as u64, &entries, &mut regions);
-                mask_frame(&mut frame, &regions, &self.settings.style).map_err(PassError::Mask)?;
+                mask_frame(
+                    &mut frame,
+                    &regions,
+                    &self.settings.style,
+                    self.settings.overlay.as_ref(),
+                )
+                .map_err(PassError::Mask)?;
                 read += 1;
                 ctx.progress
                     .set((listed + read as u64) * pixels, 2 * listed * pixels);
@@ -988,6 +1005,48 @@ mod tests {
             PathBuf::new(),
         );
         assert!(matches!(result, Err(MaskError::MissingOverlay)));
+    }
+
+    #[test]
+    fn custom_image_changes_the_video_digest_and_paints_the_frame() {
+        let pixel = [23, 123, 223, 255];
+        let mut settings = VideoSettings {
+            style: MaskStyle {
+                method: Method::CustomImage,
+                ..MaskStyle::default()
+            },
+            overlay: Some(Overlay::new(2, 1, pixel.repeat(2)).unwrap()),
+            ..VideoSettings::default()
+        };
+        let original = settings.digest();
+        let processor = VideoProcessor::new(
+            Tools {
+                ffmpeg: PathBuf::new(),
+                ffprobe: PathBuf::new(),
+            },
+            settings.clone(),
+            PathBuf::new(),
+        )
+        .unwrap();
+        settings.overlay = Some(Overlay::new(1, 2, pixel.repeat(2)).unwrap());
+        assert_ne!(settings.digest(), original);
+        settings.overlay = Some(Overlay::new(2, 1, [24, 123, 223, 255].repeat(2)).unwrap());
+        assert_ne!(settings.digest(), original);
+
+        let mut frame = Rgb8Image {
+            width: 4,
+            height: 4,
+            data: vec![0; 4 * 4 * 3],
+        };
+        let region = Region::new(Rect::new(0.0, 0.0, 4.0, 4.0).unwrap());
+        mask_frame(
+            &mut frame,
+            &[region],
+            &processor.settings.style,
+            processor.settings.overlay.as_ref(),
+        )
+        .unwrap();
+        assert_eq!(frame.data, pixel[..3].repeat(16));
     }
 
     /// Runs `step` with a context for `input` published to `out/clip.mp4`.

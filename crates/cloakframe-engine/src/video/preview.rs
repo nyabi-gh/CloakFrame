@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use cloakframe_core::geometry::Rect;
 use cloakframe_core::item::ItemId;
-use cloakframe_core::mask::{MaskStyle, MosaicGrid, Region};
+use cloakframe_core::mask::{MaskStyle, MosaicGrid, Overlay, Region};
 use cloakframe_core::review::{EditError, ManualBox, VideoEdits};
 use cloakframe_core::tracking::TrackId;
 
@@ -77,6 +77,7 @@ pub struct Preview {
     grids: BTreeMap<TrackId, MosaicGrid>,
     fixed: Vec<Region>,
     style: MaskStyle,
+    overlay: Option<Overlay>,
     tracks: Vec<TrackSummary>,
 }
 
@@ -120,6 +121,7 @@ impl VideoProcessor {
             grids,
             fixed,
             style,
+            overlay: self.settings.overlay.clone(),
             tracks: video.tracks.clone(),
         })
     }
@@ -258,7 +260,7 @@ impl Preview {
                     .map(|g| MosaicGrid::new((g.cell() as f32 * sx).round() as u32));
             }
         }
-        mask_frame(frame, regions, &self.style).map_err(PreviewError::Mask)
+        mask_frame(frame, regions, &self.style, self.overlay.as_ref()).map_err(PreviewError::Mask)
     }
 
     /// Frames `from..` one after another at `long_edge`, masked under `edits` if given, for
@@ -373,6 +375,7 @@ mod tests {
             grids: BTreeMap::new(),
             fixed: Vec::new(),
             style: MaskStyle::default(),
+            overlay: None,
             tracks: Vec::new(),
         };
         assert_eq!(preview.seconds(0), 0.0);

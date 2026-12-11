@@ -366,6 +366,30 @@ fn options() -> TransformOptions {
     }
 }
 
+pub(crate) fn to_srgb_rgba8(image: DynamicImage, icc: Option<&[u8]>) -> image::RgbaImage {
+    let rgba = image.into_rgba8();
+    let Some(profile) = icc.and_then(|bytes| ColorProfile::new_from_slice(bytes).ok()) else {
+        return rgba;
+    };
+    if profile.color_space != DataColorSpace::Rgb {
+        return rgba;
+    }
+    let Ok(transform) = profile.create_transform_8bit(
+        Layout::Rgba,
+        &ColorProfile::new_srgb(),
+        Layout::Rgba,
+        options(),
+    ) else {
+        return rgba;
+    };
+    let mut converted = image::RgbaImage::new(rgba.width(), rgba.height());
+    if transform.transform(rgba.as_raw(), &mut converted).is_ok() {
+        converted
+    } else {
+        rgba
+    }
+}
+
 fn to_srgb(from: &ColorProfile, image: &mut DynamicImage) -> Result<(), ColorError> {
     let srgb = ColorProfile::new_srgb();
     let failed = |e: moxcms::CmsError| ColorError(e.to_string());

@@ -82,8 +82,10 @@ downloads them (YOLO5Face-n, which is for non-commercial use only, also needs
 `--accept-terms`). The command-line tests download the two MIT-licensed models
 from GitHub, so they need the network.
 
-`--method fill|mosaic|blur` selects the mask (default `fill`; blur has soft
-edges). `--mosaic-strength 4..12` sets the number of cells along the short
+`--method fill|mosaic|blur|image` selects the mask (default `fill`; blur has soft
+edges). Use `--method image --image FILE` to mask photos and videos with a custom
+overlay. Use the same overlay image when resuming the session with `review`.
+`--mosaic-strength 4..12` sets the number of cells along the short
 side of a mosaic mask (default 8). `--shape rectangle|ellipse` sets the shape
 (default `rectangle`); `--coverage narrow|standard|wide` sets the padding to 8%,
 18% (default), or 30% of the detected box's size on each side. Pass the same
