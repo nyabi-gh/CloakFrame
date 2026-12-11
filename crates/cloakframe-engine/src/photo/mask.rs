@@ -58,10 +58,10 @@ impl Classify for MaskError {
 
 /// Loads a still image as straight sRGB RGBA8 pixels for the custom image mask.
 pub fn load_overlay(path: &Path) -> Result<Overlay, OverlayError> {
-    let source = decode::read_source(path).map_err(OverlayError::Read)?;
-    let decoded = decode::decode(
-        &source,
+    let (source, decoded) = decode::read_and_decode(
+        path,
         &MemoryBudget::for_this_computer(),
+        0,
         &CancelToken::new(),
     )
     .map_err(OverlayError::Read)?;

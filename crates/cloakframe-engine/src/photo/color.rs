@@ -101,66 +101,66 @@ pub enum EmbeddedIcc {
 
 /// The ICC profile embedded in the source, from the bytes already read.
 pub fn embedded_icc(source: &Source) -> EmbeddedIcc {
-    if source.format == ImageFormat::Bmp {
-        return bmp_icc(&source.bytes);
-    }
-    let found = read_icc(source);
+    let found = match source.format {
+        ImageFormat::Bmp => return bmp_icc(&source.bytes),
+        ImageFormat::Webp => return webp_icc(&source.bytes),
+        ImageFormat::Jpeg => jpeg_icc(&source.bytes),
+        ImageFormat::Tiff => tiff_icc(&source.bytes),
+        ImageFormat::Png => png_icc(&source.bytes),
+    };
     match found {
         Some(profile) => EmbeddedIcc::Profile(profile),
-        None if has_icc_chunk(source) => EmbeddedIcc::Unreadable,
+        None if source.format == ImageFormat::Png && has_png_icc_chunk(&source.bytes) => {
+            EmbeddedIcc::Unreadable
+        }
         None => EmbeddedIcc::None,
     }
 }
 
-/// Whether PNG `iCCP` or WebP `ICCP` is present. image drops a damaged profile chunk without an
+/// Whether PNG `iCCP` is present. image drops a damaged profile chunk without an
 /// error, which would otherwise look like an untagged image.
-fn has_icc_chunk(source: &Source) -> bool {
-    let b = &source.bytes;
-    match source.format {
-        ImageFormat::Png => {
-            let mut at = 8;
-            while let (Some(len), Some(kind)) = (
-                b.get(at..at + 4)
-                    .map(|l| u32::from_be_bytes(l.try_into().unwrap()) as usize),
-                b.get(at + 4..at + 8),
-            ) {
-                match kind {
-                    b"iCCP" => return true,
-                    b"IDAT" | b"IEND" => return false,
-                    _ => at = at.saturating_add(12).saturating_add(len),
-                }
-            }
-            false
+fn has_png_icc_chunk(bytes: &[u8]) -> bool {
+    let mut at = 8;
+    while let (Some(len), Some(kind)) = (
+        bytes
+            .get(at..at + 4)
+            .map(|l| u32::from_be_bytes(l.try_into().unwrap()) as usize),
+        bytes.get(at + 4..at + 8),
+    ) {
+        match kind {
+            b"iCCP" => return true,
+            b"IDAT" | b"IEND" => return false,
+            _ => at = at.saturating_add(12).saturating_add(len),
         }
-        ImageFormat::Webp => {
-            let mut at = 12;
-            while let (Some(kind), Some(len)) = (
-                b.get(at..at + 4),
-                b.get(at + 4..at + 8)
-                    .map(|l| u32::from_le_bytes(l.try_into().unwrap()) as usize),
-            ) {
-                if kind == b"ICCP" {
-                    return true;
-                }
-                at = at
-                    .saturating_add(8)
-                    .saturating_add(len)
-                    .saturating_add(len & 1);
-            }
-            false
-        }
-        _ => false,
     }
+    false
 }
 
-fn read_icc(source: &Source) -> Option<Vec<u8>> {
-    match source.format {
-        ImageFormat::Jpeg => return jpeg_icc(&source.bytes),
-        ImageFormat::Tiff => return tiff_icc(&source.bytes),
-        ImageFormat::Png | ImageFormat::Webp => {}
-        ImageFormat::Bmp => unreachable!("BMP profiles are read by bmp_icc"),
+fn webp_icc(bytes: &[u8]) -> EmbeddedIcc {
+    if !bytes.starts_with(b"RIFF") || bytes.get(8..12) != Some(b"WEBP") {
+        return EmbeddedIcc::None;
     }
-    let mut decoder = decode::reader(&source.bytes, source.format, 0)
+    let mut chunks = &bytes[12..];
+    while let Some((header, payload)) = chunks.split_first_chunk::<8>() {
+        let len = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+        if &header[..4] == b"ICCP" {
+            return match payload.get(..len) {
+                Some(profile) if len != 0 && len as u64 <= decode::MAX_ICC_BYTES => {
+                    EmbeddedIcc::Profile(profile.to_vec())
+                }
+                _ => EmbeddedIcc::Unreadable,
+            };
+        }
+        let Some(rest) = payload.get(len.saturating_add(len & 1)..) else {
+            break;
+        };
+        chunks = rest;
+    }
+    EmbeddedIcc::None
+}
+
+fn png_icc(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut decoder = decode::reader(bytes, ImageFormat::Png, 0)
         .into_decoder()
         .ok()?;
     decoder

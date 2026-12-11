@@ -10,7 +10,7 @@ use std::sync::{Arc, mpsc};
 use cloakframe_core::mask::{MaskStyle, Overlay, Region};
 use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::photo::budget::MemoryBudget;
-use cloakframe_engine::photo::decode::{decode, read_source};
+use cloakframe_engine::photo::decode::read_and_decode;
 use cloakframe_engine::photo::mask;
 use eframe::egui;
 use image::{DynamicImage, RgbImage};
@@ -159,8 +159,8 @@ impl Picture {
                     sent
                 };
                 let budget = MemoryBudget::for_this_computer();
-                let decoded = match read_source(&source).and_then(|s| decode(&s, &budget, &token)) {
-                    Ok(decoded) => decoded,
+                let decoded = match read_and_decode(&source, &budget, 0, &token) {
+                    Ok((_, decoded)) => decoded,
                     Err(e) => {
                         tell(Made::Failed(e.to_string()));
                         return;

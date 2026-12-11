@@ -93,14 +93,6 @@ close it. Check the caller and the full scope before recording a change of state
 - **Japanese translations.** Messages under `## needs review` in
   `crates/cloakframe-app/assets/i18n/ja.ftl` are machine drafts that need a Japanese
   reviewer.
-- **Remaining low-severity review items.** Most items under "낮음" in
-  [M0_M6_REVIEW](M0_M6_REVIEW.md) and row 11 of [M0_M5_REVIEW](M0_M5_REVIEW.md) were closed in
-  `be3d0f5`, `ec5a003`, `92267f2`, `5615ea0` and `f6b4eb3` (including CLI options, the EXIF fuzz
-  target, and explicit `SessionLock` unlock on drop). Still open: macOS Dock Quit outside Cmd+Q,
-  WebP ICCP preallocation (`image-webp`), reading source bytes before acquiring a memory permit,
-  90°-rotated 4:2:2 JPEG chroma axis, cancel during `sync_all`, `process_ordered` head-of-line
-  blocking, CoreML cache directory fallback, single-frame WebM without duration, custom-image
-  overlay memory estimate, and out-of-bounds manual photo regions.
 - **Release documents.** Rewrite the README for CloakFrame 2 and write the CHANGELOG from
   [CHANGES_FROM_1.12.md](CHANGES_FROM_1.12.md), with the note that 1.x users install 2
   as a new app.
@@ -111,6 +103,8 @@ close it. Check the caller and the full scope before recording a change of state
 
 ## Waiting on upstream
 
+- **macOS Dock Quit.** `winit` does not expose `applicationShouldTerminate:`, so Dock Quit
+  and macOS logout bypass the app's close confirmation and session save. `Cmd+Q` works.
 - **turbojpeg-sys CRT.** Windows debug builds warn `LNK4098` because turbojpeg-sys 1.2.0
   does not pass a CRT to libjpeg-turbo's CMake. Release builds are unaffected. Update
   `Cargo.lock` once a release carries the fix

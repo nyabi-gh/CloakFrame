@@ -13,7 +13,7 @@ use cloakframe_core::mask::{MaskError, MaskStyle, Method, Overlay};
 use cloakframe_core::review::{Digest, EditError};
 use sha2::{Digest as _, Sha256};
 
-use super::budget::{BudgetError, MemoryBudget};
+use super::budget::{BudgetError, MemoryBudget, overlay_working_bytes};
 use super::color::{self, ColorOutcome};
 use super::decode::{self, Decoded, ReadError, Source};
 use super::encode;
@@ -209,9 +209,13 @@ impl PhotoProcessor {
     }
 
     fn prepare(&self, ctx: &ItemContext<'_>) -> Result<Prepared, StepError> {
-        let source = decode::read_source(ctx.input).map_err(read_failed)?;
-        checkpoint(ctx)?;
-        let mut decoded = decode::decode(&source, &self.budget, ctx.cancel).map_err(read_failed)?;
+        let extra = (self.settings.style.method == Method::CustomImage)
+            .then_some(self.settings.overlay.as_ref())
+            .flatten()
+            .map_or(0, |o| overlay_working_bytes(o.width(), o.height()));
+        let (source, mut decoded) =
+            decode::read_and_decode(ctx.input, &self.budget, extra, ctx.cancel)
+                .map_err(read_failed)?;
         let color = color::apply(&source, &mut decoded.image).map_err(failed)?;
         Ok(Prepared {
             source,

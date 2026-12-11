@@ -15,7 +15,7 @@ use crate::run::{Classify, FailureKind};
 
 pub const MAX_FILE_BYTES: u64 = 2 << 30;
 pub const MAX_PIXELS: u64 = 512_000_000;
-/// The largest color profile read from a compressed chunk (PNG `iCCP`). A JPEG carries at most
+/// The largest color profile read from PNG `iCCP` or WebP `ICCP`. A JPEG carries at most
 /// 255 APP2 chunks of 65,519 bytes, about 16 MiB; larger profiles do not occur in practice.
 pub const MAX_ICC_BYTES: u64 = 16 << 20;
 
@@ -90,18 +90,33 @@ pub struct Source {
 }
 
 pub fn read_source(path: &Path) -> Result<Source, ReadError> {
+    read_stamped_source(path, source_stamp(path)?)
+}
+
+fn source_stamp(path: &Path) -> Result<SourceStamp, ReadError> {
     let stamp = SourceStamp::of(path)?;
     if stamp.size > MAX_FILE_BYTES {
         return Err(ReadError::FileTooLarge { bytes: stamp.size });
     }
-    let mut bytes = Vec::with_capacity(usize::try_from(stamp.size).unwrap_or(0));
-    File::open(path)?
-        .take(MAX_FILE_BYTES + 1)
+    Ok(stamp)
+}
+
+fn read_stamped_source(path: &Path, stamp: SourceStamp) -> Result<Source, ReadError> {
+    let mut file = File::open(path)?;
+    let mut bytes = Vec::with_capacity(stamp.size as usize);
+    Read::by_ref(&mut file)
+        .take(stamp.size)
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
-        return Err(ReadError::FileTooLarge {
-            bytes: bytes.len() as u64,
-        });
+    // Probe for growth without allocating beyond the reserved source size.
+    match file.read_exact(&mut [0]) {
+        Ok(()) if stamp.size == MAX_FILE_BYTES => {
+            return Err(ReadError::FileTooLarge {
+                bytes: MAX_FILE_BYTES + 1,
+            });
+        }
+        Ok(()) => return Err(ReadError::Decode("source grew while being read".into())),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {}
+        Err(e) => return Err(e.into()),
     }
     let format = sniff(&bytes).ok_or(ReadError::NotAnImage)?;
     Ok(Source {
@@ -175,6 +190,9 @@ pub fn header_dimensions(bytes: &[u8], format: ImageFormat) -> Result<(u32, u32)
         let side = |v: usize| u32::try_from(v).map_err(|_| ReadError::Decode("size".into()));
         return Ok((side(header.width)?, side(header.height)?));
     }
+    if format == ImageFormat::Webp {
+        check_webp(bytes, false)?;
+    }
     reader(bytes, format, 0)
         .into_dimensions()
         .map_err(|e| ReadError::Decode(e.to_string()))
@@ -195,6 +213,9 @@ fn pixel_layout(source: &Source) -> Result<PixelLayout, ReadError> {
             channels,
         });
     }
+    if source.format == ImageFormat::Webp {
+        check_webp(&source.bytes, false)?;
+    }
     let color = reader(&source.bytes, source.format, 0)
         .into_decoder()
         .map_err(|e| ReadError::Decode(e.to_string()))?
@@ -210,6 +231,40 @@ pub fn decode(
     budget: &MemoryBudget,
     cancel: &CancelToken,
 ) -> Result<Decoded, ReadError> {
+    let estimate = decode_estimate(source)?;
+    let permit = budget
+        .acquire(estimate, cancel)
+        .map_err(ReadError::Memory)?;
+    decode_with_permit(source, estimate, permit)
+}
+
+/// Reads and decodes a source while reserving memory before either operation.
+pub fn read_and_decode(
+    path: &Path,
+    budget: &MemoryBudget,
+    extra_bytes: u64,
+    cancel: &CancelToken,
+) -> Result<(Source, Decoded), ReadError> {
+    let stamp = source_stamp(path)?;
+    let read_permit = budget
+        .acquire_for_read(stamp.size, cancel)
+        .map_err(ReadError::Memory)?;
+    let source = read_stamped_source(path, stamp)?;
+    if cancel.is_cancelled() {
+        return Err(ReadError::Memory(BudgetError::Cancelled));
+    }
+    let estimate = decode_estimate(&source)?;
+    let permit = read_permit
+        .upgrade(estimate.saturating_add(extra_bytes), cancel)
+        .map_err(ReadError::Memory)?;
+    let decoded = decode_with_permit(&source, estimate, permit)?;
+    Ok((source, decoded))
+}
+
+fn decode_estimate(source: &Source) -> Result<u64, ReadError> {
+    if source.format == ImageFormat::Webp {
+        check_webp(&source.bytes, true)?;
+    }
     if has_several_frames(&source.bytes, source.format) {
         return Err(ReadError::SeveralFrames(source.format));
     }
@@ -221,10 +276,18 @@ pub fn decode(
     if pixels > MAX_PIXELS {
         return Err(ReadError::TooManyPixels { width, height });
     }
-    let estimate = estimated_bytes(pixels, source.bytes.len() as u64, pixel_layout(source)?);
-    let permit = budget
-        .acquire(estimate, cancel)
-        .map_err(ReadError::Memory)?;
+    Ok(estimated_bytes(
+        pixels,
+        source.bytes.len() as u64,
+        pixel_layout(source)?,
+    ))
+}
+
+fn decode_with_permit(
+    source: &Source,
+    estimate: u64,
+    permit: MemoryPermit,
+) -> Result<Decoded, ReadError> {
     let mut image = if source.format == ImageFormat::Jpeg {
         decode_jpeg(&source.bytes)?
     } else {
@@ -249,6 +312,40 @@ pub fn decode(
         orientation,
         permit,
     })
+}
+
+// image-webp may allocate the declared ICCP length before reading the chunk.
+fn check_webp(bytes: &[u8], full_file: bool) -> Result<(), ReadError> {
+    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return Err(ReadError::Decode("invalid WebP header".into()));
+    }
+    let mut at = 12;
+    while at < bytes.len() {
+        let Some(header) = bytes[at..].first_chunk::<8>() else {
+            if full_file {
+                return Err(ReadError::Decode("truncated WebP chunk header".into()));
+            }
+            break;
+        };
+        let len = u64::from(u32::from_le_bytes(header[4..].try_into().unwrap()));
+        let overflow = || ReadError::Decode("WebP chunk size overflow".into());
+        let end = (at as u64)
+            .checked_add(8)
+            .and_then(|v| v.checked_add(len))
+            .ok_or_else(overflow)?;
+        if &header[..4] == b"ICCP" && (len > MAX_ICC_BYTES || end > bytes.len() as u64) {
+            return Err(ReadError::Decode("invalid WebP color profile".into()));
+        }
+        if full_file && end > bytes.len() as u64 {
+            return Err(ReadError::Decode("truncated WebP chunk".into()));
+        }
+        let next = end.checked_add(len & 1).ok_or_else(overflow)?;
+        if next > bytes.len() as u64 {
+            break;
+        }
+        at = next as usize;
+    }
+    Ok(())
 }
 
 /// Refuses the TIFF layouts image would decode to wrong pixels or with an unhelpful error.
@@ -305,7 +402,7 @@ pub fn thumbnail(
     budget: &MemoryBudget,
     cancel: &CancelToken,
 ) -> Result<(u32, u32, Vec<u8>), ReadError> {
-    let decoded = decode(&read_source(path)?, budget, cancel)?;
+    let (_, decoded) = read_and_decode(path, budget, 0, cancel)?;
     let small = decoded.image.thumbnail(side, side).to_rgba8();
     Ok((small.width(), small.height(), small.into_raw()))
 }
@@ -341,6 +438,7 @@ pub fn detection_rgb8(image: &DynamicImage) -> Rgb8Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::photo::color::{EmbeddedIcc, embedded_icc};
     use crate::test_support::{TestDir, png_header};
     use image::{GenericImageView, ImageEncoder, Rgb, RgbImage};
 
@@ -572,6 +670,47 @@ mod tests {
             decode(&big, &MemoryBudget::new(1 << 30), &CancelToken::new()),
             Err(ReadError::Memory(BudgetError::TooLarge { .. }))
         ));
+    }
+
+    #[test]
+    fn a_webp_with_an_oversized_iccp_is_rejected_before_decoding() {
+        let dir = TestDir::new();
+        let bytes = b"RIFF\x1e\0\0\0WEBPVP8X\x0a\0\0\0\x20\0\0\0\0\0\0\0\0\0ICCP\xff\xff\xff\xff";
+        let source = source(&dir, "invalid.webp", bytes).unwrap();
+        for result in [
+            header_dimensions(bytes, ImageFormat::Webp).unwrap_err(),
+            decode(&source, &budget(), &CancelToken::new()).unwrap_err(),
+        ] {
+            assert!(matches!(result, ReadError::Decode(s) if s == "invalid WebP color profile"));
+        }
+        assert_eq!(embedded_icc(&source), EmbeddedIcc::Unreadable);
+    }
+
+    #[test]
+    fn budgets_source_size_before_sniffing_and_reserves_extra_working_bytes() {
+        let dir = TestDir::new();
+        let path = dir.path().join("input.png");
+        let cancel = CancelToken::new();
+        std::fs::write(&path, [0; 2]).unwrap();
+        assert!(matches!(
+            read_and_decode(&path, &MemoryBudget::new(1), 0, &cancel),
+            Err(ReadError::Memory(BudgetError::TooLarge {
+                needed: 2,
+                capacity: 1
+            }))
+        ));
+
+        let bytes = encode(&solid(8, 8), image::ImageFormat::Png);
+        std::fs::write(&path, &bytes).unwrap();
+        let capacity = 64 * 22 + bytes.len() as u64;
+        let budget = MemoryBudget::new(capacity);
+        assert!(matches!(
+            read_and_decode(&path, &budget, 1, &cancel),
+            Err(ReadError::Memory(BudgetError::TooLarge { needed, capacity: limit }))
+                if needed == capacity + 1 && limit == capacity
+        ));
+        let (_, decoded) = read_and_decode(&path, &budget, 0, &cancel).unwrap();
+        assert_eq!(decoded.image.dimensions(), (8, 8));
     }
 
     #[test]

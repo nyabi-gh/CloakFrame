@@ -144,14 +144,23 @@ fn eight_bit(image: &DynamicImage) -> Cow<'_, DynamicImage> {
     }
 }
 
-/// q92 with the source's subsampling (D6); 1.12.1 always wrote q100 4:4:4. A source that is not
+/// q92 with the source's subsampling in display orientation (D6); 1.12.1 always wrote q100 4:4:4. A source that is not
 /// a JPEG, or whose subsampling libjpeg-turbo cannot write, gets full chroma. JPEG has no alpha, which is dropped as 1.12.1 did, and no
 /// 16-bit samples, which are scaled to 8 bits.
 fn jpeg(source: &Source, image: &DynamicImage) -> Result<Vec<u8>, EncodeError> {
     let source_subsamp = if source.format == ImageFormat::Jpeg {
-        turbojpeg::read_header(&source.bytes)
+        let subsamp = turbojpeg::read_header(&source.bytes)
             .map_err(codec)?
-            .subsamp
+            .subsamp;
+        if matches!(super::decode::exif_orientation(&source.bytes), 5..=8) {
+            match subsamp {
+                turbojpeg::Subsamp::Sub2x1 => turbojpeg::Subsamp::Sub1x2,
+                turbojpeg::Subsamp::Sub1x2 => turbojpeg::Subsamp::Sub2x1,
+                other => other,
+            }
+        } else {
+            subsamp
+        }
     } else {
         turbojpeg::Subsamp::None
     };
@@ -544,5 +553,39 @@ mod tests {
             turbojpeg::read_header(&out).unwrap().subsamp,
             turbojpeg::Subsamp::None
         );
+    }
+
+    #[test]
+    fn jpeg_subsampling_follows_the_display_axes() {
+        use turbojpeg::Subsamp::{Sub1x2, Sub2x1};
+
+        let dir = crate::test_support::TestDir::new();
+        let path = dir.path().join("source.jpg");
+        let mut compressor = turbojpeg::Compressor::new().unwrap();
+        for (orientation, input, expected) in [
+            (6, Sub2x1, Sub1x2),
+            (8, Sub1x2, Sub2x1),
+            (1, Sub2x1, Sub2x1),
+        ] {
+            compressor.set_subsamp(input).unwrap();
+            let plain = compressor
+                .compress_to_vec(turbojpeg::Image {
+                    pixels: &[128; 16 * 8 * 3][..],
+                    width: 16,
+                    height: 8,
+                    pitch: 16 * 3,
+                    format: turbojpeg::PixelFormat::RGB,
+                })
+                .unwrap();
+            let mut exif = *b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\0\0\0\0\0\0\0\0";
+            exif[18] = orientation;
+            std::fs::write(&path, jpeg_with(&plain, Some(&exif), None).unwrap()).unwrap();
+            let source = read_source(&path).unwrap();
+            let decoded =
+                decode(&source, &MemoryBudget::new(1 << 20), &CancelToken::new()).unwrap();
+            assert_eq!(decoded.orientation, orientation);
+            let out = jpeg(&source, &decoded.image).unwrap();
+            assert_eq!(turbojpeg::read_header(&out).unwrap().subsamp, expected);
+        }
     }
 }

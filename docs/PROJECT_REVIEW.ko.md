@@ -54,8 +54,10 @@
 ### M8 (검증·기능 완성·안정화)
 1. **1.12.1 대비 종합 비교**: 감지 품질·속도, 장시간 실행, Windows DirectML(NVIDIA/Intel/AMD) 실기기 검증, 네트워크 감시(`netwatch`).
 2. **실제 OS 접근성·다국어 검수**: Windows Narrator/VoiceOver, CJK IME, HiDPI, 원격 데스크톱, `ja.ftl` 일본어 원어민 검수.
-3. **낮은 심각도의 남은 검토 항목**: [`ROADMAP.md`](ROADMAP.md)의 `Remaining low-severity review items` 참조.
-4. **릴리스 문서 전면 개정**: `README.md`, `CHANGELOG.md`, `PREVIEW_NOTES.md`, `ROADMAP.md`, `M6_UX.md` 현행화.
+3. **릴리스 문서 전면 개정**: `README.md`, `CHANGELOG.md`, `PREVIEW_NOTES.md`, `ROADMAP.md`, `M6_UX.md` 현행화.
+
+낮은 심각도의 조치 가능 항목 9건은 `707010d`와 이번 사진 파이프라인 작업에서 완료했다.
+macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](ROADMAP.md#waiting-on-upstream)으로 옮겼다.
 
 ### M9 (Stable 이후)
 - **HEIC/HEIF 사진 입력 및 10비트/HDR 영상 입력(SDR 톤매핑 출력)**.
@@ -248,6 +250,10 @@
   - #10: `ByteTracker`에 기존 1변 예측 뒤 남은 미매칭 트랙·고신뢰 감지 대상 2차 등속 외삽 재연결(관측 3회 이상, 최대 6배 변, 클램핑 벽 금지, `size_jump_too_large`·`motion_too_fast` 게이트 유지) 추가. 40 px 얼굴 2–4 px/프레임 이동 시 2초(59프레임) 전체 재연결·선형 보간, 영상 추적 벤치마크 `tiles-on` 노출 `912 → 852`(−60프레임, `tiles-off` `5,322` 유지).
 
 - [x] **`"Image"` (`CustomImage`) 가리기 방식 통합**: `a57be23`의 이미지 로더·영상 처리·CLI 연동에 이어 데스크톱 앱의 설정·세션 저장, 이미지 선택과 시작 검증, 샘플 및 사진·영상 검토 미리보기를 연결하고 영어·한국어·일본어 문구를 추가했다.
+- [x] **남은 낮은 심각도 검토 항목 9건 완료**:
+  - `707010d`: `sync_all` 중 취소, `process_ordered`의 선두 작업 대기, CoreML 캐시 디렉터리 대체 경로, 재생 시간이 없는 단일 프레임 WebM, 범위를 벗어난 수동 사진 영역을 개선했다.
+  - 이번 사진 파이프라인 작업: WebP `ICCP` 할당 전 검증, 원본 읽기 전 메모리 예약, 사용자 지정 이미지 작업 버퍼 예산 반영, 90° 회전하는 4:2:2 JPEG의 크로마 축 보정을 완료했다.
+  - macOS Dock Quit은 `Waiting on upstream`으로 옮겼다. Dock 종료와 macOS 로그아웃은 종료 확인·세션 저장을 건너뛰며, `Cmd+Q`는 정상 동작한다.
 
 ### 2단계: M7 완료 (배포 체계 완성)
 1. macOS Developer ID 서명·공증 DMG + Sparkle 2.9.4 통합.
@@ -256,9 +262,9 @@
 
 ### 3단계: M8 품질·기능·문서 완성 (2.0.0 Stable)
 1. **다음 1순위 — 1.12.1 대비 감지 품질·속도 비교** 및 장시간 실행과 Windows DirectML 실기기 검증.
-2. `app.rs`(3,500줄+)·`editor.rs`(2,400줄+) 모듈 분할, 남은 저위험 항목(`ROADMAP.md` `Remaining low-severity review items`) 정리.
+2. `app.rs`(3,500줄+)·`editor.rs`(2,400줄+) 모듈 분할 및 실제 OS 접근성·입력·표시 검증.
 3. `ja.ftl` 원어민 검수, `README.md`·`CHANGELOG.md` 2.0 정식 릴리스 전환.
 
 ### 다음 세션 시작 가이드
 - **먼저 확인할 것**: `gh run list --limit 5`로 최신 `CI` 및 `Video benchmark` 워크플로 통과 여부 확인.
-- **권장 시작 작업**: 1.12.1과 같은 사진·영상에서 감지 품질과 처리 속도를 비교하거나, [`ROADMAP.md`](ROADMAP.md)에 남은 저위험 엔진·코어 항목을 정리한다.
+- **권장 시작 작업**: 같은 사진·영상으로 1.12.1과 감지 품질·처리 속도를 비교하고, 장시간 실행과 Windows DirectML 실기기 결과를 기록한다.
