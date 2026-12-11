@@ -593,6 +593,9 @@ impl<E: Entry> Frames<E> {
             }
             let at = self.bytes(self.pos - BLOCK_TAIL as u64, BLOCK_TAIL)?;
             let length = u64::from(u32_at(&self.window, at));
+            if length < (BLOCK_HEAD + BLOCK_TAIL) as u64 {
+                return Err(damaged("block length"));
+            }
             let head = self
                 .pos
                 .checked_sub(length)
@@ -634,6 +637,25 @@ impl<E: Entry> Frames<E> {
 mod tests {
     use super::*;
     use crate::test_support::TestDir;
+
+    #[test]
+    fn backward_reader_rejects_lengths_shorter_than_the_block_header_and_tail() {
+        let dir = TestDir::new();
+        let path = dir.path().join("r");
+        write(&path, 1, Order::Ascending, &[]);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let tail = HEADER as usize + BLOCK_HEAD;
+        for length in [0_u32, 4, 11] {
+            bytes[tail..tail + BLOCK_TAIL].copy_from_slice(&length.to_le_bytes());
+            std::fs::write(&path, &bytes).unwrap();
+            let record = Record::<Detected>::open(&path).unwrap();
+            let mut frames = record.descending().unwrap();
+            assert!(matches!(
+                frames.next_into(&mut Vec::new()),
+                Err(RecordError::Damaged("block length"))
+            ));
+        }
+    }
 
     fn face(frame: FrameIndex, i: usize) -> Detected {
         Detected {

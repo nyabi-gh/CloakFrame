@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use cloakframe_core::detection::DetectionKind;
 use cloakframe_core::geometry::Rect;
 use cloakframe_core::item::{ItemId, PublishBasis, PublishPermit};
-use cloakframe_core::mask::{MaskStyle, MosaicGrid, Region};
+use cloakframe_core::mask::{MaskError, MaskStyle, Method, MosaicGrid, Region};
 use cloakframe_core::review::{Digest, ManualTrack, VideoEdits};
 use cloakframe_core::tracking::TrackId;
 use image::{DynamicImage, RgbImage};
@@ -328,14 +328,17 @@ impl VideoProcessor {
     }
 
     /// Each item's records go in a folder of its own under `records`, made when it is analyzed.
-    pub fn new(tools: Tools, settings: VideoSettings, records: PathBuf) -> Self {
+    pub fn new(tools: Tools, settings: VideoSettings, records: PathBuf) -> Result<Self, MaskError> {
+        if settings.style.method == Method::CustomImage {
+            return Err(MaskError::MissingOverlay);
+        }
         let encoders = Mutex::new(Encoders::new(settings.hardware_encode));
-        Self {
+        Ok(Self {
             tools,
             settings,
             records,
             encoders,
-        }
+        })
     }
 }
 
@@ -946,6 +949,25 @@ mod tests {
     use cloakframe_core::review::Edits;
     use std::time::{Duration, SystemTime};
 
+    #[test]
+    fn video_processor_rejects_custom_image_without_an_overlay() {
+        let result = VideoProcessor::new(
+            Tools {
+                ffmpeg: PathBuf::new(),
+                ffprobe: PathBuf::new(),
+            },
+            VideoSettings {
+                style: MaskStyle {
+                    method: Method::CustomImage,
+                    ..MaskStyle::default()
+                },
+                ..VideoSettings::default()
+            },
+            PathBuf::new(),
+        );
+        assert!(matches!(result, Err(MaskError::MissingOverlay)));
+    }
+
     /// Runs `step` with a context for `input` published to `out/clip.mp4`.
     fn with_context<T>(input: &std::path::Path, step: impl FnOnce(&ItemContext<'_>) -> T) -> T {
         let destination = input.parent().unwrap().join("out/clip.mp4");
@@ -997,7 +1019,8 @@ mod tests {
                 ..VideoSettings::default()
             },
             dir.path().join("records"),
-        );
+        )
+        .unwrap();
         let estimate = processor.estimated_work(&input, &CancelToken::new());
         let destination = dir.path().join("out/clip.mp4");
         let detector = DetectorHandle::spawn(Box::new(NoDetections)).unwrap();
@@ -1066,7 +1089,8 @@ mod tests {
                 ..VideoSettings::default()
             },
             dir.path().join("records"),
-        );
+        )
+        .unwrap();
         let records = ItemRecords::create(&dir.path().join("records"), ItemId(1)).unwrap();
         let mut writer = RecordWriter::create(&records.regions(), Order::Ascending).unwrap();
         for k in 0..source.frames.len() as u64 - 1 {
@@ -1147,7 +1171,8 @@ mod tests {
                 ..VideoSettings::default()
             },
             dir.path().join("records"),
-        );
+        )
+        .unwrap();
         let edits = Edits::default();
         let out = dir.path().join("out");
 
@@ -1354,6 +1379,7 @@ mod tests {
                 },
                 PathBuf::new(),
             )
+            .unwrap()
         };
         let rect = |x, y, w, h| Rect::new(x, y, w, h).unwrap();
         let inside = processor(vec![

@@ -45,7 +45,63 @@ pub struct FileIdentity {
 pub struct SourceStamp {
     pub identity: FileIdentity,
     pub size: u64,
+    #[serde(with = "modified_time")]
     pub modified: std::time::SystemTime,
+}
+
+mod modified_time {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Stamp {
+        Since {
+            secs_since_epoch: u64,
+            nanos_since_epoch: u32,
+        },
+        Before {
+            secs_before_epoch: u64,
+            nanos_before_epoch: u32,
+        },
+    }
+
+    pub fn serialize<S: Serializer>(time: &SystemTime, serializer: S) -> Result<S::Ok, S::Error> {
+        match time.duration_since(UNIX_EPOCH) {
+            Ok(_) => time.serialize(serializer),
+            Err(e) => {
+                let duration = e.duration();
+                Stamp::Before {
+                    secs_before_epoch: duration.as_secs(),
+                    nanos_before_epoch: duration.subsec_nanos(),
+                }
+                .serialize(serializer)
+            }
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SystemTime, D::Error> {
+        let (secs, nanos, before) = match Stamp::deserialize(deserializer)? {
+            Stamp::Since {
+                secs_since_epoch,
+                nanos_since_epoch,
+            } => (secs_since_epoch, nanos_since_epoch, false),
+            Stamp::Before {
+                secs_before_epoch,
+                nanos_before_epoch,
+            } => (secs_before_epoch, nanos_before_epoch, true),
+        };
+        let duration = Duration::from_secs(secs)
+            .checked_add(Duration::from_nanos(u64::from(nanos)))
+            .ok_or_else(|| de::Error::custom("modification time out of range"))?;
+        if before {
+            UNIX_EPOCH.checked_sub(duration)
+        } else {
+            UNIX_EPOCH.checked_add(duration)
+        }
+        .ok_or_else(|| de::Error::custom("modification time out of range"))
+    }
 }
 
 impl SourceStamp {
@@ -128,6 +184,30 @@ pub fn identity(path: &Path) -> io::Result<FileIdentity> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modification_times_round_trip_on_either_side_of_the_epoch() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let elapsed = Duration::new(123, 456_700);
+        let after = UNIX_EPOCH + elapsed;
+        let before = UNIX_EPOCH - elapsed;
+        for (modified, expected) in [
+            (after, serde_json::to_value(after).unwrap()),
+            (
+                before,
+                serde_json::json!({"secs_before_epoch": 123, "nanos_before_epoch": 456700}),
+            ),
+        ] {
+            let stamp = SourceStamp {
+                identity: FileIdentity { device: 1, file: 2 },
+                size: 3,
+                modified,
+            };
+            let json = serde_json::to_value(stamp).unwrap();
+            assert_eq!(json["modified"], expected);
+            assert_eq!(serde_json::from_value::<SourceStamp>(json).unwrap(), stamp);
+        }
+    }
 
     #[test]
     fn same_file_through_different_paths_has_one_identity() {

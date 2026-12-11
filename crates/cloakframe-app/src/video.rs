@@ -17,14 +17,17 @@ use eframe::egui;
 /// Playback's long edge, the size the first pass analyzes at: a 1080p upload takes under 6 ms
 /// (docs/M0_EGUI.md), so decoding is what keeps up or not.
 pub const PLAYBACK_EDGE: u32 = 960;
+const MAX_FRAME_EDGE: u32 = 8192;
 
 /// While decoding falls behind, a late frame is still shown once this long has passed without
 /// one, so the picture keeps moving.
 const LONGEST_WITHOUT_A_FRAME: Duration = Duration::from_millis(250);
 
 enum Request {
-    Frame(u64),
-    Masked(u64, VideoEdits),
+    Still {
+        seq: u64,
+        asked: Asked,
+    },
     Play {
         from: u64,
         edits: Option<VideoEdits>,
@@ -38,10 +41,13 @@ enum Made {
     Frame {
         k: u64,
         masked: bool,
-        playing: bool,
+        seq: Option<u64>,
         image: egui::ColorImage,
     },
-    FrameFailed(String),
+    FrameFailed {
+        seq: u64,
+        error: String,
+    },
     /// Playback reached the last frame, or stopped on a failure.
     Ended(Option<String>),
 }
@@ -67,7 +73,9 @@ pub struct Clip {
     pub shown: Option<Shown>,
     pub playing: bool,
     asked: Option<Asked>,
-    /// The edits the last masked frame was asked under.
+    failed: Option<Asked>,
+    seq: u64,
+    /// The edits of the masked still currently in the texture.
     masked_with: Option<VideoEdits>,
     requests: mpsc::Sender<Request>,
     made: mpsc::Receiver<Made>,
@@ -108,6 +116,8 @@ impl Clip {
             shown: None,
             playing: false,
             asked: None,
+            failed: None,
+            seq: 0,
             masked_with: None,
             requests,
             made,
@@ -138,7 +148,7 @@ impl Clip {
             let Ok(made) = self.made.recv() else {
                 return false;
             };
-            let frame = matches!(made, Made::Frame { playing: true, .. });
+            let frame = matches!(made, Made::Frame { seq: None, .. });
             self.made_now(made, ctx);
             if frame {
                 return true;
@@ -154,23 +164,18 @@ impl Clip {
             Made::Frame {
                 k,
                 masked,
-                playing,
+                seq,
                 image,
             } => {
-                if playing != self.playing {
-                    return;
-                }
-                if !playing {
-                    let answers = match &self.asked {
-                        Some(Asked::Frame(f)) => *f == k && !masked,
-                        Some(Asked::Masked(f, _)) => *f == k && masked,
-                        None => false,
-                    };
-                    if !answers {
-                        return;
-                    }
-                    self.asked = None;
-                }
+                self.masked_with = match seq {
+                    Some(seq) if seq == self.seq => match self.asked.take() {
+                        Some(Asked::Masked(_, edits)) => Some(edits),
+                        Some(Asked::Frame(_)) => None,
+                        None => return,
+                    },
+                    None if self.playing => None,
+                    _ => return,
+                };
                 self.frame_error = None;
                 let options = egui::TextureOptions::LINEAR;
                 match &mut self.shown {
@@ -188,9 +193,11 @@ impl Clip {
                     }
                 }
             }
-            Made::FrameFailed(e) => {
-                self.asked = None;
-                self.frame_error = Some(e);
+            Made::FrameFailed { seq, error } => {
+                if seq == self.seq && self.asked.is_some() {
+                    self.failed = self.asked.take();
+                    self.frame_error = Some(error);
+                }
             }
             Made::Ended(failure) => {
                 self.playing = false;
@@ -203,40 +210,53 @@ impl Clip {
 
     /// Shows frame `k` as decoded, unless it is already shown or on its way.
     pub fn show(&mut self, k: u64) {
-        let asked = Asked::Frame(k);
         let shown = self
             .shown
             .as_ref()
             .is_some_and(|s| s.frame == k && !s.masked);
-        if self.playing || self.asked.as_ref() == Some(&asked) || (self.asked.is_none() && shown) {
-            return;
-        }
-        self.asked = Some(asked);
-        let _ = self.requests.send(Request::Frame(k));
+        self.show_still(Asked::Frame(k), shown);
     }
 
     /// Shows frame `k` masked under `edits`, unless it is already on its way.
     pub fn show_masked(&mut self, k: u64, edits: &VideoEdits) {
-        let asked = Asked::Masked(k, edits.clone());
-        if self.playing || self.asked.as_ref() == Some(&asked) {
-            return;
-        }
         let shown = self
             .shown
             .as_ref()
-            .is_some_and(|s| s.frame == k && s.masked);
-        if shown && self.asked.is_none() && self.masked_with.as_ref() == Some(edits) {
+            .is_some_and(|s| s.frame == k && s.masked && self.shown_with_edits(edits));
+        self.show_still(Asked::Masked(k, edits.clone()), shown);
+    }
+
+    pub(crate) fn shown_with_edits(&self, edits: &VideoEdits) -> bool {
+        self.masked_with.as_ref() == Some(edits)
+    }
+
+    fn show_still(&mut self, asked: Asked, shown: bool) {
+        if self.playing
+            || self.asked.as_ref() == Some(&asked)
+            || self.failed.as_ref() == Some(&asked)
+        {
             return;
         }
-        self.masked_with = Some(edits.clone());
-        self.asked = Some(asked);
-        let _ = self.requests.send(Request::Masked(k, edits.clone()));
+        if self.failed.take().is_some() {
+            self.frame_error = None;
+        }
+        if shown && self.asked.is_none() {
+            return;
+        }
+        self.frame_error = None;
+        self.seq += 1;
+        self.asked = Some(asked.clone());
+        let _ = self.requests.send(Request::Still {
+            seq: self.seq,
+            asked,
+        });
     }
 
     /// Plays on from frame `from`, masked under `edits` if given.
     pub fn play(&mut self, from: u64, edits: Option<VideoEdits>) {
         self.playing = true;
         self.asked = None;
+        self.failed = None;
         self.frame_error = None;
         let _ = self.requests.send(Request::Play { from, edits });
     }
@@ -282,33 +302,36 @@ fn work(
             },
         };
         let request = requests.try_iter().last().unwrap_or(request);
-        let answer = match request {
-            Request::Frame(k) => Some(preview.frame(k, None, cancel).map(|f| (k, false, f))),
-            Request::Masked(k, edits) => Some(
-                preview
-                    .masked(k, &edits, None, cancel)
-                    .map(|f| (k, true, f)),
-            ),
+        let sent = match request {
+            Request::Still { seq, asked } => {
+                let limit = Some(MAX_FRAME_EDGE);
+                let (k, masked, answer) = match asked {
+                    Asked::Frame(k) => (k, false, preview.frame(k, limit, cancel)),
+                    Asked::Masked(k, edits) => (k, true, preview.masked(k, &edits, limit, cancel)),
+                };
+                made.send(match answer {
+                    Ok(frame) => Made::Frame {
+                        k,
+                        masked,
+                        seq: Some(seq),
+                        image: color_image(&frame),
+                    },
+                    Err(e) => Made::FrameFailed {
+                        seq,
+                        error: e.to_string(),
+                    },
+                })
+            }
             Request::Play { from, edits } => {
                 let (ended, interrupted) =
                     play(preview, from, edits, requests, made, repaint, cancel);
                 next = interrupted;
-                if let Some(ended) = ended {
-                    let _ = made.send(Made::Ended(ended.err().map(|e| e.to_string())));
+                match ended {
+                    Some(ended) => made.send(Made::Ended(ended.err().map(|e| e.to_string()))),
+                    None => Ok(()),
                 }
-                None
             }
-            Request::Stop => None,
-        };
-        let sent = match answer {
-            Some(Ok((k, masked, frame))) => made.send(Made::Frame {
-                k,
-                masked,
-                playing: false,
-                image: color_image(&frame),
-            }),
-            Some(Err(e)) => made.send(Made::FrameFailed(e.to_string())),
-            None => Ok(()),
+            Request::Stop => Ok(()),
         };
         if sent.is_err() {
             return;
@@ -366,12 +389,144 @@ fn play(
         let sent = made.send(Made::Frame {
             k,
             masked: edits.is_some(),
-            playing: true,
+            seq: None,
             image: color_image(&frame),
         });
         if sent.is_err() {
             return (None, None);
         }
         repaint.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clip() -> (Clip, mpsc::Receiver<Request>) {
+        let (requests, incoming) = mpsc::channel();
+        (
+            Clip {
+                preview: None,
+                error: None,
+                frame_error: None,
+                shown: None,
+                playing: false,
+                asked: None,
+                failed: None,
+                seq: 0,
+                masked_with: None,
+                requests,
+                made: mpsc::channel().1,
+                cancel: CancelToken::new(),
+            },
+            incoming,
+        )
+    }
+
+    fn still(incoming: &mpsc::Receiver<Request>, expected: Asked) -> u64 {
+        match incoming.try_recv().unwrap() {
+            Request::Still { seq, asked } => {
+                assert_eq!(asked, expected);
+                seq
+            }
+            _ => panic!("expected a still request"),
+        }
+    }
+
+    #[test]
+    fn the_still_preview_limit_caps_the_long_edge_without_upscaling() {
+        use cloakframe_engine::media::{decode::frame_size, probe};
+
+        let mut spec = probe::parse(
+            br#"{
+            "streams": [{
+                "index": 0, "codec_type": "video", "codec_name": "h264",
+                "width": 1920, "height": 1080, "pix_fmt": "yuv420p",
+                "r_frame_rate": "30/1", "time_base": "1/30"
+            }],
+            "format": {"format_name": "mov,mp4", "duration": "1.0"}
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(frame_size(&spec, Some(MAX_FRAME_EDGE)), (1920, 1080));
+        spec.coded_width = 16_384;
+        spec.coded_height = 2048;
+        assert_eq!(frame_size(&spec, Some(MAX_FRAME_EDGE)), (8192, 1024));
+    }
+
+    #[test]
+    fn failed_frames_retry_only_after_the_frame_edits_or_playback_change() {
+        let (mut clip, incoming) = clip();
+        let ctx = egui::Context::default();
+        let fail = |clip: &mut Clip, seq| {
+            clip.made_now(
+                Made::FrameFailed {
+                    seq,
+                    error: "decode failed".into(),
+                },
+                &ctx,
+            )
+        };
+        clip.show(9);
+        let seq = still(&incoming, Asked::Frame(9));
+        fail(&mut clip, seq);
+        clip.show(9);
+        assert!(incoming.try_recv().is_err());
+        assert!(!clip.is_waiting());
+        assert_eq!(clip.frame_error.as_deref(), Some("decode failed"));
+        clip.show(10);
+        assert!(still(&incoming, Asked::Frame(10)) > seq);
+        assert!(clip.frame_error.is_none());
+
+        let mut edits = VideoEdits::default();
+        clip.show_masked(10, &edits);
+        let seq = still(&incoming, Asked::Masked(10, edits.clone()));
+        fail(&mut clip, seq);
+        clip.show_masked(10, &edits);
+        assert!(incoming.try_recv().is_err());
+        edits.excluded_tracks.push(1);
+        clip.show_masked(10, &edits);
+        let seq = still(&incoming, Asked::Masked(10, edits.clone()));
+        fail(&mut clip, seq);
+        clip.play(10, None);
+        assert!(matches!(incoming.try_recv().unwrap(), Request::Play { .. }));
+        clip.stop();
+        assert!(matches!(incoming.try_recv().unwrap(), Request::Stop));
+        clip.show_masked(10, &edits);
+        assert!(still(&incoming, Asked::Masked(10, edits)) > seq);
+    }
+
+    #[test]
+    fn stale_masked_frames_and_failures_cannot_answer_a_new_edit() {
+        let (mut clip, incoming) = clip();
+        let ctx = egui::Context::default();
+        let mut edits = VideoEdits::default();
+        clip.show_masked(7, &edits);
+        let old = still(&incoming, Asked::Masked(7, edits.clone()));
+        edits.excluded_tracks.push(1);
+        clip.show_masked(7, &edits);
+        let current = still(&incoming, Asked::Masked(7, edits.clone()));
+        let frame = |seq| Made::Frame {
+            k: 7,
+            masked: true,
+            seq: Some(seq),
+            image: egui::ColorImage::filled([1, 1], egui::Color32::BLACK),
+        };
+        clip.made_now(frame(old), &ctx);
+        clip.made_now(
+            Made::FrameFailed {
+                seq: old,
+                error: "stale error".into(),
+            },
+            &ctx,
+        );
+        assert!(clip.shown.is_none());
+        assert!(clip.frame_error.is_none());
+        assert!(clip.is_waiting());
+        clip.made_now(frame(current), &ctx);
+        assert!(!clip.is_waiting());
+        assert!(clip.shown_with_edits(&edits));
+        assert_eq!(clip.shown.as_ref().unwrap().frame, 7);
     }
 }

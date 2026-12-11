@@ -210,7 +210,8 @@ pub(crate) fn ui(
     open: bool,
     can_approve: bool,
     help: &mut bool,
-) -> CanvasAct {
+    suppress_focus: bool,
+) -> (CanvasAct, bool) {
     let ctx = ui.ctx().clone();
     editor.clip.take(&ctx);
     if let Some(e) = &editor.clip.error {
@@ -221,14 +222,14 @@ pub(crate) fn ui(
                 &[("error", FluentValue::from(e.as_str()))],
             ),
         );
-        return CanvasAct::None;
+        return (CanvasAct::None, false);
     }
     let Some(preview) = editor.clip.preview.clone() else {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(tr.get("editor-video-loading"));
         });
-        return CanvasAct::None;
+        return (CanvasAct::None, false);
     };
     let (w, h) = preview.size();
     let size = egui::vec2(w as f32, h as f32);
@@ -255,6 +256,7 @@ pub(crate) fn ui(
     let view = &mut view;
     let unfocused = ui.memory(|m| m.focused().is_none());
     if !behind_modal(ui, &response)
+        && !suppress_focus
         && (editor.focus || unfocused || response.clicked() || response.drag_started())
     {
         response.request_focus();
@@ -470,16 +472,7 @@ pub(crate) fn ui(
             open,
             can_approve,
         };
-        act = keys(
-            ui,
-            &response,
-            editor,
-            draft,
-            view,
-            &canvas,
-            (&tracked, &manual),
-            help,
-        );
+        act = keys(ui, editor, draft, view, &canvas, (&tracked, &manual), help);
         editor.holding_mask = ui.input(|i| i.key_down(egui::Key::M));
     } else {
         editor.holding_mask = false;
@@ -512,7 +505,12 @@ pub(crate) fn ui(
         &view,
         Rect::new(0.0, 0.0, size.x, size.y).expect("a video has a size"),
     );
-    if let Some(shown) = &editor.clip.shown {
+    let shown = editor.clip.shown.as_ref().filter(|shown| {
+        !shown.masked
+            || editor.clip.playing
+            || (masking && shown.frame == at && editor.clip.shown_with_edits(&draft.doc.video))
+    });
+    if let Some(shown) = shown {
         painter.image(
             shown.texture.id(),
             frame_rect,
@@ -520,12 +518,8 @@ pub(crate) fn ui(
             egui::Color32::WHITE,
         );
     }
-    let showing_masked = editor
-        .clip
-        .shown
-        .as_ref()
-        .is_some_and(|s| s.masked && (editor.clip.playing || masking));
-    if editor.clip.is_waiting() || editor.clip.shown.is_none() {
+    let showing_masked = shown.is_some_and(|s| s.masked);
+    if editor.clip.is_waiting() || (shown.is_none() && editor.clip.frame_error.is_none()) {
         painter.text(
             rect.right_top() + egui::vec2(-8.0, 8.0),
             egui::Align2::RIGHT_TOP,
@@ -595,8 +589,8 @@ pub(crate) fn ui(
     }
 
     play_row(ui, tr, editor, draft, &preview, help);
-    timeline(ui, tr, editor, draft, tracks, &preview);
-    act
+    let timeline_focused = timeline(ui, tr, editor, draft, tracks, &preview);
+    (act, response.has_focus() || timeline_focused)
 }
 
 /// What the keys need of the canvas: the scale that fits the frame, the frame's size, and
@@ -609,10 +603,8 @@ struct Canvas {
 }
 
 /// The canvas's keys; returns what the keys asked for.
-#[allow(clippy::too_many_arguments)]
 fn keys(
     ui: &egui::Ui,
-    response: &egui::Response,
     editor: &mut VideoEditor,
     draft: &mut Draft,
     view: &mut View,
@@ -649,10 +641,6 @@ fn keys(
                 match key {
                     egui::Key::Escape if *help => *help = false,
                     egui::Key::Escape => draft.selected = None,
-                    egui::Key::F6 => {
-                        response.surrender_focus();
-                        act = CanvasAct::FocusInspector;
-                    }
                     egui::Key::Enter
                         if m.command && open && can_approve && draft.unresolved() == 0 =>
                     {
@@ -663,7 +651,7 @@ fn keys(
                     egui::Key::Z if open && m.command => draft.undo(),
                     egui::Key::Y if open && m.command => draft.redo(),
                     egui::Key::Tab => draft.selected = cycle(draft, tracked, manual, !m.shift),
-                    egui::Key::Enter if open => {
+                    egui::Key::Enter if open && !m.command => {
                         if let Some(Pick::Track(id)) = draft.selected {
                             draft.toggle_track(id);
                         }
@@ -874,7 +862,7 @@ fn timeline(
     draft: &mut Draft,
     tracks: &[TrackSummary],
     preview: &Preview,
-) {
+) -> bool {
     let p = *Palette::of(ui);
     let frames = preview.frames();
     let whole = ui.available_rect_before_wrap();
@@ -1184,6 +1172,7 @@ fn timeline(
             egui::StrokeKind::Outside,
         );
     }
+    focused
 }
 
 /// Room at the timeline's left for each row group's name, unless a name needs more.

@@ -200,8 +200,6 @@ pub struct Editor {
     /// The document the masking preview was last made of, and its number.
     previewed: Option<(Doc, u64)>,
     focus: bool,
-    /// Set by F6 to move keyboard focus into the inspector panel without the canvas taking it back.
-    focus_inspector: bool,
     /// When the item came on screen, or turned out not to be able to.
     shown_at: Option<f64>,
 }
@@ -225,7 +223,6 @@ impl Editor {
             drag: None,
             previewed: None,
             focus: true,
-            focus_inspector: false,
             shown_at: None,
         }
     }
@@ -588,23 +585,28 @@ impl ReviewScreen {
         let mut asked = Asked::default();
         let open = self.review.is_open(item);
         let can_approve = editor.can_approve(&ctx);
+        let switch_pane =
+            !editor.help && self.confirm.is_none() && ui.input(|i| i.key_pressed(egui::Key::F6));
         let p = *Palette::of(ui);
         let whole = ui.max_rect();
         let (left, right) = whole.split_left_right_at_x(whole.right() - style::INSPECTOR_WIDTH);
         // Lay out canvas before inspector so Tab and AccessKit read left-to-right.
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(left)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-            |ui| {
-                ui.set_clip_rect(left.intersect(ui.clip_rect()));
-                match &stored.media {
-                    StoredMedia::Photo { detections, .. } => {
-                        if let Some(draft) = self.review.drafts.get_mut(&item) {
+        let (act, left_focused) = ui
+            .scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(left)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    ui.set_clip_rect(left.intersect(ui.clip_rect()));
+                    let Some(draft) = self.review.drafts.get_mut(&item) else {
+                        return (CanvasAct::None, false);
+                    };
+                    match &stored.media {
+                        StoredMedia::Photo { detections, .. } => {
                             let whole = ui.max_rect();
                             let (top, bottom) = whole
                                 .split_top_bottom_at_y(whole.bottom() - footer_height(ui.ctx()));
-                            let act = ui
+                            let result = ui
                                 .scope_builder(egui::UiBuilder::new().max_rect(top), |ui| {
                                     canvas(
                                         ui,
@@ -615,20 +617,20 @@ impl ReviewScreen {
                                         &self.review.options,
                                         open,
                                         can_approve,
+                                        switch_pane,
                                     )
                                 })
                                 .inner;
-                            apply_canvas_act(act, &mut asked, editor);
                             ui.scope_builder(egui::UiBuilder::new().max_rect(bottom), |ui| {
                                 hint(ui, tr, &mut editor.help);
                             });
+                            result
                         }
-                    }
-                    StoredMedia::Video { tracks, .. } => {
-                        if let (Some(draft), Some(video)) =
-                            (self.review.drafts.get_mut(&item), editor.video.as_mut())
-                        {
-                            let act = video_editor::ui(
+                        StoredMedia::Video { tracks, .. } => {
+                            let Some(video) = &mut editor.video else {
+                                return (CanvasAct::None, false);
+                            };
+                            video_editor::ui(
                                 ui,
                                 tr,
                                 video,
@@ -637,20 +639,39 @@ impl ReviewScreen {
                                 open,
                                 can_approve,
                                 &mut editor.help,
-                            );
-                            apply_canvas_act(act, &mut asked, editor);
+                                switch_pane,
+                            )
                         }
                     }
+                },
+            )
+            .inner;
+        apply_canvas_act(act, &mut asked);
+        if switch_pane && !editor.help {
+            if !left_focused {
+                if let Some(video) = &mut editor.video {
+                    video.request_focus();
+                } else {
+                    editor.focus = true;
                 }
-            },
-        );
+            }
+            ctx.request_repaint();
+        }
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(right)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
                 ui.set_clip_rect(right.intersect(ui.clip_rect()));
-                inspector(ui, tr, &mut self.review, editor, &stored, &mut asked);
+                inspector(
+                    ui,
+                    tr,
+                    &mut self.review,
+                    editor,
+                    &stored,
+                    &mut asked,
+                    switch_pane && !editor.help && left_focused,
+                );
             },
         );
         ui.painter().vline(
@@ -658,17 +679,6 @@ impl ReviewScreen {
             whole.y_range(),
             egui::Stroke::new(1.0, p.separator),
         );
-        if !editor.help && self.confirm.is_none() && ui.input(|i| i.key_pressed(egui::Key::F6)) {
-            if editor.focus_inspector {
-                editor.focus_inspector = false;
-                editor.focus = true;
-                if let Some(video) = &mut editor.video {
-                    video.request_focus();
-                }
-            } else {
-                editor.focus_inspector = true;
-            }
-        }
         if editor.help {
             let video = editor.video.is_some();
             shortcuts(&ctx, tr, &mut editor.help, video);
@@ -756,15 +766,13 @@ pub(crate) enum CanvasAct {
     None,
     Go(Go),
     Approve,
-    FocusInspector,
 }
 
-fn apply_canvas_act(act: CanvasAct, asked: &mut Asked, editor: &mut Editor) {
+fn apply_canvas_act(act: CanvasAct, asked: &mut Asked) {
     match act {
         CanvasAct::None => {}
         CanvasAct::Go(step) => asked.go = Some(step),
         CanvasAct::Approve => asked.decide = Some(Action::Approve),
-        CanvasAct::FocusInspector => editor.focus_inspector = true,
     }
 }
 
@@ -1048,6 +1056,7 @@ fn inspector(
     editor: &mut Editor,
     stored: &SessionItem,
     asked: &mut Asked,
+    focus: bool,
 ) {
     let p = *Palette::of(ui);
     let open = review.is_open(stored.item);
@@ -1055,12 +1064,14 @@ fn inspector(
     let whole = ui.max_rect();
     let footer_height = footer_height(ui.ctx());
     let (top, bottom) = whole.split_top_bottom_at_y(whole.bottom() - footer_height);
-    let focus_footer = editor.focus_inspector;
+    let mut focus_row = focus && !open;
     ui.scope_builder(egui::UiBuilder::new().max_rect(top), |ui| {
         egui::ScrollArea::vertical()
             .id_salt("inspector")
             .auto_shrink(false)
-            .show(ui, |ui| groups(ui, tr, review, editor, stored, open));
+            .show(ui, |ui| {
+                groups(ui, tr, review, editor, stored, open, &mut focus_row)
+            });
     });
     let footer = ui.scope_builder(egui::UiBuilder::new().max_rect(bottom), |ui| {
         egui::Frame::NONE
@@ -1068,15 +1079,20 @@ fn inspector(
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 10.0;
-                footer(ui, tr, review, stored, can_approve, focus_footer, asked);
+                footer(
+                    ui,
+                    tr,
+                    review,
+                    stored,
+                    can_approve,
+                    focus && (open || focus_row),
+                    asked,
+                );
             })
             .response
             .rect
             .height()
     });
-    if focus_footer {
-        editor.focus_inspector = false;
-    }
     ui.painter().hline(
         whole.x_range(),
         bottom.top(),
@@ -1107,25 +1123,40 @@ fn groups(
     editor: &mut Editor,
     stored: &SessionItem,
     open: bool,
+    focus_row: &mut bool,
 ) {
     let Some(draft) = review.drafts.get_mut(&stored.item) else {
         return;
     };
     if !draft.problems().is_empty() {
-        style::group(ui, |ui| problems(ui, tr, editor, draft, stored, open));
+        style::group(ui, |ui| {
+            problems(ui, tr, editor, draft, stored, open, focus_row)
+        });
     }
     match &stored.media {
         StoredMedia::Photo { detections, .. } => {
-            style::group(ui, |ui| detection_list(ui, tr, draft, detections, open));
+            style::group(ui, |ui| {
+                detection_list(ui, tr, draft, detections, open, focus_row)
+            });
             if !draft.doc.edits.added.is_empty() {
-                style::group(ui, |ui| added_list(ui, tr, draft, open));
+                style::group(ui, |ui| added_list(ui, tr, draft, open, focus_row));
             }
         }
         StoredMedia::Video { tracks, .. } => {
             if let Some(video) = &mut editor.video {
-                style::group(ui, |ui| track_list(ui, tr, video, draft, tracks, open));
+                style::group(ui, |ui| {
+                    track_list(ui, tr, video, draft, tracks, open, focus_row)
+                });
             }
         }
+    }
+}
+
+fn focus_first_row(pending: &mut bool, row: &egui::Response) {
+    if *pending && row.enabled() {
+        row.request_focus();
+        row.scroll_to_me(None);
+        *pending = false;
     }
 }
 
@@ -1145,6 +1176,9 @@ fn masked_row(
         egui::Sense::click(),
     );
     let row = row.on_hover_cursor(egui::CursorIcon::PointingHand);
+    row.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("{name}, {detail}"))
+    });
     if selected {
         ui.painter()
             .rect_filled(rect.expand2(egui::vec2(8.0, 0.0)), 5, p.sidebar);
@@ -1185,6 +1219,7 @@ fn problems(
     draft: &mut Draft,
     stored: &SessionItem,
     open: bool,
+    focus_row: &mut bool,
 ) {
     let p = *Palette::of(ui);
     let title = tr.get("editor-problems");
@@ -1223,6 +1258,7 @@ fn problems(
                         )
                     })
                     .inner;
+                focus_first_row(focus_row, &picked);
                 if picked.clicked() {
                     draft.selected = Some(Pick::Problem(i));
                     if let (Some(v), Some(k)) = (editor.video.as_mut(), problem_frame(problem)) {
@@ -1293,6 +1329,7 @@ fn detection_list(
     draft: &mut Draft,
     detections: &[cloakframe_core::detection::Detection],
     open: bool,
+    focus_row: &mut bool,
 ) {
     let masked = (0..detections.len())
         .filter(|&i| !draft.is_excluded(i))
@@ -1319,6 +1356,7 @@ fn detection_list(
                 &kind_name(d.kind(), tr),
                 &score,
             );
+            focus_first_row(focus_row, &row);
             if check.changed() {
                 draft.toggle(i);
             }
@@ -1329,7 +1367,13 @@ fn detection_list(
     });
 }
 
-fn added_list(ui: &mut egui::Ui, tr: &Translator, draft: &mut Draft, open: bool) {
+fn added_list(
+    ui: &mut egui::Ui,
+    tr: &Translator,
+    draft: &mut Draft,
+    open: bool,
+    focus_row: &mut bool,
+) {
     let p = *Palette::of(ui);
     let title = tr.get("editor-added-title");
     style::group_title(ui, &title);
@@ -1344,6 +1388,7 @@ fn added_list(ui: &mut egui::Ui, tr: &Translator, draft: &mut Draft, open: bool)
                 egui::Sense::click(),
             );
             let row = row.on_hover_cursor(egui::CursorIcon::PointingHand);
+            focus_first_row(focus_row, &row);
             row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &name));
             if selected {
                 ui.painter()
@@ -1414,7 +1459,11 @@ fn footer(
                 ui.label(tr.get("state-published"));
             });
             ui.horizontal(|ui| {
-                if style::outlined(ui, tr.get("item-reveal")).clicked() {
+                let reveal = style::outlined(ui, tr.get("item-reveal"));
+                if focus_footer {
+                    reveal.request_focus();
+                }
+                if reveal.clicked() {
                     asked.act = Some(ScreenAct::Show(path.clone(), false));
                 }
                 if style::outlined(ui, tr.get("item-open")).clicked() {
@@ -1528,6 +1577,7 @@ fn track_list(
     draft: &mut Draft,
     tracks: &[cloakframe_engine::video::tracking::TrackSummary],
     open: bool,
+    focus_row: &mut bool,
 ) {
     let p = *Palette::of(ui);
     let masked = tracks
@@ -1564,6 +1614,7 @@ fn track_list(
             let selected = draft.selected == Some(Pick::Track(t.id));
             let (row, check) =
                 masked_row(ui, selected, &mut on, open, &name, &span(t.first, t.last));
+            focus_first_row(focus_row, &row);
             if check.changed() {
                 draft.toggle_track(t.id);
             }
@@ -1593,6 +1644,7 @@ fn track_list(
                 egui::Sense::click(),
             );
             let row = row.on_hover_cursor(egui::CursorIcon::PointingHand);
+            focus_first_row(focus_row, &row);
             row.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("{drawn}, {detail}"))
             });
@@ -1708,10 +1760,11 @@ fn canvas(
     options: &crate::run::RunOptions,
     open: bool,
     can_approve: bool,
-) -> CanvasAct {
+    suppress_focus: bool,
+) -> (CanvasAct, bool) {
     let Some(picture) = &mut editor.picture else {
         ui.label(tr.get("editor-loading"));
-        return CanvasAct::None;
+        return (CanvasAct::None, false);
     };
     if let Some(e) = &picture.error {
         ui.colored_label(
@@ -1721,14 +1774,14 @@ fn canvas(
                 &[("error", FluentValue::from(e.as_str()))],
             ),
         );
-        return CanvasAct::None;
+        return (CanvasAct::None, false);
     }
     let Some((width, height)) = picture.size else {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(tr.get("editor-loading"));
         });
-        return CanvasAct::None;
+        return (CanvasAct::None, false);
     };
     let size = egui::vec2(width as f32, height as f32);
     let (rect, response) =
@@ -1746,7 +1799,7 @@ fn canvas(
     // Keys go to the photo unless another widget took them, as one does when tabbed to.
     let unfocused = ui.memory(|m| m.focused().is_none());
     if !behind_modal(ui, &response)
-        && !editor.focus_inspector
+        && !suppress_focus
         && (editor.focus || unfocused || response.clicked() || response.drag_started())
     {
         response.request_focus();
@@ -1965,10 +2018,6 @@ fn canvas(
                 } => match key {
                     egui::Key::Escape if editor.help => editor.help = false,
                     egui::Key::Escape => draft.selected = None,
-                    egui::Key::F6 => {
-                        response.surrender_focus();
-                        act = CanvasAct::FocusInspector;
-                    }
                     egui::Key::Enter
                         if m.command && open && can_approve && draft.unresolved() == 0 =>
                     {
@@ -1980,7 +2029,7 @@ fn canvas(
                     egui::Key::Tab => {
                         draft.selected = cycle(draft, detections.len(), !m.shift);
                     }
-                    egui::Key::Enter if open => {
+                    egui::Key::Enter if open && !m.command => {
                         if let Some(Pick::Detection(i)) = draft.selected {
                             draft.toggle(i);
                         }
@@ -2059,7 +2108,7 @@ fn canvas(
             egui::FontId::proportional(14.0),
             ui.visuals().strong_text_color(),
         );
-        return act;
+        return (act, response.has_focus());
     }
     let p = *Palette::of(ui);
     let problems = draft.problems().to_vec();
@@ -2100,7 +2149,7 @@ fn canvas(
         );
         paint_mark(&painter, screen, Mark::Masked, false, &p);
     }
-    act
+    (act, response.has_focus())
 }
 
 /// The next (or previous) box a Tab selects: detections, then added areas, then weak candidates.

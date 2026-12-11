@@ -86,6 +86,10 @@ pub struct Updates {
 }
 
 impl Updates {
+    pub(crate) fn is_quitting(&self) -> bool {
+        self.stage == Stage::Quitting
+    }
+
     /// No updates, with the reason a check the user asks for reports.
     pub fn unavailable(reason: String) -> Self {
         Self {
@@ -242,7 +246,7 @@ impl Updates {
                 Err(Problem::Failed(e)) => Stage::Failed(e),
             },
         };
-        self.stage == Stage::Quitting
+        self.is_quitting()
     }
 
     /// The update's banner above the screen content, if there is anything to say. `working` holds

@@ -55,6 +55,13 @@ impl eframe::App for App {
     }
 }
 
+#[cfg(target_os = "windows")]
+impl Drop for App {
+    fn drop(&mut self) {
+        accelerators::TABLE.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 impl App {
     /// Keeps the View menu's ticks on the theme and language in use, and makes the menu again in
@@ -62,6 +69,8 @@ impl App {
     fn follow_view_choices(&mut self) {
         let language = self.state.tr().language();
         if self.menu.as_ref().is_some_and(|m| m.language != language) {
+            #[cfg(target_os = "windows")]
+            accelerators::TABLE.store(0, std::sync::atomic::Ordering::Relaxed);
             #[cfg(target_os = "windows")]
             if let (Some(old), Some(hwnd)) = (&self.menu, self.hwnd) {
                 #[allow(unsafe_code)]
@@ -100,8 +109,8 @@ mod accelerators {
                 return false;
             }
             let msg = msg as *const MSG;
-            // SAFETY: winit hands the hook a valid MSG for the duration of the call, and the
-            // table is the menu's, which lives as long as the app.
+            // SAFETY: winit hands the hook a valid MSG for the duration of the call, and
+            // the event-loop thread clears the handle before the menu is destroyed.
             unsafe { TranslateAcceleratorW((*msg).hwnd, table as _, msg) != 0 }
         });
     }
@@ -230,6 +239,7 @@ fn main() -> eframe::Result {
     unsafe {
         cloakframe_engine::detect::runtime::disable_telemetry()
     };
+    cloakframe_engine::startup::disable_crash_dumps();
     #[cfg(target_os = "windows")]
     restrict_dll_search();
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -294,4 +304,40 @@ fn cannot_draw(errors: &str) {
         .set_description(tr.with("graphics-failed", &[("errors", FluentValue::from(errors))]))
         .set_buttons(rfd::MessageButtons::Ok)
         .show();
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn replacing_the_menu_and_dropping_the_app_clear_the_accelerator_table() {
+        let ctx = egui::Context::default();
+        let settings = Settings {
+            language: Some(Language::En),
+            ..Settings::default()
+        };
+        let old =
+            cloakframe_app::menu::native::build(&ctx, &Translator::new(Language::Ko)).unwrap();
+        let mut app = App {
+            state: AppState::new(settings, None, Vec::new()),
+            menu: Some(old),
+            ctx,
+            hwnd: None,
+            place: None,
+        };
+        let publish_table = |app: &App| {
+            let table = app.menu.as_ref().unwrap().menu.haccel();
+            assert_ne!(table, 0);
+            accelerators::TABLE.store(table, Ordering::Relaxed);
+        };
+        publish_table(&app);
+        app.follow_view_choices();
+        assert_eq!(app.menu.as_ref().unwrap().language, Language::En);
+        assert_eq!(accelerators::TABLE.load(Ordering::Relaxed), 0);
+        publish_table(&app);
+        drop(app);
+        assert_eq!(accelerators::TABLE.load(Ordering::Relaxed), 0);
+    }
 }

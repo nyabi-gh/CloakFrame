@@ -215,7 +215,8 @@ pub struct Overlay {
 impl Overlay {
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, MaskError> {
         let (width, height) = (width as usize, height as usize);
-        if width == 0 || height == 0 || rgba.len() != width * height * 4 {
+        let len = width.checked_mul(height).and_then(|n| n.checked_mul(4));
+        if width == 0 || height == 0 || len != Some(rgba.len()) {
             return Err(MaskError::BufferSize);
         }
         Ok(Self {
@@ -288,7 +289,10 @@ impl<'a> ImageMut<'a> {
             Pixels::U8(p) => p.len(),
             Pixels::U16(p) => p.len(),
         };
-        if len != width * height * layout.channels() {
+        let expected = width
+            .checked_mul(height)
+            .and_then(|n| n.checked_mul(layout.channels()));
+        if expected != Some(len) {
             return Err(MaskError::BufferSize);
         }
         Ok(Self {
@@ -1123,6 +1127,18 @@ fn taps(src: usize, dst: usize) -> Vec<Vec<(usize, f32)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dimensions_that_overflow_buffer_size_are_rejected() {
+        assert!(matches!(
+            Overlay::new(u32::MAX, u32::MAX, Vec::new()),
+            Err(MaskError::BufferSize)
+        ));
+        assert!(matches!(
+            ImageMut::new(u32::MAX, u32::MAX, Layout::Rgb, Pixels::U8(&mut [])),
+            Err(MaskError::BufferSize)
+        ));
+    }
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect::new(x, y, w, h).unwrap()

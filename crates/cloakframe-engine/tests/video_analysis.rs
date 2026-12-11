@@ -162,6 +162,7 @@ fn processor(dir: &TestDir) -> VideoProcessor {
         },
         dir.path().join("records"),
     )
+    .unwrap()
 }
 
 fn with_context<T>(
@@ -370,6 +371,7 @@ fn processor_with(dir: &TestDir, windows: TrackingWindows, masks: Vec<Rect>) -> 
         },
         dir.path().join("records"),
     )
+    .unwrap()
 }
 
 fn nothing_published(dir: &TestDir) -> bool {
@@ -587,7 +589,8 @@ fn a_tracks_mosaic_keeps_its_cells_while_its_box_jitters() {
             ..VideoSettings::default()
         },
         dir.path().join("records"),
-    );
+    )
+    .unwrap();
     let cancel = CancelToken::new();
     with_context(&input, Jittering { calls: 0 }, &cancel, |ctx| {
         let (analysis, analyzed) = processor.analyze(ctx).unwrap();

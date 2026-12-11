@@ -36,15 +36,23 @@ pub fn overall(
             .map(|p| p.total)
             .or_else(|| estimates.get(item).copied())
     };
-    let kind = |path: &PathBuf| MediaKind::of(path);
-    let average = |of: Option<MediaKind>| {
-        let totals: Vec<u64> = items
-            .iter()
-            .filter(|(_, path)| of.is_none() || kind(path) == of)
-            .filter_map(|(item, _)| known(item))
-            .collect();
-        (!totals.is_empty()).then(|| totals.iter().sum::<u64>() / totals.len() as u64)
-    };
+    let (mut image, mut video, mut any) = ((0_u128, 0), (0_u128, 0), (0_u128, 0));
+    for (item, path) in items {
+        if let Some(total) = known(item) {
+            let total = u128::from(total);
+            any.0 += total;
+            any.1 += 1;
+            let group = match MediaKind::of(path) {
+                Some(MediaKind::Image) => &mut image,
+                Some(MediaKind::Video) => &mut video,
+                None => continue,
+            };
+            group.0 += total;
+            group.1 += 1;
+        }
+    }
+    let average = |(sum, count)| (count != 0).then(|| (sum / count) as u64);
+    let (avg_image, avg_video, avg_any) = (average(image), average(video), average(any));
     let mut overall = Overall::default();
     for (item, path) in items {
         let state = states.get(item).copied().unwrap_or(ItemState::Queued);
@@ -55,8 +63,12 @@ pub fn overall(
             continue;
         }
         let total = known(item)
-            .or_else(|| average(kind(path)))
-            .or_else(|| average(None))
+            .or_else(|| match MediaKind::of(path) {
+                Some(MediaKind::Image) => avg_image,
+                Some(MediaKind::Video) => avg_video,
+                None => avg_any,
+            })
+            .or(avg_any)
             .unwrap_or(0);
         overall.done += done.min(total);
         overall.total += total.max(done);
@@ -159,6 +171,27 @@ mod tests {
 
     fn p(done: u64, total: u64) -> Progress {
         Progress { done, total }
+    }
+
+    #[test]
+    fn unknown_totals_use_the_kind_average_or_fall_back_to_all_known_items() {
+        let items = [
+            "a.jpg", "b.jpg", "c.jpg", "d.mp4", "e.mp4", "f.txt", "g.txt",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| (ItemId(i as u64), PathBuf::from(name)))
+        .collect::<Vec<_>>();
+        let states = BTreeMap::from([(ItemId(5), ItemState::Failed)]);
+        let progress = BTreeMap::from([(ItemId(0), p(3, 10)), (ItemId(5), p(4, 0))]);
+        let estimates = BTreeMap::from([(ItemId(1), 15), (ItemId(3), 100), (ItemId(5), 20)]);
+        assert_eq!(
+            overall(&items, &states, &progress, &estimates),
+            Overall {
+                done: 7,
+                total: 10 + 15 + 12 + 100 + 100 + 4 + 36,
+            }
+        );
     }
 
     #[test]

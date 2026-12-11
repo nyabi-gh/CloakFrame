@@ -305,14 +305,17 @@ fn run_with(
         review: ReviewMode::Off,
         workers: 1,
     };
-    let processor = Arc::new(VideoProcessor::new(
-        Tools {
-            ffmpeg: ffmpeg(),
-            ffprobe: ffprobe(),
-        },
-        settings,
-        input.parent().unwrap().join("records"),
-    ));
+    let processor = Arc::new(
+        VideoProcessor::new(
+            Tools {
+                ffmpeg: ffmpeg(),
+                ffprobe: ffprobe(),
+            },
+            settings,
+            input.parent().unwrap().join("records"),
+        )
+        .unwrap(),
+    );
     let detector = DetectorHandle::spawn(detector).unwrap();
     let mut report = run::start(job, processor, detector).unwrap().wait();
     report.items.remove(0)

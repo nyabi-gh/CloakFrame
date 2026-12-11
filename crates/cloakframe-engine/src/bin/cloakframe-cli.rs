@@ -385,7 +385,7 @@ fn media_processor(o: &Options, records: PathBuf) -> Result<MediaProcessor, CliE
     };
     Ok(MediaProcessor::new(
         photo,
-        Some(VideoProcessor::new(tools, settings, records)),
+        Some(VideoProcessor::new(tools, settings, records).map_err(|e| failed(e.to_string()))?),
     ))
 }
 
@@ -1088,6 +1088,7 @@ fn main() -> ExitCode {
     unsafe {
         cloakframe_engine::detect::runtime::disable_telemetry()
     };
+    startup::disable_crash_dumps();
     let cancel = cancel_on_interrupt();
     let mut args = std::env::args().skip(1);
     let command = args.next();

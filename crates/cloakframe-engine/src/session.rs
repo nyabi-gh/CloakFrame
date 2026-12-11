@@ -172,7 +172,7 @@ impl SessionStore {
             drop(file);
             fs::rename(&temp, self.path(id))?;
             #[cfg(unix)]
-            fs::File::open(&self.dir)?.sync_all()?;
+            let _ = fs::File::open(&self.dir).and_then(|dir| dir.sync_all());
             Ok(())
         })();
         if result.is_err() {
@@ -387,6 +387,29 @@ mod tests {
                 })],
             }],
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_can_be_saved_when_its_directory_cannot_be_opened_for_sync() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TestDir::new();
+        let store = SessionStore::new(dir.path().join("sessions"));
+        fs::create_dir(store.dir()).unwrap();
+        let original = fs::metadata(store.dir()).unwrap().permissions();
+        fs::set_permissions(store.dir(), fs::Permissions::from_mode(0o300)).unwrap();
+        let read_error = File::open(store.dir()).err();
+        let id = SessionId::generate();
+        let data = session(&dir);
+        let saved = store.save(&id, &data);
+        fs::set_permissions(store.dir(), original).unwrap();
+        // A privileged test runner can still open the directory.
+        if let Some(error) = read_error {
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        }
+        saved.unwrap();
+        assert_eq!(store.load(&id).unwrap(), data);
     }
 
     #[test]

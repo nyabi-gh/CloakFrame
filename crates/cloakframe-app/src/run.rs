@@ -100,8 +100,16 @@ pub enum Message {
     /// Something the user should hear of that does not stop the run.
     Note(RunNote),
     Finished(Finished),
-    /// The run could not start.
+    /// The run could not start or ended unexpectedly.
     Failed(Failure),
+}
+
+impl Message {
+    pub(crate) fn worker_disconnected() -> Self {
+        Self::Failed(Failure::Other(
+            "the run thread ended without a result".into(),
+        ))
+    }
 }
 
 #[derive(Debug)]
@@ -133,8 +141,16 @@ impl Running {
         self.cancel.cancel();
     }
 
-    pub fn messages(&self) -> impl Iterator<Item = Message> + '_ {
-        self.messages.try_iter()
+    pub(crate) fn try_recv(&self) -> Result<Message, mpsc::TryRecvError> {
+        self.messages.try_recv()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_receiver(messages: mpsc::Receiver<Message>) -> Self {
+        Self {
+            messages,
+            cancel: CancelToken::new(),
+        }
     }
 
     /// Blocks for the next message, for tests.
@@ -319,14 +335,17 @@ pub fn processor(
                 remove_audio: advanced.remove_audio,
                 ..VideoSettings::default()
             };
-            Some(VideoProcessor::new(
-                VideoTools {
-                    ffmpeg: ffmpeg.clone(),
-                    ffprobe: ffprobe.clone(),
-                },
-                settings,
-                records,
-            ))
+            Some(
+                VideoProcessor::new(
+                    VideoTools {
+                        ffmpeg: ffmpeg.clone(),
+                        ffprobe: ffprobe.clone(),
+                    },
+                    settings,
+                    records,
+                )
+                .map_err(other)?,
+            )
         }
         _ => None,
     };

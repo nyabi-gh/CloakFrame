@@ -14,6 +14,89 @@ use crate::detect::{Detector, DetectorHandle, NoDetections};
 use crate::gpu_pack::GpuPack;
 use crate::model_files::{InstallError, ModelStore, model_file};
 
+/// Avoid writing crash dumps that may contain source media in release builds.
+pub fn disable_crash_dumps() {
+    #[cfg(all(not(debug_assertions), unix))]
+    {
+        let limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        #[allow(unsafe_code)]
+        // SAFETY: `limit` is initialized and lives across the call.
+        let _ = unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const limit) };
+        #[cfg(target_os = "linux")]
+        {
+            let zero = libc::c_ulong::default();
+            #[allow(unsafe_code)]
+            // SAFETY: PR_SET_DUMPABLE takes an integer flag and no pointers.
+            let _ = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, zero, zero, zero, zero) };
+        }
+    }
+    #[cfg(all(not(debug_assertions), windows))]
+    {
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
+        };
+        use windows_sys::Win32::System::ErrorReporting::{
+            WER_FAULT_REPORTING_DISABLE_SNAPSHOT_CRASH, WER_FAULT_REPORTING_NO_UI, WerSetFlags,
+        };
+        #[allow(unsafe_code)]
+        // SAFETY: these process-wide APIs use only integer flags.
+        unsafe {
+            SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+            let _ =
+                WerSetFlags(WER_FAULT_REPORTING_NO_UI | WER_FAULT_REPORTING_DISABLE_SNAPSHOT_CRASH);
+        }
+    }
+}
+
+#[cfg(all(test, not(debug_assertions)))]
+mod crash_dump_tests {
+    use super::disable_crash_dumps;
+
+    #[cfg(unix)]
+    #[test]
+    fn release_startup_disables_core_dumps() {
+        disable_crash_dumps();
+        let mut limit = libc::rlimit {
+            rlim_cur: 1,
+            rlim_max: 1,
+        };
+        #[allow(unsafe_code)]
+        // SAFETY: `limit` is writable and lives across the call.
+        let result = unsafe { libc::getrlimit(libc::RLIMIT_CORE, &raw mut limit) };
+        assert_eq!((result, limit.rlim_cur, limit.rlim_max), (0, 0, 0));
+        #[cfg(target_os = "linux")]
+        {
+            let zero = libc::c_ulong::default();
+            #[allow(unsafe_code)]
+            // SAFETY: PR_GET_DUMPABLE writes no memory and the unused arguments are zero.
+            let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, zero, zero, zero, zero) };
+            assert_eq!(dumpable, 0);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn release_startup_sets_the_process_error_mode() {
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
+        };
+        #[allow(unsafe_code)]
+        // SAFETY: GetErrorMode reads the process mode without any pointers.
+        let before = unsafe { GetErrorMode() };
+        disable_crash_dumps();
+        #[allow(unsafe_code)]
+        // SAFETY: `before` is the process's previous mode, which is restored by this call.
+        let configured = unsafe { SetErrorMode(before) };
+        assert_eq!(
+            configured,
+            before | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX
+        );
+    }
+}
+
 /// The inference thread and where each model on it runs.
 pub struct Started {
     pub handle: DetectorHandle,

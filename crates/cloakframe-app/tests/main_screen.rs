@@ -9,7 +9,7 @@ use cloakframe_app::run::{Folders, RunOptions, processor};
 use cloakframe_app::settings::{Coverage, Method, Settings, Shape};
 use cloakframe_app::tools::Tools;
 use cloakframe_core::coverage::{CoverageEvidence, Problem};
-use cloakframe_core::detection::{DetectionKind, ModelId};
+use cloakframe_core::detection::{Detection, DetectionKind, ModelId};
 use cloakframe_core::geometry::Rect;
 use cloakframe_core::item::{ItemId, ItemState, PublishBasis};
 use cloakframe_core::review::{Digest, ReviewKey, ReviewRevision};
@@ -661,6 +661,190 @@ fn session_item(
         media,
         evidence,
     }
+}
+
+fn photo_review(dir: &Dir, evidence: Vec<CoverageEvidence>) -> Harness<'static, AppState> {
+    let photo = dir.0.join("face.png");
+    image::RgbImage::new(64, 48).save(&photo).unwrap();
+    let folders = Folders {
+        data: Some(dir.0.join("data")),
+        models: None,
+        app_models: false,
+    };
+    let face = Detection::new(
+        ModelId::YuNet,
+        0.9,
+        Rect::new(12.0, 12.0, 20.0, 20.0).unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    let id = SessionId::generate();
+    folders
+        .sessions()
+        .unwrap()
+        .save(
+            &id,
+            &Session {
+                version: FORMAT_VERSION,
+                options: None,
+                output: dir.0.join("out"),
+                items: vec![session_item(
+                    0,
+                    photo,
+                    StoredMedia::Photo {
+                        detections: vec![face],
+                        edits: Default::default(),
+                    },
+                    evidence,
+                )],
+            },
+        )
+        .unwrap();
+    let mut harness = harness(Language::En, Settings::default());
+    let ctx = harness.ctx.clone();
+    let review = cloakframe_app::review::Review::open(
+        id,
+        &folders,
+        &Tools::default(),
+        &harness.state().settings,
+        &ctx,
+    )
+    .unwrap();
+    let mut screen = cloakframe_app::editor::ReviewScreen::new(review);
+    screen.open_item(ItemId(0), &ctx);
+    screen.wait_for_picture(&ctx);
+    screen.review.drafts.get_mut(&ItemId(0)).unwrap().selected = Some(Pick::Detection(0));
+    harness.state_mut().review = Some(screen);
+    harness.step();
+    harness
+}
+
+#[test]
+fn command_enter_never_unmasks_a_detection_when_approval_is_blocked() {
+    let capped = CoverageEvidence::unresolved(Problem::CappedCandidates {
+        model: ModelId::YuNet,
+        frame: None,
+        kept: 100,
+        found: 259,
+    });
+    for (case, evidence) in [("guard", vec![]), ("unresolved", vec![capped])] {
+        let dir = Dir::new(case);
+        let mut harness = photo_review(&dir, evidence);
+        if case == "unresolved" {
+            harness.input_mut().time = Some(2.0);
+            harness.step();
+        }
+        assert!(harness.get_by_label("Photo editor").is_focused());
+        assert!(
+            harness
+                .get_by_label("Approve and Save")
+                .accesskit_node()
+                .is_disabled()
+        );
+        harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Enter);
+        harness.step();
+        let excluded = |h: &Harness<'_, AppState>| {
+            h.state().review.as_ref().unwrap().review.drafts[&ItemId(0)].is_excluded(0)
+        };
+        assert!(
+            !excluded(&harness),
+            "{case}: Command+Enter unmasked the face"
+        );
+        harness.key_press(egui::Key::Enter);
+        harness.step();
+        assert!(excluded(&harness), "{case}: Enter did not toggle the face");
+    }
+}
+
+#[test]
+fn f6_switches_between_the_photo_canvas_and_inspector() {
+    let dir = Dir::new("f6");
+    let mut harness = photo_review(
+        &dir,
+        vec![CoverageEvidence::unresolved(Problem::CappedCandidates {
+            model: ModelId::YuNet,
+            frame: None,
+            kept: 100,
+            found: 259,
+        })],
+    );
+    assert!(harness.get_by_label("Photo editor").is_focused());
+    harness.key_press(egui::Key::F6);
+    harness.step();
+    assert!(
+        harness.get_by_label("More").is_focused(),
+        "focus after F6: {:?}",
+        harness.ctx.memory(|m| m.focused()),
+    );
+    harness.input_mut().time = Some(2.0);
+    harness.key_press(egui::Key::F6);
+    harness.run_traced();
+    assert!(harness.get_by_label("Photo editor").is_focused());
+    harness
+        .state_mut()
+        .review
+        .as_mut()
+        .unwrap()
+        .review
+        .drafts
+        .get_mut(&ItemId(0))
+        .unwrap()
+        .resolve(0, cloakframe_core::coverage::Resolution::Dismissed);
+    harness.key_press(egui::Key::F6);
+    harness.run_traced();
+    assert!(harness.get_by_label("Approve and Save").is_focused());
+    harness.key_press(egui::Key::F6);
+    harness.run_traced();
+    assert!(harness.get_by_label("Photo editor").is_focused());
+
+    let screen = harness.state_mut().review.as_mut().unwrap();
+    screen.review.status.insert(
+        ItemId(0),
+        cloakframe_app::review::Status::Saved(dir.0.join("out/face.png")),
+    );
+    harness.key_press(egui::Key::F6);
+    harness.run_traced();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Detection limit reached: 100 of 259 kept")
+            .is_focused()
+    );
+    harness.key_press(egui::Key::F6);
+    harness.run_traced();
+    assert!(harness.get_by_label("Photo editor").is_focused());
+}
+
+#[test]
+fn closing_with_unsaved_review_edits_asks_before_quitting() {
+    let dir = Dir::new("quit-unsaved");
+    let mut harness = photo_review(&dir, Vec::new());
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+    assert!(
+        harness
+            .state()
+            .review
+            .as_ref()
+            .unwrap()
+            .review
+            .has_unsaved_edits()
+    );
+    close(&mut harness);
+    assert!(commands(&harness).contains(&egui::ViewportCommand::CancelClose));
+    harness.step();
+    harness.get_by_label("Leave this review?");
+    harness.get_by_role_and_label(Role::Button, "Stay").click();
+    harness.step();
+    assert!(!commands(&harness).contains(&egui::ViewportCommand::Close));
+    assert!(harness.state().review.is_some());
+    close(&mut harness);
+    assert!(commands(&harness).contains(&egui::ViewportCommand::CancelClose));
+    harness.step();
+    harness.get_by_role_and_label(Role::Button, "Leave").click();
+    harness.step();
+    assert!(commands(&harness).contains(&egui::ViewportCommand::Close));
+    assert!(harness.state().review.is_none());
 }
 
 /// A session a run left is listed when the app starts again and opens to its queue: items with
@@ -1468,6 +1652,24 @@ fn the_video_editor_edits_tracks_covers_a_gap_and_saves_it() {
     harness.key_press(egui::Key::Tab);
     step(&mut harness);
     assert_eq!(draft(&harness).selected, Some(Pick::Track(1)));
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Enter);
+    step(&mut harness);
+    assert!(!draft(&harness).is_track_excluded(1));
+    harness.key_press(egui::Key::F6);
+    harness.run_traced();
+    assert!(harness.get_by_label("More").is_focused());
+    harness.key_press(egui::Key::F6);
+    harness.run_traced();
+    assert!(harness.get_by_label("Video editor").is_focused());
+    harness.get_by_label("Timeline").focus();
+    harness.step();
+    assert!(harness.get_by_label("Timeline").is_focused());
+    harness.key_press(egui::Key::F6);
+    harness.run_traced();
+    assert!(harness.get_by_label("More").is_focused());
+    harness.key_press(egui::Key::F6);
+    harness.run_traced();
+    assert!(harness.get_by_label("Video editor").is_focused());
     harness.key_press(egui::Key::Enter);
     step(&mut harness);
     assert!(

@@ -150,14 +150,17 @@ fn photos_and_videos_share_the_sessions() {
         };
         let processor = MediaProcessor::new(
             PhotoProcessor::new(photo_settings).unwrap(),
-            Some(VideoProcessor::new(
-                Tools {
-                    ffmpeg: required_env("CLOAKFRAME_FFMPEG"),
-                    ffprobe: required_env("CLOAKFRAME_FFPROBE"),
-                },
-                video_settings,
-                out.path().join("records"),
-            )),
+            Some(
+                VideoProcessor::new(
+                    Tools {
+                        ffmpeg: required_env("CLOAKFRAME_FFMPEG"),
+                        ffprobe: required_env("CLOAKFRAME_FFPROBE"),
+                    },
+                    video_settings,
+                    out.path().join("records"),
+                )
+                .unwrap(),
+            ),
         );
         let handle = DetectorHandle::spawn(loaded.detector).unwrap();
         let report = start(job, Arc::new(processor), handle).unwrap().wait();

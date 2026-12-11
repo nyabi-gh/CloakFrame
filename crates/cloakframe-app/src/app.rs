@@ -150,7 +150,7 @@ pub struct AppState {
     /// The saved session the user asked to discard, until they confirm.
     pub discarding: Option<SessionId>,
     /// Leaving a review that has active renders or unapproved edits, until the user confirms.
-    leaving: Option<SidebarAct>,
+    leaving: Option<LeaveReview>,
     pub quit: Quit,
     sample: Sample,
     /// The most height the sample photo may take so that the settings panel fits, from the last
@@ -364,6 +364,9 @@ impl AppState {
             self.scanning = None;
         }
         self.take_run_messages();
+        if self.running.is_some() {
+            ctx.request_repaint_after(PROGRESS_REDRAW);
+        }
         self.models.take(&ctx);
         self.gpu_pack.take();
         if self.updates.take() {
@@ -879,7 +882,7 @@ impl AppState {
             None => {}
             Some(SidebarAct::Close) => {
                 if self.review_needs_confirm() {
-                    self.leaving = Some(SidebarAct::Close);
+                    self.leaving = Some(LeaveReview::Close);
                 } else {
                     self.review = None;
                     self.sessions_read = false;
@@ -887,7 +890,7 @@ impl AppState {
             }
             Some(SidebarAct::Open(id)) => {
                 if self.review_needs_confirm() {
-                    self.leaving = Some(SidebarAct::Open(id));
+                    self.leaving = Some(LeaveReview::Open(id));
                 } else {
                     let ctx = ui.ctx().clone();
                     self.open_review(id, None, &ctx);
@@ -918,13 +921,15 @@ impl AppState {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 4.0;
                 for (i, notice) in self.notices.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        style::status_dot(ui, p.needs_review);
-                        ui.add(egui::Label::new(egui::RichText::new(notice).color(p.text)).wrap());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if style::icon_button(ui, &close, style::icon::close).clicked() {
-                                remove = Some(i);
-                            }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if style::icon_button(ui, &close, style::icon::close).clicked() {
+                            remove = Some(i);
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            style::status_dot(ui, p.needs_review);
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(notice).color(p.text)).wrap(),
+                            );
                         });
                     });
                 }
@@ -948,8 +953,7 @@ impl AppState {
                 .is_some_and(|r| r.review.is_rendering())
     }
 
-    /// Keeps the window open while a run or a review's renders work, until the user agrees to
-    /// cancel them.
+    /// Keeps the window open until the user agrees to cancel work or discard review edits.
     fn watch_close(&mut self, ctx: &egui::Context) {
         let working = self.working();
         if working && ctx.input(|i| i.viewport().close_requested()) {
@@ -958,9 +962,18 @@ impl AppState {
                 self.quit = Quit::Asking;
             }
         }
-        if !working && self.quit != Quit::No {
+        if !working {
             if self.quit == Quit::AfterRun {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else if !self.updates.is_quitting()
+                && ctx.input(|i| i.viewport().close_requested())
+                && self
+                    .review
+                    .as_ref()
+                    .is_some_and(|r| r.review.has_unsaved_edits())
+            {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.leaving = Some(LeaveReview::Quit);
             }
             self.quit = Quit::No;
         }
@@ -1020,15 +1033,18 @@ impl AppState {
             Some(true) => {
                 self.leaving = None;
                 match target {
-                    SidebarAct::Close => {
+                    LeaveReview::Close => {
                         self.review = None;
                         self.sessions_read = false;
                     }
-                    SidebarAct::Open(id) => {
+                    LeaveReview::Open(id) => {
                         self.review = None;
                         self.open_review(id, None, ctx);
                     }
-                    SidebarAct::Discard(id) => self.discarding = Some(id),
+                    LeaveReview::Quit => {
+                        self.review = None;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
                 }
             }
             Some(false) => self.leaving = None,
@@ -2133,8 +2149,14 @@ impl AppState {
         let (Some(running), Some(board)) = (&self.running, &mut self.board) else {
             return;
         };
-        for message in running.messages() {
-            board.take(message);
+        while !board.is_over() {
+            match running.try_recv() {
+                Ok(message) => board.take(message),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    board.take(run::Message::worker_disconnected());
+                }
+            }
         }
         if board.is_over() {
             self.running = None;
@@ -2150,7 +2172,7 @@ impl AppState {
         while board.items.is_empty() && !board.is_over() {
             match running.wait() {
                 Some(message) => board.take(message),
-                None => break,
+                None => board.take(run::Message::worker_disconnected()),
             }
         }
     }
@@ -2163,7 +2185,7 @@ impl AppState {
         while !board.is_over() {
             match running.wait() {
                 Some(message) => board.take(message),
-                None => break,
+                None => board.take(run::Message::worker_disconnected()),
             }
         }
         self.running = None;
@@ -2207,9 +2229,6 @@ impl AppState {
         else {
             return;
         };
-        if !board.is_over() {
-            ctx.request_repaint_after(PROGRESS_REDRAW);
-        }
         let mut act = run_summary(ui, board, tr);
         let details = egui::Id::unique("run-details");
         // The details' height as the last frame drew them, folded or not.
@@ -2484,11 +2503,17 @@ enum Screen {
     Review,
 }
 
-#[derive(Clone)]
 enum SidebarAct {
     Close,
     Open(SessionId),
     Discard(SessionId),
+}
+
+#[derive(Clone)]
+enum LeaveReview {
+    Close,
+    Open(SessionId),
+    Quit,
 }
 
 /// A review waiting in the sidebar: the folder it saves to, when its run was, and how many
@@ -3328,6 +3353,56 @@ fn state_id(state: ItemState) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn a_long_notice_wraps_without_pushing_its_close_button_outside_the_column() {
+        let settings = Settings {
+            language: Some(Language::En),
+            ..Settings::default()
+        };
+        let mut state = AppState::new(settings, None, Vec::new());
+        state.notices = vec!["C:/very-long-folder/".repeat(50)];
+        let width = 340.0;
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(width, 760.0))
+            .with_context_setup(|ctx| ctx.set_fonts(fonts::definitions(Language::En)))
+            .build_ui_state(|ui, state: &mut AppState| state.notices_band(ui), state);
+        let close = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Close");
+        assert!(close.rect().right() <= width - 24.0);
+        close.click();
+        harness.step();
+        assert!(harness.state().notices.is_empty());
+    }
+
+    #[test]
+    fn a_disconnected_run_ends_as_failed_and_allows_quitting() {
+        let mut state = AppState::new(Settings::default(), None, Vec::new());
+        let (send, recv) = std::sync::mpsc::channel();
+        state.running = Some(run::Running::from_receiver(recv));
+        state.board = Some(Board::new(std::time::Instant::now(), PathBuf::from("out")));
+        state.quit = Quit::AfterRun;
+        state.take_run_messages();
+        assert!(
+            state.working(),
+            "an empty connected channel is still running"
+        );
+        drop(send);
+        state.take_run_messages();
+        assert!(!state.working());
+        let board = state.board.as_ref().unwrap();
+        assert!(board.is_over());
+        assert!(matches!(board.failure, Some(Failure::Other(_))));
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| state.watch_close(ui.ctx()));
+        output.textures_delta.clear();
+        assert_eq!(state.quit, Quit::No);
+        assert!(
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        );
+    }
 
     /// A queued item the engine has begun reads as analyzing; one it has not reads as waiting.
     #[test]
@@ -3363,6 +3438,8 @@ mod tests {
     #[test]
     fn a_working_run_is_drawn_again_for_its_progress() {
         let mut state = AppState::new(Settings::default(), None, Vec::new());
+        let (_send, recv) = std::sync::mpsc::channel();
+        state.running = Some(run::Running::from_receiver(recv));
         let mut board = Board::new(std::time::Instant::now(), PathBuf::from("out"));
         board.take(run::Message::Started {
             items: vec![(ItemId(0), PathBuf::from("clip.mp4"))],
