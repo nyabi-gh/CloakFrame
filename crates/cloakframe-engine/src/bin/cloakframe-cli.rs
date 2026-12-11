@@ -5,10 +5,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use cloakframe_core::coverage::{CoverageEvidence, Problem};
-use cloakframe_core::detection::{DetectionKind, ModelId};
+use cloakframe_core::detection::{DetectionKind, KindThresholds, ModelId, Thresholds};
 use cloakframe_core::geometry::Rect;
 use cloakframe_core::item::{ItemState, PublishBasis, ReviewMode};
-use cloakframe_core::mask::{MaskStyle, Padding, Shape};
+use cloakframe_core::mask::{MaskStyle, Method, MosaicStrength, Padding, Shape};
 use cloakframe_engine::batch::{Kept, job_from_scan, keep_for_review, remove_stale_outputs};
 use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::detect::fallback::{Acceleration, ModelBackend};
@@ -33,24 +33,29 @@ const USAGE: &str = "\
 usage:
   cloakframe-cli run --output DIR --ort-library FILE [--models DIR]
                      [--faces yolo5face-n|yunet|off] [--plates on|off] [--tiles on|off]
-                     [--gpu on|off] [--shape rectangle|ellipse]
+                     [--gpu on|off] [--gpu-pack DIR] [--sensitivity 1..5]
+                     [--method fill|mosaic|blur] [--mosaic-strength 4..12] [--shape rectangle|ellipse]
                      [--coverage narrow|standard|wide] [--review required|off]
                      [--keep-metadata [--keep-gps]] [--recursive] [--workers N] [--sessions DIR]
                      [--videos --ffmpeg FILE --ffprobe FILE [--mask X,Y,W,H...]
                       [--video-codec h264|hevc] [--video-quality high|balanced|space-saver]
-                      [--hardware-encode on|off]] INPUT...
+                       [--hardware-encode on|off] [--remove-audio]] [--] INPUT...
   cloakframe-cli review --session ID --decisions FILE [--faces yolo5face-n|yunet|off]
-                        [--plates on|off] [--tiles on|off] [--shape rectangle|ellipse]
+                         [--plates on|off] [--tiles on|off] [--sensitivity 1..5]
+                         [--method fill|mosaic|blur] [--mosaic-strength 4..12]
+                         [--shape rectangle|ellipse]
                         [--coverage narrow|standard|wide]
                         [--keep-metadata [--keep-gps]] [--workers N] [--sessions DIR]
                         [--videos --ffmpeg FILE --ffprobe FILE [--mask X,Y,W,H...]
                         [--video-codec h264|hevc]
-                        [--video-quality high|balanced|space-saver] [--hardware-encode on|off]]
+                         [--video-quality high|balanced|space-saver]
+                         [--hardware-encode on|off] [--remove-audio]]
   cloakframe-cli models [--models DIR]
   cloakframe-cli models fetch [--accept-terms] [--models DIR] yolo5face-n|yunet|plates...
   cloakframe-cli sessions [--sessions DIR]
   cloakframe-cli gpu-pack [--gpu-pack DIR]
-  cloakframe-cli gpu-pack fetch|remove [--accept-terms] [--gpu-pack DIR]
+  cloakframe-cli gpu-pack fetch [--accept-terms] [--gpu-pack DIR]
+  cloakframe-cli gpu-pack remove [--gpu-pack DIR]
   cloakframe-cli --version
 
 --ort-library is the ONNX Runtime library to load. --models is the folder that holds the model
@@ -65,10 +70,15 @@ build can, and a model the GPU fails moves to the CPU for the rest of the run. -
 masks an ellipse in the padded box, which still covers all of the detected box; by default the
 whole padded box is masked. --coverage is how far past each detected box the mask reaches on
 every side: narrow 8%, standard 18% (the default, as in 1.12.1) or wide 30% of the box's size.
-review takes the settings run was given, the video ones too;
-decisions on items analyzed with other settings are refused. A decision may carry its item's key from the session (the revision's key); one made
-for another input, models, settings or timeline is refused.
-On Linux x86_64, run and review use the NVIDIA GPU pack when it is installed: ONNX Runtime's CUDA
+--method selects solid fill (default), mosaic, or blur with soft edges. --mosaic-strength is
+the number of cells along the short side of the mask, from 4 to 12 (default 8).
+--sensitivity sets the face and plate score thresholds from 1 (0.70) to 5 (0.30);
+the default is 3 (0.50). After --, arguments are positional, even if they start with --.
+Pass review the same analysis and output settings, including video options, that made the
+session. Decisions on items analyzed with other settings are refused. A decision may carry its
+item's key from the session (the revision's key); one made for another input, models, settings or
+timeline is refused.
+On Linux x86_64, run uses the NVIDIA GPU pack for GPU detection when it is installed: ONNX Runtime's CUDA
 build and the NVIDIA libraries it needs, about 1.3 GB, which gpu-pack fetch downloads from GitHub
 and PyPI. The NVIDIA CUDA Toolkit EULA and the cuDNN Software License Agreement apply to it;
 --accept-terms accepts them. --gpu-pack is the folder that holds it, by default the app's.
@@ -80,7 +90,8 @@ it is published or the session is done; the session lists its tracks, and a deci
 tracks unmasked (excluded_tracks) or add tracks drawn by hand (added_tracks). review renders a
 video again only from the same bytes and timeline it analyzed. Videos are written as MP4, H.264
 by default at high quality; --hardware-encode off skips the hardware encoders, and one that
-fails during the run leaves the item and the rest of the run to software.
+fails during the run leaves the item and the rest of the run to software. --remove-audio
+omits all audio from video outputs; by default audio is kept.
 Test builds also take --synthetic, and with it --videos, to run without a media pipeline, and
 --fixed-detection X,Y,W,H in place of --ort-library, which finds that face (in the pixels of
 the image the models are given) in every image; use it with --tiles off.
@@ -97,6 +108,10 @@ const USAGE_ERROR: u8 = 2;
 const NEEDS_REVIEW: u8 = 3;
 const CANCELLED: u8 = 130;
 
+// Keep these scores in sync with the desktop slider so saved reviews have the same fingerprint.
+const SENSITIVITY_SCORES: [f32; 5] = [0.70, 0.60, 0.50, 0.40, 0.30];
+
+#[derive(Debug)]
 enum CliError {
     /// The command line itself is wrong; the usage text follows the message.
     Usage(String),
@@ -113,12 +128,14 @@ fn failed(message: impl Into<String>) -> CliError {
 }
 
 struct Args {
-    rest: std::vec::IntoIter<String>,
-    positional: Vec<String>,
+    rest: std::iter::Peekable<std::vec::IntoIter<String>>,
 }
 
 impl Args {
     fn value(&mut self, flag: &str) -> Result<String, String> {
+        if self.rest.peek().is_some_and(|arg| arg == "--") {
+            return Err(format!("{flag} needs a value"));
+        }
         self.rest
             .next()
             .ok_or_else(|| format!("{flag} needs a value"))
@@ -142,6 +159,9 @@ struct Options {
     faces: Option<Option<FaceModel>>,
     plates: Option<bool>,
     tiles: Option<bool>,
+    method: Option<Method>,
+    mosaic_strength: Option<MosaicStrength>,
+    sensitivity_score: Option<f32>,
     shape: Option<Shape>,
     coverage: Option<Padding>,
     gpu: Option<Acceleration>,
@@ -155,6 +175,7 @@ struct Options {
     video_codec: Option<OutputCodec>,
     video_quality: Option<Quality>,
     hardware_encode: Option<bool>,
+    remove_audio: bool,
     inputs: Vec<PathBuf>,
 }
 
@@ -170,13 +191,41 @@ fn parse_rect(flag: &str, value: &str) -> Result<Rect, String> {
     Rect::new(x, y, width, height).map_err(|e| format!("{flag} {value}: {e}"))
 }
 
-fn parse(args: Vec<String>) -> Result<Options, String> {
+fn option_allowed(command: &str, flag: &str) -> bool {
+    match command {
+        "run" => !matches!(flag, "--session" | "--decisions" | "--accept-terms"),
+        "review" => !matches!(
+            flag,
+            "--output"
+                | "--review"
+                | "--recursive"
+                | "--ort-library"
+                | "--gpu"
+                | "--gpu-pack"
+                | "--models"
+                | "--accept-terms"
+                | "--fixed-detection"
+        ),
+        "models" => matches!(flag, "--models" | "--accept-terms"),
+        "gpu-pack" => matches!(flag, "--gpu-pack" | "--accept-terms"),
+        "sessions" => flag == "--sessions",
+        _ => unreachable!("only recognized subcommands are parsed"),
+    }
+}
+
+fn parse(command: &str, args: Vec<String>) -> Result<Options, String> {
     let mut args = Args {
-        rest: args.into_iter(),
-        positional: Vec::new(),
+        rest: args.into_iter().peekable(),
     };
     let mut o = Options::default();
     while let Some(arg) = args.rest.next() {
+        if arg == "--" {
+            o.inputs.extend(args.rest.map(PathBuf::from));
+            break;
+        }
+        if arg.starts_with("--") && !option_allowed(command, &arg) {
+            return Err(format!("{command} does not take {arg}"));
+        }
         match arg.as_str() {
             "--output" => o.output = Some(args.value(&arg)?.into()),
             "--review" => {
@@ -225,6 +274,39 @@ fn parse(args: Vec<String>) -> Result<Options, String> {
                     "off" => false,
                     other => return Err(format!("--tiles is on or off, not {other}")),
                 })
+            }
+            "--method" => {
+                o.method = Some(match args.value(&arg)?.as_str() {
+                    "fill" => Method::Fill,
+                    "mosaic" => Method::Mosaic,
+                    "blur" => Method::Blur,
+                    other => return Err(format!("--method is fill, mosaic or blur, not {other}")),
+                })
+            }
+            "--mosaic-strength" => {
+                let value = args.value(&arg)?;
+                o.mosaic_strength = Some(
+                    value
+                        .parse::<u8>()
+                        .ok()
+                        .and_then(|cells| MosaicStrength::new(cells).ok())
+                        .ok_or_else(|| {
+                            format!("--mosaic-strength needs an integer from 4 to 12, not {value}")
+                        })?,
+                );
+            }
+            "--sensitivity" => {
+                let value = args.value(&arg)?;
+                o.sensitivity_score = Some(
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|step| step.checked_sub(1))
+                        .and_then(|index| SENSITIVITY_SCORES.get(index).copied())
+                        .ok_or_else(|| {
+                            format!("--sensitivity needs an integer from 1 to 5, not {value}")
+                        })?,
+                );
             }
             "--shape" => {
                 o.shape = Some(match args.value(&arg)?.as_str() {
@@ -287,11 +369,39 @@ fn parse(args: Vec<String>) -> Result<Options, String> {
                     other => return Err(format!("--hardware-encode is on or off, not {other}")),
                 })
             }
+            "--remove-audio" => o.remove_audio = true,
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
-            _ => args.positional.push(arg),
+            _ => o.inputs.push(arg.into()),
         }
     }
-    o.inputs = args.positional.into_iter().map(PathBuf::from).collect();
+    if matches!(command, "review" | "sessions")
+        && let Some(input) = o.inputs.first()
+    {
+        return Err(format!(
+            "{command} does not take positional arguments: {}",
+            input.display()
+        ));
+    }
+    if o.accept_terms
+        && o.inputs
+            .first()
+            .is_none_or(|word| word.as_os_str() != "fetch")
+    {
+        return Err(format!("--accept-terms is only for {command} fetch"));
+    }
+    if o.keep_gps && !o.keep_metadata {
+        return Err("--keep-gps needs --keep-metadata".into());
+    }
+    let video_flags = o.ffmpeg.is_some()
+        || o.ffprobe.is_some()
+        || !o.masks.is_empty()
+        || o.video_codec.is_some()
+        || o.video_quality.is_some()
+        || o.hardware_encode.is_some()
+        || o.remove_audio;
+    if video_flags && !o.videos {
+        return Err("the video options need --videos".into());
+    }
     Ok(o)
 }
 
@@ -313,48 +423,64 @@ fn detection_models(o: &Options) -> Result<DetectionModels, CliError> {
     .map_err(|e| usage(format!("{e}: --faces off needs --plates on")))
 }
 
-fn photo_processor(o: &Options) -> Result<PhotoProcessor, CliError> {
-    // Builds with the synthetic processor never get here with --synthetic.
-    if o.synthetic {
-        return Err(usage("this build has no synthetic processor"));
-    }
-    if o.keep_gps && !o.keep_metadata {
-        return Err(usage("--keep-gps needs --keep-metadata"));
-    }
+fn photo_settings(o: &Options) -> Result<PhotoSettings, CliError> {
     let metadata = if o.keep_metadata {
         MetadataPolicy::Allowlist { gps: o.keep_gps }
     } else {
         MetadataPolicy::Strip
     };
     let models = detection_models(o)?;
-    PhotoProcessor::new(PhotoSettings {
+    let defaults = models.default_thresholds();
+    let score = o.sensitivity_score.unwrap_or(SENSITIVITY_SCORES[2]);
+    let with_score = |t: KindThresholds| {
+        KindThresholds::new(score, t.nms_iou()).expect("a sensitivity score is a valid threshold")
+    };
+    let style = MaskStyle::default();
+    let method = o.method.unwrap_or(style.method);
+    Ok(PhotoSettings {
         models,
-        thresholds: models.default_thresholds(),
+        thresholds: Thresholds {
+            face: with_score(defaults.face),
+            plate: with_score(defaults.plate),
+        },
         tiles: o.tiles.unwrap_or(PhotoSettings::default().tiles),
         style: MaskStyle {
-            shape: o.shape.unwrap_or(MaskStyle::default().shape),
+            method,
+            shape: o.shape.unwrap_or(style.shape),
             padding: o.coverage.unwrap_or_default(),
-            ..MaskStyle::default()
+            soft_edges: method == Method::Blur,
+            mosaic_strength: o.mosaic_strength.unwrap_or(style.mosaic_strength),
         },
         metadata,
         ..PhotoSettings::default()
     })
-    .map_err(|e| failed(e.to_string()))
+}
+
+fn video_settings(o: &Options, photo: &PhotoSettings) -> VideoSettings {
+    let default = VideoSettings::default();
+    VideoSettings {
+        codec: o.video_codec.unwrap_or(default.codec),
+        quality: o.video_quality.unwrap_or(default.quality),
+        hardware_encode: o.hardware_encode.unwrap_or(default.hardware_encode),
+        remove_audio: o.remove_audio,
+        masks: o.masks.clone(),
+        style: photo.style,
+        analysis: AnalysisSettings {
+            models: photo.models,
+            thresholds: photo.thresholds,
+            tiles: photo.tiles,
+            ..AnalysisSettings::default()
+        },
+    }
 }
 
 /// Photos, and with --videos videos masked with the given areas, their records in `records`.
 fn media_processor(o: &Options, records: PathBuf) -> Result<MediaProcessor, CliError> {
-    let photo = photo_processor(o)?;
-    let video_flags = o.ffmpeg.is_some()
-        || o.ffprobe.is_some()
-        || !o.masks.is_empty()
-        || o.video_codec.is_some()
-        || o.video_quality.is_some()
-        || o.hardware_encode.is_some();
+    if o.synthetic {
+        return Err(usage("this build has no synthetic processor"));
+    }
+    let photo = PhotoProcessor::new(photo_settings(o)?).map_err(|e| failed(e.to_string()))?;
     if !o.videos {
-        if video_flags {
-            return Err(usage("the video options need --videos"));
-        }
         return Ok(MediaProcessor::new(photo, None));
     }
     let tools = Tools {
@@ -367,22 +493,7 @@ fn media_processor(o: &Options, records: PathBuf) -> Result<MediaProcessor, CliE
             .clone()
             .ok_or_else(|| usage("--videos needs --ffprobe FILE"))?,
     };
-    let default = VideoSettings::default();
-    let photo_settings = photo.settings();
-    let settings = VideoSettings {
-        codec: o.video_codec.unwrap_or(default.codec),
-        quality: o.video_quality.unwrap_or(default.quality),
-        hardware_encode: o.hardware_encode.unwrap_or(default.hardware_encode),
-        masks: o.masks.clone(),
-        style: photo_settings.style,
-        analysis: AnalysisSettings {
-            models: photo_settings.models,
-            thresholds: photo_settings.thresholds,
-            tiles: photo_settings.tiles,
-            ..AnalysisSettings::default()
-        },
-        ..default
-    };
+    let settings = video_settings(o, photo.settings());
     Ok(MediaProcessor::new(
         photo,
         Some(VideoProcessor::new(tools, settings, records).map_err(|e| failed(e.to_string()))?),
@@ -452,7 +563,7 @@ fn detector(
         *app_folder,
         models,
         acceleration,
-        |n| eprintln!("{n}"),
+        |n| note(format_args!("{n}")),
     )
     .map_err(|e| match e {
         StartError::Load(e @ LoadError::Missing { model, .. }) => failed(format!(
@@ -464,13 +575,17 @@ fn detector(
     })?;
     for m in started.backends.get() {
         match &m.fallback {
-            Some(f) => eprintln!(
+            Some(f) => note(format_args!(
                 "{} runs on the CPU: it could not start on {} ({})",
                 model_name(m.model),
                 f.from,
                 f.reason
-            ),
-            None => eprintln!("{} runs on {}", model_name(m.model), m.backend),
+            )),
+            None => note(format_args!(
+                "{} runs on {}",
+                model_name(m.model),
+                m.backend
+            )),
         }
     }
     Ok(started)
@@ -491,8 +606,7 @@ fn print_fallbacks(backends: &[ModelBackend]) {
 }
 
 /// A line of the results. Once the terminal is gone (a hangup) or the reader stops reading, the
-/// line has nowhere to go; `println!` would panic there, before the exit code is returned, so a
-/// failed write is dropped instead.
+/// line has nowhere to go; a failed write is dropped so it does not change the exit status.
 fn out(line: impl fmt::Display) {
     let _ = writeln!(io::stdout().lock(), "{line}");
 }
@@ -678,7 +792,11 @@ fn run_with<P: ItemProcessor>(
     )
     .map_err(|_| failed("scan cancelled"))?;
     for issue in &scanned.issues {
-        eprintln!("cannot read {}: {:?}", issue.path.display(), issue.kind);
+        note(format_args!(
+            "cannot read {}: {:?}",
+            issue.path.display(),
+            issue.kind
+        ));
     }
     for (extension, count) in &scanned.skipped {
         let shown = if extension.is_empty() {
@@ -686,13 +804,15 @@ fn run_with<P: ItemProcessor>(
         } else {
             extension
         };
-        eprintln!("skipped {count} file(s) of unsupported type {shown}");
+        note(format_args!(
+            "skipped {count} file(s) of unsupported type {shown}"
+        ));
     }
     if scanned.videos_left_out > 0 {
-        eprintln!(
+        note(format_args!(
             "skipped {} video(s); --videos processes them",
             scanned.videos_left_out
-        );
+        ));
     }
     let workers = o
         .workers
@@ -900,7 +1020,7 @@ fn models(o: Options, cancel: &CancelToken) -> Result<u8, CliError> {
 fn list_models(store: &ModelStore, app_folder: bool) -> Result<u8, CliError> {
     if app_folder {
         startup::import_legacy(store, MODEL_FILES.iter().map(|f| f.model), &mut |n| {
-            eprintln!("{n}")
+            note(format_args!("{n}"))
         })
         .map_err(|e| failed(e.to_string()))?;
     }
@@ -916,16 +1036,16 @@ fn list_models(store: &ModelStore, app_folder: bool) -> Result<u8, CliError> {
                 )));
             }
         };
-        println!(
+        out(format_args!(
             "{}\t{status}\t{}\t{}",
             fetch_name(file.model),
             megabytes(file.size),
             file.terms.license
-        );
-        println!("\t{}", file.terms.summary);
-        println!("\t{}", file.terms.source);
+        ));
+        out(format_args!("\t{}", file.terms.summary));
+        out(format_args!("\t{}", file.terms.source));
     }
-    println!("folder\t{}", store.dir().display());
+    out(format_args!("folder\t{}", store.dir().display()));
     Ok(DONE)
 }
 
@@ -955,18 +1075,20 @@ fn fetch_models(
         }
     }
     if app_folder {
-        startup::import_legacy(store, wanted.iter().copied(), &mut |n| eprintln!("{n}"))
-            .map_err(|e| failed(e.to_string()))?;
+        startup::import_legacy(store, wanted.iter().copied(), &mut |n| {
+            note(format_args!("{n}"))
+        })
+        .map_err(|e| failed(e.to_string()))?;
     }
     let mut needed = Vec::new();
     for model in wanted {
         match store.status(model) {
             Ok(Status::Present) => {
-                eprintln!(
+                note(format_args!(
                     "{} is already in {}",
                     model_name(model),
                     store.dir().display()
-                );
+                ));
             }
             Ok(Status::Missing | Status::Different) => needed.push(model),
             Err(e) => {
@@ -984,7 +1106,11 @@ fn fetch_models(
         .collect();
     if !accept_terms && !restricted.is_empty() {
         for file in restricted {
-            eprintln!("{}: {}", model_name(file.model), file.terms.summary);
+            note(format_args!(
+                "{}: {}",
+                model_name(file.model),
+                file.terms.summary
+            ));
         }
         return Err(usage(
             "pass --accept-terms to download a model whose terms limit its use",
@@ -993,15 +1119,19 @@ fn fetch_models(
     let https = Https::default();
     for model in needed {
         let file = model_file(model);
-        eprintln!(
+        note(format_args!(
             "downloading {} ({}): {}",
             model_name(model),
             megabytes(file.size),
             file.terms.summary
-        );
+        ));
         download(store, model, &https, cancel, &mut |_| {})
             .map_err(|e| failed(format!("cannot download {}: {e}", model_name(model))))?;
-        println!("{}\t{}", fetch_name(model), store.path(model).display());
+        out(format_args!(
+            "{}\t{}",
+            fetch_name(model),
+            store.path(model).display()
+        ));
     }
     Ok(DONE)
 }
@@ -1021,37 +1151,40 @@ fn gpu_pack_command(o: Options, cancel: &CancelToken) -> Result<u8, CliError> {
                 PackStatus::Ready => "installed".to_owned(),
                 PackStatus::Damaged(reason) => format!("damaged: {reason}"),
             };
-            println!("{}	{status}", pack.dir().display());
-            println!(
+            out(format_args!("{}\t{status}", pack.dir().display()));
+            out(format_args!(
                 "download {}, installed {}",
                 megabytes(gpu_pack::download_size()),
                 megabytes(gpu_pack::installed_size())
-            );
+            ));
             for (name, url) in gpu_pack::TERMS {
-                println!("{name}	{url}");
+                out(format_args!("{name}\t{url}"));
             }
             Ok(DONE)
         }
         [command] if command == "fetch" => {
             if pack.status() == PackStatus::Ready {
-                eprintln!("the GPU pack is already in {}", pack.dir().display());
+                note(format_args!(
+                    "the GPU pack is already in {}",
+                    pack.dir().display()
+                ));
                 return Ok(DONE);
             }
             if !o.accept_terms {
                 for (name, url) in gpu_pack::TERMS {
-                    eprintln!("{name}: {url}");
+                    note(format_args!("{name}: {url}"));
                 }
                 return Err(usage(
                     "pass --accept-terms to accept NVIDIA's terms and download",
                 ));
             }
-            eprintln!(
+            note(format_args!(
                 "downloading the GPU pack ({})",
                 megabytes(gpu_pack::download_size())
-            );
+            ));
             pack.install(&Https::gpu_pack(), cancel, &mut |_| {})
                 .map_err(|e| failed(format!("cannot install the GPU pack: {e}")))?;
-            println!("{}", pack.dir().display());
+            out(format_args!("{}", pack.dir().display()));
             Ok(DONE)
         }
         [command] if command == "remove" => {
@@ -1070,13 +1203,13 @@ fn sessions(o: Options) -> Result<u8, CliError> {
         .map_err(|e| failed(format!("cannot list sessions: {e}")))?
     {
         match store.load(&id) {
-            Ok(s) => println!(
+            Ok(s) => out(format_args!(
                 "{}\t{} item(s)\t{}",
                 id.as_str(),
                 s.items.len(),
                 s.output.display()
-            ),
-            Err(e) => println!("{}\tunreadable\t{e}", id.as_str()),
+            )),
+            Err(e) => out(format_args!("{}\tunreadable\t{e}", id.as_str())),
         }
     }
     Ok(DONE)
@@ -1094,12 +1227,13 @@ fn main() -> ExitCode {
     let command = args.next();
     let rest: Vec<String> = args.collect();
     let result = match command.as_deref() {
-        Some("--version") => {
-            println!("cloakframe-cli {}", env!("CARGO_PKG_VERSION"));
+        Some("--version") if rest.is_empty() => {
+            out(format_args!("cloakframe-cli {}", env!("CARGO_PKG_VERSION")));
             Ok(DONE)
         }
+        Some("--version") => Err(usage("--version does not take arguments")),
         Some(c @ ("run" | "review" | "models" | "gpu-pack" | "sessions")) => {
-            parse(rest).map_err(usage).and_then(|o| match c {
+            parse(c, rest).map_err(usage).and_then(|o| match c {
                 "run" => run(o, &cancel),
                 "review" => review(o, &cancel),
                 "models" => models(o, &cancel),
@@ -1134,7 +1268,9 @@ fn cancel_on_interrupt() -> CancelToken {
         note("cancelling; press Ctrl+C again to stop at once");
     });
     if let Err(e) = installed {
-        eprintln!("warning: Ctrl+C will stop without cleaning up: {e}");
+        note(format_args!(
+            "warning: Ctrl+C will stop without cleaning up: {e}"
+        ));
     }
     #[cfg(unix)]
     if !ignored.contains(&libc::SIGHUP) {
@@ -1198,8 +1334,21 @@ fn cancel_on_hangups(cancel: CancelToken) {
             cancel.cancel();
         }
         let line = b"hung up; cancelling\n";
-        // SAFETY: write(2) is async-signal-safe and reads `line` only.
-        unsafe { libc::write(libc::STDERR_FILENO, line.as_ptr().cast(), line.len()) };
+        // SAFETY: write(2) is async-signal-safe and reads only `line`; the errno pointer
+        // belongs to the interrupted thread, whose errno must survive the write.
+        unsafe {
+            #[cfg(target_os = "linux")]
+            let errno = libc::__errno_location();
+            #[cfg(target_os = "macos")]
+            let errno = libc::__error();
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let saved_errno = *errno;
+            libc::write(libc::STDERR_FILENO, line.as_ptr().cast(), line.len());
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            {
+                *errno = saved_errno;
+            }
+        }
     }
     let _ = HUNG_UP.set(cancel);
     // SAFETY: an all-zero sigaction is a valid value to fill in; the handler above is
@@ -1232,10 +1381,187 @@ fn report(result: Result<u8, CliError>) -> ExitCode {
         }
         Err(CliError::Usage(message)) => {
             if !message.is_empty() {
-                eprintln!("error: {message}");
+                note(format_args!("error: {message}"));
             }
-            eprintln!("{USAGE}");
+            note(format_args!("{USAGE}"));
             ExitCode::from(USAGE_ERROR)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parsed(args: &[&str]) -> Result<Options, String> {
+        parse("run", args.iter().map(|&arg| arg.to_owned()).collect())
+    }
+
+    #[test]
+    fn masking_method_sets_soft_edges_only_for_blur() {
+        for (method, expected, soft_edges) in [
+            ("fill", Method::Fill, false),
+            ("mosaic", Method::Mosaic, false),
+            ("blur", Method::Blur, true),
+        ] {
+            let options = parsed(&["--method", method]).unwrap();
+            let photo = photo_settings(&options).unwrap();
+            assert_eq!(photo.style.method, expected);
+            assert_eq!(photo.style.soft_edges, soft_edges);
+            assert_eq!(video_settings(&options, &photo).style, photo.style);
+        }
+        assert!(matches!(
+            parsed(&["--method", "pixelate"]),
+            Err(message) if message == "--method is fill, mosaic or blur, not pixelate"
+        ));
+    }
+
+    #[test]
+    fn mosaic_strength_accepts_only_integers_from_four_to_twelve() {
+        for (value, expected) in [("4", 4), ("12", 12)] {
+            let options = parsed(&["--mosaic-strength", value]).unwrap();
+            let photo = photo_settings(&options).unwrap();
+            assert_eq!(photo.style.mosaic_strength.cells(), expected);
+        }
+        for invalid in ["3", "13", "8.5"] {
+            assert!(matches!(
+                parsed(&["--mosaic-strength", invalid]),
+                Err(message) if message.contains("--mosaic-strength needs an integer from 4 to 12")
+            ));
+        }
+    }
+
+    #[test]
+    fn sensitivity_matches_the_app_slider_without_changing_each_models_nms() {
+        for faces in ["yolo5face-n", "yunet"] {
+            for (step, score) in [
+                ("1", 0.70_f32),
+                ("2", 0.60),
+                ("3", 0.50),
+                ("4", 0.40),
+                ("5", 0.30),
+            ] {
+                let options =
+                    parsed(&["--faces", faces, "--plates", "on", "--sensitivity", step]).unwrap();
+                let photo = photo_settings(&options).unwrap();
+                let defaults = photo.models.default_thresholds();
+                assert_eq!(photo.thresholds.face.score().to_bits(), score.to_bits());
+                assert_eq!(photo.thresholds.plate.score().to_bits(), score.to_bits());
+                assert_eq!(photo.thresholds.face.nms_iou(), defaults.face.nms_iou());
+                assert_eq!(photo.thresholds.plate.nms_iou(), defaults.plate.nms_iou());
+                assert_eq!(
+                    video_settings(&options, &photo).analysis.thresholds,
+                    photo.thresholds
+                );
+            }
+        }
+        for invalid in ["0", "6"] {
+            assert!(matches!(
+                parsed(&["--sensitivity", invalid]),
+                Err(message) if message.contains("--sensitivity needs an integer from 1 to 5")
+            ));
+        }
+    }
+
+    #[test]
+    fn defaults_match_the_desktop_run_options() {
+        let options = parsed(&["--videos"]).unwrap();
+        let photo = photo_settings(&options).unwrap();
+        assert_eq!(photo, PhotoSettings::default());
+        assert_eq!(photo.style.method, Method::Fill);
+        assert_eq!(photo.style.mosaic_strength.cells(), 8);
+        assert_eq!(photo.thresholds.face.score(), 0.50);
+        assert_eq!(photo.thresholds.plate.score(), 0.50);
+        let video = video_settings(&options, &photo);
+        assert_eq!(video, VideoSettings::default());
+        assert!(!video.remove_audio);
+    }
+
+    #[test]
+    fn mixed_media_settings_match_custom_desktop_run_options() {
+        assert!(matches!(
+            parsed(&["--remove-audio"]),
+            Err(message) if message == "the video options need --videos"
+        ));
+        assert!(matches!(
+            parsed(&["--videos", "--keep-gps"]),
+            Err(message) if message == "--keep-gps needs --keep-metadata"
+        ));
+        let options = parsed(&[
+            "--videos",
+            "--remove-audio",
+            "--keep-metadata",
+            "--keep-gps",
+            "--faces",
+            "yunet",
+            "--plates",
+            "on",
+            "--tiles",
+            "off",
+            "--method",
+            "blur",
+            "--mosaic-strength",
+            "12",
+            "--shape",
+            "ellipse",
+            "--coverage",
+            "wide",
+            "--sensitivity",
+            "4",
+            "--gpu",
+            "off",
+            "--hardware-encode",
+            "off",
+            "--video-codec",
+            "hevc",
+            "--video-quality",
+            "balanced",
+        ])
+        .unwrap();
+
+        // These are the settings built by cloakframe-app's RunOptions and processor for this
+        // combination. The engine uses these values to bind decisions to the original run.
+        let models = DetectionModels::new(Some(FaceModel::YuNet), true).unwrap();
+        let defaults = models.default_thresholds();
+        let thresholds = Thresholds {
+            face: KindThresholds::new(0.40, defaults.face.nms_iou()).unwrap(),
+            plate: KindThresholds::new(0.40, defaults.plate.nms_iou()).unwrap(),
+        };
+        let style = MaskStyle {
+            method: Method::Blur,
+            shape: Shape::Ellipse,
+            padding: Padding::WIDE,
+            soft_edges: true,
+            mosaic_strength: MosaicStrength::new(12).unwrap(),
+        };
+        let photo = photo_settings(&options).unwrap();
+        assert_eq!(
+            photo,
+            PhotoSettings {
+                models,
+                thresholds,
+                style,
+                tiles: false,
+                metadata: MetadataPolicy::Allowlist { gps: true },
+                ..PhotoSettings::default()
+            }
+        );
+        assert_eq!(
+            video_settings(&options, &photo),
+            VideoSettings {
+                analysis: AnalysisSettings {
+                    models,
+                    thresholds,
+                    tiles: false,
+                    ..AnalysisSettings::default()
+                },
+                style,
+                codec: OutputCodec::Hevc,
+                quality: Quality::Balanced,
+                hardware_encode: false,
+                remove_audio: true,
+                ..VideoSettings::default()
+            }
+        );
     }
 }

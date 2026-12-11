@@ -9,6 +9,11 @@ mod common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use cloakframe_core::detection::{KindThresholds, Thresholds};
+use cloakframe_core::mask::{MaskStyle, Method};
+use cloakframe_engine::photo::process::{PhotoProcessor, PhotoSettings};
+use cloakframe_engine::run::ItemProcessor;
+use cloakframe_engine::session::{SessionId, SessionStore};
 use common::TestDir;
 
 struct Fixture {
@@ -356,6 +361,172 @@ fn usage_errors_exit_with_two() {
         stderr.contains("--shape is rectangle or ellipse, not circle"),
         "{stderr}"
     );
+}
+
+#[test]
+fn the_end_of_options_allows_a_filename_starting_with_two_dashes() {
+    let f = Fixture::new();
+    f.input("--photo.jpg", b"photo");
+    let output = Command::new(env!("CARGO_BIN_EXE_cloakframe-cli"))
+        .current_dir(f.root.join("in"))
+        .args(["run", "--output"])
+        .arg(f.out())
+        .args(["--review", "off", "--sessions"])
+        .arg(f.root.join("sessions"))
+        .args(["--synthetic", "--", "--photo.jpg"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(files(&f.out()), ["--photo.jpg"]);
+}
+
+#[test]
+fn a_blur_review_uses_the_same_fingerprint_as_the_desktop_app() {
+    let f = Fixture::new();
+    let input = f.root.join("in/photo.png");
+    image::RgbImage::from_pixel(48, 32, image::Rgb([60, 40, 20]))
+        .save(&input)
+        .unwrap();
+    let sessions = f.root.join("sessions");
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cloakframe-cli"))
+            .args(args)
+            .arg("--sessions")
+            .arg(&sessions)
+            .output()
+            .unwrap()
+    };
+    let flags = ["--method", "blur", "--sensitivity", "5", "--tiles", "off"];
+    let run = cli(&[
+        &[
+            "run",
+            "--output",
+            f.out().to_str().unwrap(),
+            "--fixed-detection",
+            "8,8,16,16",
+            input.to_str().unwrap(),
+        ][..],
+        &flags,
+    ]
+    .concat());
+    assert_eq!(run.status.code(), Some(3), "{run:?}");
+    let id = session_id(&String::from_utf8(run.stdout).unwrap());
+    let stored = SessionStore::new(&sessions)
+        .load(&SessionId::parse(&id).unwrap())
+        .unwrap();
+
+    // The desktop's Blur and sensitivity 5 must also bind a review to these settings.
+    let defaults = PhotoSettings::default();
+    let desktop = PhotoProcessor::new(PhotoSettings {
+        tiles: false,
+        style: MaskStyle {
+            method: Method::Blur,
+            soft_edges: true,
+            ..defaults.style
+        },
+        thresholds: Thresholds {
+            face: KindThresholds::new(0.30, defaults.thresholds.face.nms_iou()).unwrap(),
+            plate: KindThresholds::new(0.30, defaults.thresholds.plate.nms_iou()).unwrap(),
+        },
+        ..defaults
+    })
+    .unwrap();
+    let key = stored.items[0].revision.key();
+    let expected = desktop.fingerprint(&input);
+    assert_eq!(key.models, expected.models);
+    assert_eq!(key.settings, expected.settings);
+
+    let decisions = f.root.join("decisions.json");
+    std::fs::write(
+        &decisions,
+        r#"{"items": [{"item": 0, "revision": 0, "action": "approve"}]}"#,
+    )
+    .unwrap();
+    let review = cli(&[
+        &[
+            "review",
+            "--session",
+            &id,
+            "--decisions",
+            decisions.to_str().unwrap(),
+        ][..],
+        &flags,
+    ]
+    .concat());
+    assert_eq!(review.status.code(), Some(0), "{review:?}");
+    assert_eq!(files(&f.out()), ["photo.png"]);
+}
+
+#[test]
+fn subcommands_reject_unused_flags_and_positional_arguments() {
+    for (args, message) in [
+        (
+            &["review", "--output", "out"][..],
+            "review does not take --output",
+        ),
+        (
+            &["review", "--", "photo.jpg"],
+            "review does not take positional arguments",
+        ),
+        (&["run", "--session", "id"], "run does not take --session"),
+        (
+            &["sessions", "extra"],
+            "sessions does not take positional arguments",
+        ),
+        (
+            &["models", "--output", "out"],
+            "models does not take --output",
+        ),
+        (
+            &["gpu-pack", "--models", "dir"],
+            "gpu-pack does not take --models",
+        ),
+        (&["--version", "extra"], "--version does not take arguments"),
+        (
+            &["models", "--accept-terms"],
+            "--accept-terms is only for models fetch",
+        ),
+        (
+            &["gpu-pack", "remove", "--accept-terms"],
+            "--accept-terms is only for gpu-pack fetch",
+        ),
+        (
+            &["run", "--synthetic", "--remove-audio"],
+            "the video options need --videos",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_cloakframe-cli"))
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
+fn closed_pipes_preserve_the_exit_codes_of_version_listing_and_usage() {
+    let f = Fixture::new();
+    let dir = f.root.join("missing");
+    for (args, code) in [
+        (&["--version"][..], 0),
+        (&["models", "--models", dir.to_str().unwrap()], 0),
+        (&["gpu-pack", "--gpu-pack", dir.to_str().unwrap()], 0),
+        (&["--version", "extra"], 2),
+    ] {
+        let (stdout_reader, stdout_writer) = std::io::pipe().unwrap();
+        let (stderr_reader, stderr_writer) = std::io::pipe().unwrap();
+        drop(stdout_reader);
+        drop(stderr_reader);
+        let status = Command::new(env!("CARGO_BIN_EXE_cloakframe-cli"))
+            .args(args)
+            .stdout(stdout_writer)
+            .stderr(stderr_writer)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(code), "{args:?}");
+    }
 }
 
 /// A terminal that went away (or a reader that stopped reading) must not cost the run its review

@@ -11,7 +11,7 @@ Open a GitHub issue and include:
 - What you expected instead
 - CloakFrame version and operating system
 - Whether the input was an image or video and which detector was selected
-- Relevant activity-log output with private paths or filenames removed
+- Relevant output from **Details** or the log, with private paths or filenames removed
 
 Do not attach private photos or videos unless you have explicitly decided they
 are safe to share. A small synthetic sample is preferred for reproductions.
@@ -69,13 +69,26 @@ cargo run -p cloakframe-engine --bin cloakframe-cli -- run --output out --review
 ```
 
 It detects faces with YOLO5Face-n; `--faces yunet` picks the other face model
-and `--plates on` adds license plates. Models run on the GPU where the build
-can (CoreML on macOS, DirectML on Windows); `--gpu off` keeps them on the CPU.
+and `--plates on` adds license plates. `--sensitivity 1..5` sets how readily
+faces and plates are masked (default 3). Models run on the GPU where the build
+can (CoreML on macOS, DirectML on Windows, CUDA with the GPU pack on Linux
+x86_64); `--gpu off` keeps them on the CPU. `cloakframe-cli gpu-pack` shows
+the pack's status and terms, `gpu-pack fetch --accept-terms` downloads it, and
+`gpu-pack remove` uninstalls it. Use `--gpu-pack DIR` to override the app's
+default pack folder.
 Without `--models` it uses the app's model folder: `cloakframe-cli models` lists
 the models there with their terms, and `cloakframe-cli models fetch yunet plates`
 downloads them (YOLO5Face-n, which is for non-commercial use only, also needs
 `--accept-terms`). The command-line tests download the two MIT-licensed models
 from GitHub, so they need the network.
+
+`--method fill|mosaic|blur` selects the mask (default `fill`; blur has soft
+edges). `--mosaic-strength 4..12` sets the number of cells along the short
+side of a mosaic mask (default 8). `--shape rectangle|ellipse` sets the shape
+(default `rectangle`); `--coverage narrow|standard|wide` sets the padding to 8%,
+18% (default), or 30% of the detected box's size on each side. Pass the same
+mask and detection options to `review` that were used to create the session.
+Use `--` before input paths that start with `--`.
 
 With `--videos` it also processes MP4, MOV, M4V and WebM files: every frame is
 detected with the same models and settings as photos, and what is tracked is
@@ -93,8 +106,9 @@ cargo run -p cloakframe-engine --bin cloakframe-cli -- run --output out --review
 
 Videos are written as MP4, H.264 at high quality by default (`--video-codec hevc`,
 `--video-quality balanced|space-saver`), on a hardware encoder where one works
-(`--hardware-encode off` keeps to software). Each output is decoded in full and
-checked before it is published.
+(`--hardware-encode off` keeps to software). Audio is kept by default;
+`--remove-audio` omits it and requires `--videos`. Each output is decoded in
+full and checked before it is published.
 
 The desktop app is in `crates/cloakframe-app`:
 
