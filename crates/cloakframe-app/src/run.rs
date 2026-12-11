@@ -409,7 +409,7 @@ fn run(request: Request, cancel: &CancelToken, tell: &Tell) -> Result<(), Failur
         }
     }
     let id = SessionId::generate();
-    let _lock = store.lock(&id).map_err(other)?;
+    let lock = store.lock(&id).map_err(other)?;
 
     let options = RunOptions::of(&request.settings);
     let models = options.models()?;
@@ -485,8 +485,7 @@ fn run(request: Request, cancel: &CancelToken, tell: &Tell) -> Result<(), Failur
         cleaned,
         left_out,
     } = keep_for_review(
-        &store,
-        &id,
+        lock,
         &report,
         &plan,
         &request.output,

@@ -128,14 +128,9 @@ pub fn identity(path: &Path) -> io::Result<FileIdentity> {
 
 /// Follows symbolic links and junctions, like `std::fs::metadata`.
 #[cfg(windows)]
-#[allow(unsafe_code)]
 pub fn identity(path: &Path) -> io::Result<FileIdentity> {
     use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_INFO, FileIdInfo,
-        GetFileInformationByHandle, GetFileInformationByHandleEx,
-    };
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
 
     // Directories can only be opened with backup semantics; no access right is needed to read
     // the ID.
@@ -143,6 +138,18 @@ pub fn identity(path: &Path) -> io::Result<FileIdentity> {
         .access_mode(0)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)?;
+    identity_from_file(&file)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub(crate) fn identity_from_file(file: &std::fs::File) -> io::Result<FileIdentity> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle,
+        GetFileInformationByHandleEx,
+    };
+
     let mut info = FILE_ID_INFO {
         VolumeSerialNumber: 0,
         FileId: windows_sys::Win32::Storage::FileSystem::FILE_ID_128 {

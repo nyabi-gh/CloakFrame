@@ -248,10 +248,10 @@ fn track_with(
     let mut tracks = Vec::new();
     for ((k, s), post) in kinds.iter().zip(&summaries).zip(&posts) {
         for (id, low_confidence) in post.tracks() {
-            let summary = s
-                .iter()
-                .find(|s| s.id == id)
+            let index = s
+                .binary_search_by_key(&id, |s| s.id)
                 .expect("kept tracks are summarized");
+            let summary = &s[index];
             tracks.push(TrackSummary {
                 id,
                 kind: k.kind,

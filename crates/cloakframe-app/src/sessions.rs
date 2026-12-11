@@ -147,10 +147,7 @@ impl SavedSessions {
             .folders
             .sessions()
             .ok_or_else(|| SessionError::Io(io::Error::other("no app data folder")))?;
-        // Refused while a run or a review holds it. The lock goes before the files: Windows does
-        // not remove a lock file that is open.
-        drop(store.lock(id)?);
-        store.remove(id)?;
+        store.lock(id)?.remove()?;
         self.list.retain(|s| &s.id != id);
         // A read still in flight may have listed the session before it was removed.
         self.loading = None;

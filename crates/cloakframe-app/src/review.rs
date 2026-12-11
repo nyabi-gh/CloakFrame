@@ -16,7 +16,7 @@ use cloakframe_engine::run::{
     Failure as ItemFailure, FailureKind, ItemOutcome, ItemProcessor, Job, JobItem, start_under,
 };
 use cloakframe_engine::session::{
-    Session, SessionError, SessionId, SessionItem, SessionLock, SessionStore, StoredMedia,
+    Session, SessionError, SessionId, SessionItem, SessionLock, StoredMedia,
 };
 use cloakframe_engine::startup;
 use eframe::egui;
@@ -49,7 +49,6 @@ enum Rendered {
 
 pub struct Review {
     pub id: SessionId,
-    store: SessionStore,
     /// Taken when the last item is saved, so the session can be removed.
     lock: Option<SessionLock>,
     pub session: Session,
@@ -150,7 +149,6 @@ impl Review {
         let drafts = order.iter().map(|i| (i.item, Draft::new(i))).collect();
         Ok(Self {
             id,
-            store,
             lock: Some(lock),
             session,
             order,
@@ -301,13 +299,11 @@ impl Review {
     fn save(&mut self) {
         let result = if self.session.items.is_empty() {
             self.join_worker();
-            // Windows does not remove a lock file that is open.
-            self.lock = None;
-            self.store.remove(&self.id)
+            self.lock.take().map_or(Ok(()), SessionLock::remove)
         } else {
-            self.store
-                .save(&self.id, &self.session)
-                .and_then(|()| self.store.prune(&self.id, &self.session))
+            let lock = self.lock.as_mut().expect("a session with items is held");
+            lock.save(&self.session)
+                .and_then(|()| lock.prune(&self.session))
         };
         if let Err(e) = result {
             self.problems.push(RunNote::SessionNotSaved(e.to_string()));

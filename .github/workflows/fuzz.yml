@@ -12,6 +12,8 @@ on:
       - fuzz/**
       - crates/cloakframe-core/src/timeline.rs
       - crates/cloakframe-engine/src/media/probe.rs
+      - crates/cloakframe-engine/src/photo/decode.rs
+      - crates/cloakframe-engine/src/photo/metadata.rs
 
 permissions:
   contents: read
@@ -27,7 +29,7 @@ env:
 
 jobs:
   fuzz:
-    name: Fuzz ffprobe report parser
+    name: Fuzz input parsers
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -54,6 +56,12 @@ jobs:
           mkdir -p fuzz/corpus/probe_fields
           cargo "+$NIGHTLY" fuzz run --fuzz-dir fuzz probe_fields -s none \
             fuzz/corpus/probe_fields -- -max_total_time=150
+
+      - name: Fuzz the EXIF reader (150 s)
+        run: |
+          mkdir -p fuzz/corpus/exif_reader
+          cargo "+$NIGHTLY" fuzz run --fuzz-dir fuzz exif_reader -s none \
+            fuzz/corpus/exif_reader fuzz/seeds/exif_reader -- -max_total_time=150
 
       - name: Keep the failing input
         if: failure()

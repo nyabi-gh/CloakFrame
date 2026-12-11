@@ -284,6 +284,9 @@ pub fn source_frame(
     size: (u32, u32),
     cancel: &CancelToken,
 ) -> Result<Rgb8Image, DecodeError> {
+    if k >= frames.len() {
+        return Err(DecodeError::NoFrame);
+    }
     let mut command = ToolCommand::ffmpeg(ffmpeg);
     command
         .args(["-copyts", "-ss", &seek_to(spec, frames, k)])

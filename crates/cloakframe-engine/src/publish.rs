@@ -166,14 +166,21 @@ pub fn remove_stale_temp_files(dir: &Path, now: SystemTime) -> io::Result<usize>
         if !entry.file_name().to_string_lossy().starts_with(TEMP_PREFIX) {
             continue;
         }
-        let metadata = entry.metadata()?;
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
         let age = metadata
             .modified()
             .ok()
             .and_then(|m| now.duration_since(m).ok());
         if metadata.is_file() && age.is_some_and(|age| age > STALE_AFTER) {
-            fs::remove_file(entry.path())?;
-            removed += 1;
+            match fs::remove_file(entry.path()) {
+                Ok(()) => removed += 1,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            }
         }
     }
     Ok(removed)

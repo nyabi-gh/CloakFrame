@@ -4,7 +4,7 @@
 
 use std::io::Cursor;
 
-use exif::{Field, In, Value};
+use exif::{In, Value};
 
 /// What the user chose to keep.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -17,7 +17,7 @@ pub enum MetadataPolicy {
 }
 
 const ENTRY_LIMIT: usize = 128;
-/// One JPEG APP1 segment holds 65,533 bytes after "Exif\0\0"; the block must fit it.
+/// One JPEG APP1 payload holds 65,533 bytes, including the six-byte "Exif\0\0" signature.
 const BLOCK_LIMIT: usize = 65_527;
 
 /// Make, Model, Orientation, DateTime.
@@ -160,10 +160,9 @@ pub(crate) fn keep(source: &[u8], policy: MetadataPolicy) -> Kept {
     let Ok(exif) = exif::Reader::new().read_from_container(&mut Cursor::new(source)) else {
         return Kept::default();
     };
-    let fields: Vec<&Field> = exif.fields().filter(|f| f.ifd_num == In::PRIMARY).collect();
     let mut kept = Kept::default();
     let mut total = 0usize;
-    for field in fields {
+    for field in exif.fields().filter(|f| f.ifd_num == In::PRIMARY) {
         let number = field.tag.number();
         let target = match field.tag.context() {
             exif::Context::Tiff if IFD0_ALLOWED.contains(&number) => &mut kept.ifd0,
@@ -174,9 +173,9 @@ pub(crate) fn keep(source: &[u8], policy: MetadataPolicy) -> Kept {
         let Some((kind, count, data)) = encode_value(&field.value) else {
             continue;
         };
-        // 12 bytes per entry plus the value. The structural tags and IFD headers fit in the 1 KiB
-        // left for them.
-        let cost = 12 + data.len();
+        // Out-of-line values are padded to even offsets. The headers and structural tags fit
+        // in the 1 KiB left for them.
+        let cost = 12 + data.len().next_multiple_of(2);
         if data.len() > ENTRY_LIMIT || total + cost > BLOCK_LIMIT - 1024 {
             continue;
         }
@@ -349,6 +348,22 @@ pub(crate) fn exif_block(kept: &Kept, output: Output) -> Vec<u8> {
         w.patch(&slots, TAG_GPS_IFD, gps_at);
     }
     out
+}
+
+#[doc(hidden)]
+pub fn extract_allowlisted(source: &[u8], policy: MetadataPolicy) -> Option<Vec<u8>> {
+    let kept = keep(source, policy);
+    (!kept.is_empty()).then(|| {
+        exif_block(
+            &kept,
+            Output {
+                width: 1,
+                height: 1,
+                container: Container::Jpeg,
+                srgb: true,
+            },
+        )
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -578,4 +593,79 @@ pub(crate) fn tiff_with(
     }
     out[4..8].copy_from_slice(&ifd0_at.to_le_bytes());
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::photo::decode::exif_orientation;
+    use exif::{Context, Reader, Tag};
+
+    #[test]
+    fn the_fuzz_seeds_exercise_orientation_and_metadata_filtering() {
+        for seed in [
+            include_bytes!("../../../../fuzz/seeds/exif_reader/camera.tiff").as_slice(),
+            include_bytes!("../../../../fuzz/seeds/exif_reader/camera.jpg").as_slice(),
+        ] {
+            let original = Reader::new()
+                .read_from_container(&mut Cursor::new(seed))
+                .unwrap();
+            let blocked = [
+                Tag::Artist,
+                Tag::CameraOwnerName,
+                Tag::BodySerialNumber,
+                Tag::LensSerialNumber,
+            ];
+            assert!(
+                blocked
+                    .iter()
+                    .all(|&tag| original.get_field(tag, In::PRIMARY).is_some())
+            );
+            assert!(original.fields().any(|f| f.ifd_num == In::THUMBNAIL));
+            assert_eq!(exif_orientation(seed), 6);
+            for gps in [false, true] {
+                let block = extract_allowlisted(seed, MetadataPolicy::Allowlist { gps }).unwrap();
+                assert!(block.len() <= BLOCK_LIMIT);
+                assert_eq!(exif_orientation(&block), 1);
+                let parsed = Reader::new().read_raw(block).unwrap();
+                assert!(
+                    parsed
+                        .get_field(Tag::DateTimeOriginal, In::PRIMARY)
+                        .is_some()
+                );
+                assert_eq!(
+                    parsed.fields().any(|f| f.tag.context() == Context::Gps),
+                    gps
+                );
+                assert!(
+                    parsed
+                        .fields()
+                        .all(|f| f.ifd_num == In::PRIMARY && !blocked.contains(&f.tag))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn allowlist_limits_the_serialized_size_including_value_padding() {
+        let make = Entry {
+            tag: 0x010F,
+            kind: 2,
+            count: 5,
+            data: b"Make\0".to_vec(),
+        };
+        let mut source = b"II*\0\x08\0\0\0".to_vec();
+        IfdWriter {
+            out: &mut source,
+            base: 0,
+        }
+        .write(&vec![make; 3_800], &[]);
+        let block = extract_allowlisted(&source, MetadataPolicy::Allowlist { gps: false }).unwrap();
+        assert!(
+            (64_000..=BLOCK_LIMIT).contains(&block.len()),
+            "{}",
+            block.len()
+        );
+        assert!(Reader::new().read_raw(block).is_ok());
+    }
 }

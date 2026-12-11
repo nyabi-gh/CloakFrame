@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::hash::{BuildHasher, RandomState};
@@ -143,6 +144,17 @@ impl From<io::Error> for SessionError {
     }
 }
 
+impl From<SessionError> for io::Error {
+    fn from(e: SessionError) -> Self {
+        match e {
+            SessionError::Io(e) => e,
+            SessionError::InUse => Self::new(io::ErrorKind::WouldBlock, e),
+            _ => Self::other(e),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct SessionStore {
     dir: PathBuf,
 }
@@ -156,10 +168,17 @@ impl SessionStore {
         self.dir.join(format!("{}.json", id.0))
     }
 
-    /// Replaces the stored session atomically: a crash leaves either the old or the new one.
+    /// Locks and atomically saves a session that this caller does not already hold.
     pub fn save(&self, id: &SessionId, session: &Session) -> io::Result<()> {
-        fs::create_dir_all(&self.dir)?;
-        let temp = self.dir.join(format!("{TEMP_PREFIX}{}.json", id.0));
+        self.lock(id)?.save(session)
+    }
+
+    fn temp_path(&self, id: &SessionId) -> PathBuf {
+        self.dir.join(format!("{TEMP_PREFIX}{}.json", id.0))
+    }
+
+    fn save_locked(&self, id: &SessionId, session: &Session) -> io::Result<()> {
+        let temp = self.temp_path(id);
         let result = (|| {
             let mut file = OpenOptions::new()
                 .write(true)
@@ -216,15 +235,9 @@ impl SessionStore {
         Ok(ids)
     }
 
-    /// Removes the session with its records and lock.
+    /// Locks and removes a session that this caller does not already hold.
     pub fn remove(&self, id: &SessionId) -> io::Result<()> {
-        let gone = |r: io::Result<()>| match r {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other,
-        };
-        gone(fs::remove_file(self.path(id)))?;
-        gone(fs::remove_dir_all(self.records_dir(id)))?;
-        gone(fs::remove_file(self.lock_path(id)))
+        self.lock(id)?.remove()
     }
 
     fn lock_path(&self, id: &SessionId) -> PathBuf {
@@ -236,15 +249,24 @@ impl SessionStore {
     /// the lock however the process ends, so a session whose run crashed can be cleaned up.
     pub fn lock(&self, id: &SessionId) -> Result<SessionLock, SessionError> {
         fs::create_dir_all(&self.dir)?;
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.lock_path(id))?;
-        match file.try_lock() {
-            Ok(()) => Ok(SessionLock { _file: file }),
-            Err(TryLockError::WouldBlock) => Err(SessionError::InUse),
-            Err(TryLockError::Error(e)) => Err(e.into()),
+        let path = self.lock_path(id);
+        loop {
+            let file = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(&path)?;
+            if try_lock_current(&file, &path)? {
+                return Ok(self.held(id, file));
+            }
+        }
+    }
+
+    fn held(&self, id: &SessionId, file: File) -> SessionLock {
+        SessionLock {
+            _file: file,
+            store: self.clone(),
+            id: id.clone(),
         }
     }
 
@@ -282,8 +304,8 @@ impl SessionStore {
     /// Removes the records no stored session needs: those of a run that ended without saving
     /// its session (a crash or a kill) and items a session no longer holds. Sessions another
     /// process holds, and records with no lock beside them, are left alone; an unreadable
-    /// session keeps its records. Returns what could not be removed; fails if the store cannot
-    /// be read.
+    /// session keeps its records. Also removes abandoned session writes under the session's
+    /// lock. Returns what could not be removed; fails if the store cannot be read.
     pub fn sweep(&self) -> io::Result<Vec<(PathBuf, io::Error)>> {
         let mut failed = Vec::new();
         let entries = match fs::read_dir(&self.dir) {
@@ -291,33 +313,74 @@ impl SessionStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(failed),
             Err(e) => return Err(e),
         };
-        let ids: Vec<SessionId> = entries
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                e.file_name()
-                    .to_str()
-                    .and_then(|n| n.strip_suffix(".lock"))
+        let mut locks = BTreeSet::new();
+        let mut temps = BTreeSet::new();
+        for entry in entries {
+            let name = entry?.file_name();
+            if let Some(name) = name.to_str() {
+                if let Some(id) = name.strip_suffix(".lock").and_then(SessionId::parse) {
+                    locks.insert(id);
+                } else if let Some(id) = name
+                    .strip_prefix(TEMP_PREFIX)
+                    .and_then(|s| s.strip_suffix(".json"))
                     .and_then(SessionId::parse)
-            })
-            .collect();
-        for id in ids {
-            let Ok(file) = File::options().write(true).open(self.lock_path(&id)) else {
-                continue;
-            };
-            if file.try_lock().is_err() {
-                continue;
+                {
+                    temps.insert(id);
+                }
             }
-            let result = match self.load(&id) {
-                Ok(session) => self.prune(&id, &session),
-                Err(SessionError::Io(e)) if e.kind() == io::ErrorKind::NotFound => self.remove(&id),
-                Err(_) => Ok(()),
-            };
-            if let Err(e) = result {
-                failed.push((self.records_dir(&id), e));
+        }
+        for id in &locks {
+            if let Err(e) = self.sweep_one(id, false) {
+                failed.push(e);
+            }
+        }
+        for id in temps.difference(&locks) {
+            if let Err(e) = self.sweep_one(id, true) {
+                failed.push(e);
             }
         }
         Ok(failed)
     }
+
+    fn sweep_one(&self, id: &SessionId, orphan: bool) -> Result<(), (PathBuf, io::Error)> {
+        let path = self.lock_path(id);
+        let file = match File::options().write(true).create_new(orphan).open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if orphan && e.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+            Err(e) => return Err((path, e)),
+        };
+        match try_lock_current(&file, &path) {
+            Ok(true) => {}
+            Ok(false) | Err(SessionError::InUse) => return Ok(()),
+            Err(e) => return Err((path, e.into())),
+        }
+        let lock = self.held(id, file);
+        let temp = self.temp_path(id);
+        let remove_temp = || ignore_missing(fs::remove_file(&temp));
+        if orphan {
+            // This lock was created for the temp file alone; records without a lock are not swept.
+            let removed = remove_temp();
+            let unlinked = ignore_missing(fs::remove_file(&path));
+            return removed
+                .map_err(|e| (temp, e))
+                .and_then(|()| unlinked.map_err(|e| (path, e)));
+        }
+        let session = match self.load(id) {
+            Ok(session) => Some(session),
+            Err(SessionError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
+                return lock.remove().map_err(|e| (self.records_dir(id), e));
+            }
+            Err(_) => None,
+        };
+        remove_temp().map_err(|e| (temp, e))?;
+        if let Some(session) = session {
+            lock.prune(&session)
+                .map_err(|e| (self.records_dir(id), e))?;
+        }
+        Ok(())
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -328,10 +391,66 @@ impl SessionStore {
     }
 }
 
+fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+fn try_lock_current(file: &File, path: &Path) -> Result<bool, SessionError> {
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(SessionError::InUse),
+        Err(TryLockError::Error(e)) => return Err(e.into()),
+    }
+    // Another holder may have unlinked the lock between opening and acquiring it.
+    match lock_matches_path(file, path) {
+        Ok(matches) => Ok(matches),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(unix)]
+fn lock_matches_path(file: &File, path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+
+    let opened = file.metadata()?;
+    let current = fs::metadata(path)?;
+    Ok((opened.dev(), opened.ino()) == (current.dev(), current.ino()))
+}
+
+#[cfg(windows)]
+fn lock_matches_path(file: &File, path: &Path) -> io::Result<bool> {
+    Ok(crate::identity::identity_from_file(file)? == crate::identity::identity(path)?)
+}
+
 /// See [`SessionStore::lock`].
 #[derive(Debug)]
 pub struct SessionLock {
     _file: File,
+    store: SessionStore,
+    id: SessionId,
+}
+
+impl SessionLock {
+    /// Replaces the stored session atomically: a crash leaves either the old or the new one.
+    pub fn save(&mut self, session: &Session) -> io::Result<()> {
+        self.store.save_locked(&self.id, session)
+    }
+
+    pub fn prune(&self, session: &Session) -> io::Result<()> {
+        self.store.prune(&self.id, session)
+    }
+
+    /// Removes the session, its temp file and records before unlinking the lock.
+    pub fn remove(self) -> io::Result<()> {
+        ignore_missing(fs::remove_file(self.store.path(&self.id)))?;
+        ignore_missing(fs::remove_file(self.store.temp_path(&self.id)))?;
+        ignore_missing(fs::remove_dir_all(self.store.records_dir(&self.id)))?;
+        ignore_missing(fs::remove_file(self.store.lock_path(&self.id)))
+    }
 }
 
 #[cfg(test)]
@@ -427,7 +546,8 @@ mod tests {
         updated.items[0].evidence.clear();
         store.save(&id, &updated).unwrap();
         assert_eq!(store.load(&id).unwrap(), updated);
-        assert_eq!(fs::read_dir(store.dir()).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(store.dir()).unwrap().count(), 2);
+        assert!(!store.temp_path(&id).exists());
 
         store.remove(&id).unwrap();
         store.remove(&id).unwrap();
@@ -551,6 +671,65 @@ mod tests {
         assert!(matches!(store.lock(&id), Err(SessionError::InUse)));
         drop(lock);
         store.lock(&id).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_opened_before_the_sweep_cannot_lock_the_session_after_unlink() {
+        let dir = TestDir::new();
+        let store = SessionStore::new(dir.path());
+        let id = SessionId::generate();
+        drop(store.lock(&id).unwrap());
+        let path = store.lock_path(&id);
+        let old = || File::options().write(true).open(&path).unwrap();
+        let missing = old();
+        let replaced = old();
+        assert!(store.sweep().unwrap().is_empty());
+        assert!(!path.exists());
+        assert!(!try_lock_current(&missing, &path).unwrap());
+        drop(missing);
+
+        let valid = store.lock(&id).unwrap();
+        assert!(!try_lock_current(&replaced, &path).unwrap());
+        assert!(matches!(store.lock(&id), Err(SessionError::InUse)));
+        drop(valid);
+        assert!(store.lock(&id).is_ok());
+    }
+
+    #[test]
+    fn sweep_removes_abandoned_writes_and_leaves_a_held_write_alone() {
+        let dir = TestDir::new();
+        let store = SessionStore::new(dir.path());
+        let live = SessionId::generate();
+        let held = store.lock(&live).unwrap();
+        let saved = SessionId::generate();
+        let data = session(&dir);
+        store.save(&saved, &data).unwrap();
+        let crashed = SessionId::generate();
+        drop(store.lock(&crashed).unwrap());
+        let orphan = SessionId::generate();
+        fs::create_dir(store.records_dir(&orphan)).unwrap();
+        for id in [&live, &saved, &crashed, &orphan] {
+            fs::write(store.temp_path(id), b"unfinished").unwrap();
+        }
+        let unrelated = dir.write(".cloakframe-tmp-unrelated.json");
+        assert_eq!(
+            store.save(&live, &data).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        assert!(store.sweep().unwrap().is_empty());
+        assert_eq!(fs::read(store.temp_path(&live)).unwrap(), b"unfinished");
+        assert_eq!(store.load(&saved).unwrap(), data);
+        for id in [&saved, &crashed, &orphan] {
+            assert!(!store.temp_path(id).exists());
+        }
+        assert!(!store.lock_path(&crashed).exists());
+        assert!(!store.lock_path(&orphan).exists());
+        assert!(store.records_dir(&orphan).is_dir());
+        assert!(unrelated.exists());
+        drop(held);
+        assert!(store.sweep().unwrap().is_empty());
+        assert!(!store.temp_path(&live).exists());
     }
 
     /// What a crashed run left goes; what a held session, an unreadable one or one still holding

@@ -780,7 +780,7 @@ fn run_with<P: ItemProcessor>(
     (store, id): (SessionStore, SessionId),
     cancel: &CancelToken,
 ) -> Result<u8, CliError> {
-    let _lock = hold(&store, &id)?;
+    let lock = hold(&store, &id)?;
     let scanned = scan(
         &ScanRequest {
             inputs: o.inputs.clone(),
@@ -836,8 +836,7 @@ fn run_with<P: ItemProcessor>(
         cleaned,
         left_out,
     } = keep_for_review(
-        &store,
-        &id,
+        lock,
         &report,
         &plan,
         output,
@@ -919,7 +918,7 @@ fn review_with<P: ItemProcessor>(
         .decisions
         .clone()
         .ok_or_else(|| usage("review needs --decisions FILE"))?;
-    let _lock = hold(&store, &id)?;
+    let mut lock = hold(&store, &id)?;
     let mut session = store.load(&id).map_err(|e| failed(e.to_string()))?;
     let has_videos = session
         .items
@@ -975,18 +974,16 @@ fn review_with<P: ItemProcessor>(
     // Stored before the report is written, which can fail once the terminal is gone. The
     // records of the published videos go with them.
     let stored = if session.items.is_empty() {
-        store
-            .remove(&id)
+        lock.remove()
             .map_err(|e| failed(format!("cannot remove the finished session: {e}")))
     } else {
         if code == DONE {
             code = NEEDS_REVIEW;
         }
-        store
-            .save(&id, &session)
+        lock.save(&session)
             .map_err(|e| failed(format!("cannot save the review session: {e}")))
             .and_then(|()| {
-                store.prune(&id, &session).map_err(|e| {
+                lock.prune(&session).map_err(|e| {
                     failed(format!(
                         "cannot remove the video analysis records in {}: {e}",
                         store.records_dir(&id).display()

@@ -33,3 +33,10 @@ path = "fuzz_targets/probe_fields.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "exif_reader"
+path = "fuzz_targets/exif_reader.rs"
+test = false
+doc = false
+bench = false

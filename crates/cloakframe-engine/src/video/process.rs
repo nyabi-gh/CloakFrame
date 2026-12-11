@@ -689,16 +689,38 @@ fn beside_a_digest<T>(
     ctx: &ItemContext<'_>,
     work: impl FnOnce() -> Result<T, StepError>,
 ) -> Result<(T, Digest), StepError> {
+    beside_a_digest_with(ctx, work, file_digest)
+}
+
+fn beside_a_digest_with<T>(
+    ctx: &ItemContext<'_>,
+    work: impl FnOnce() -> Result<T, StepError>,
+    read: impl FnOnce(&std::path::Path, &CancelToken) -> io::Result<Digest> + Send,
+) -> Result<(T, Digest), StepError> {
+    struct CancelRead<'a>(Option<&'a CancelToken>);
+
+    impl Drop for CancelRead<'_> {
+        fn drop(&mut self) {
+            if let Some(token) = self.0 {
+                token.cancel();
+            }
+        }
+    }
+
     let reading = ctx.cancel.child();
     std::thread::scope(|scope| {
+        let input = ctx.input;
+        let token = &reading;
         let digest = std::thread::Builder::new()
             .name("cloakframe-digest".into())
-            .spawn_scoped(scope, || file_digest(ctx.input, &reading))
+            .spawn_scoped(scope, move || read(input, token))
             .map_err(|e| StepError::failed(FailureKind::Other, e))?;
+        let mut guard = CancelRead(Some(&reading));
         let result = work();
-        if result.is_err() {
-            reading.cancel();
+        if result.is_ok() {
+            guard.0 = None;
         }
+        drop(guard);
         let digest = digest
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -983,6 +1005,32 @@ mod tests {
             notes: &notes,
         };
         step(&ctx)
+    }
+
+    #[test]
+    fn a_panicking_pass_cancels_the_digest_before_the_thread_is_joined() {
+        let dir = TestDir::new();
+        let input = dir.write("clip.mp4");
+        with_context(&input, |ctx| {
+            let cancelled = std::sync::atomic::AtomicBool::new(false);
+            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                beside_a_digest_with::<()>(
+                    ctx,
+                    || panic!("pass panicked"),
+                    |_, token| {
+                        let start = std::time::Instant::now();
+                        while !token.is_cancelled() && start.elapsed() < Duration::from_secs(2) {
+                            std::thread::yield_now();
+                        }
+                        cancelled.store(token.is_cancelled(), std::sync::atomic::Ordering::Relaxed);
+                        Err(io::ErrorKind::Interrupted.into())
+                    },
+                )
+            }));
+            assert!(panic.is_err());
+            assert!(cancelled.into_inner());
+            assert!(!ctx.cancel.is_cancelled());
+        });
     }
 
     fn touch(path: &std::path::Path) {

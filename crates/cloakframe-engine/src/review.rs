@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
@@ -9,7 +10,7 @@ use cloakframe_core::review::{EditError, Edits, ManualTrack, PhotoEdits, ReviewK
 use cloakframe_core::tracking::TrackId;
 use serde::{Deserialize, Serialize};
 
-use crate::fs_case::NameRule;
+use crate::fs_case::{NameRule, folder_key};
 use crate::output_plan::free_name;
 use crate::photo::format::ImageFormat;
 use crate::publish::TEMP_PREFIX;
@@ -205,9 +206,19 @@ pub fn apply(
     decisions: &ReviewDecisions,
     fingerprint: impl Fn(&Path) -> Fingerprint,
 ) -> Applied {
+    apply_with_probe(session, decisions, fingerprint, NameRule::probe)
+}
+
+fn apply_with_probe(
+    session: &mut Session,
+    decisions: &ReviewDecisions,
+    fingerprint: impl Fn(&Path) -> Fingerprint,
+    probe: impl Fn(&Path) -> NameRule,
+) -> Applied {
     let mut applied = Applied::default();
     let mut seen = HashSet::new();
-    let mut claimed: HashSet<(PathBuf, String)> = HashSet::new();
+    let mut rules = HashMap::new();
+    let mut claimed: HashMap<Vec<OsString>, HashSet<String>> = HashMap::new();
     for decision in &decisions.items {
         if !seen.insert(decision.item) {
             applied
@@ -222,22 +233,23 @@ pub fn apply(
                 .push((decision.item, Rejection::UnknownItem));
             continue;
         };
+        let folder = stored.destination.parent().unwrap_or(Path::new(""));
+        let (key, rule) = folder_key(&output, folder, &mut rules, &probe);
+        let names = claimed.entry(key).or_default();
         match check(
             stored,
             decision,
             fingerprint(&stored.input),
             &output,
-            &claimed,
+            |name| names.contains(&rule.key(name)),
         ) {
             Ok(accepted) => {
-                let folder = accepted.destination.parent().unwrap_or(Path::new(""));
-                let case = NameRule::probe(&output.join(folder));
                 let name = accepted
                     .destination
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                claimed.insert((folder.to_path_buf(), case.key(&name)));
+                names.insert(rule.key(&name));
                 *stored = accepted.clone();
                 stored.revision = stored.revision.next();
                 applied.jobs.push(JobItem {
@@ -268,7 +280,7 @@ fn check(
     decision: &ItemDecision,
     fingerprint: Fingerprint,
     output: &Path,
-    claimed: &HashSet<(PathBuf, String)>,
+    is_claimed: impl Fn(&str) -> bool,
 ) -> Result<SessionItem, Rejection> {
     if decision.key.is_some_and(|key| key != stored.revision.key()) {
         return Err(Rejection::ForeignKey);
@@ -366,10 +378,8 @@ fn check(
         }
         item.destination = folder.join(name);
     }
-    let case = NameRule::probe(&output.join(&folder));
     let is_free = |name: &str| {
-        !claimed.contains(&(folder.clone(), case.key(name)))
-            && output.join(&folder).join(name).symlink_metadata().is_err()
+        !is_claimed(name) && output.join(&folder).join(name).symlink_metadata().is_err()
     };
     let name = item
         .destination
@@ -726,6 +736,47 @@ mod tests {
             applied.rejected[0],
             (ItemId(1), Rejection::NameTaken { .. })
         ));
+    }
+
+    #[test]
+    fn renamed_destinations_use_case_and_normalization_rules_for_parent_names() {
+        let dir = TestDir::new();
+        for (left, right, case_variant) in [
+            ("Trip/a.jpg", "trip/b.jpg", true),
+            ("Caf\u{e9}/day/a.jpg", "Cafe\u{301}/day/b.jpg", false),
+        ] {
+            for aliases in [false, true] {
+                let mut s = session(&dir, &[left, right]);
+                let mut second = decide(1, Action::ExportWithWarnings);
+                second.rename_to = Some("a.jpg".into());
+                let applied = apply_with_probe(
+                    &mut s,
+                    &ReviewDecisions {
+                        items: vec![decide(0, Action::ExportWithWarnings), second],
+                    },
+                    same_settings,
+                    |_| NameRule {
+                        ignores_case: aliases && case_variant,
+                        ignores_normalization: aliases && !case_variant,
+                    },
+                );
+                if aliases {
+                    assert_eq!(applied.jobs.len(), 1);
+                    assert_eq!(
+                        applied.rejected,
+                        [(
+                            ItemId(1),
+                            Rejection::NameTaken {
+                                suggestion: Path::new(right).with_file_name("a (2).jpg"),
+                            }
+                        )]
+                    );
+                } else {
+                    assert!(applied.rejected.is_empty());
+                    assert_eq!(applied.jobs.len(), 2);
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,4 +1,6 @@
-use std::path::Path;
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use unicode_normalization::UnicodeNormalization;
@@ -66,6 +68,33 @@ impl NameRule {
             normalized(name)
         }
     }
+}
+
+pub(crate) fn folder_key(
+    output: &Path,
+    folder: &Path,
+    rules: &mut HashMap<PathBuf, NameRule>,
+    probe: &impl Fn(&Path) -> NameRule,
+) -> (Vec<OsString>, NameRule) {
+    let mut parent = PathBuf::new();
+    let mut rule_for = |path: &Path| {
+        *rules
+            .entry(path.to_path_buf())
+            .or_insert_with(|| probe(&output.join(path)))
+    };
+    let key = folder
+        .components()
+        .map(|component| {
+            let name = component.as_os_str();
+            let rule = rule_for(&parent);
+            let key = name
+                .to_str()
+                .map_or_else(|| name.to_owned(), |name| rule.key(name).into());
+            parent.push(name);
+            key
+        })
+        .collect();
+    (key, rule_for(&parent))
 }
 
 /// Whether `name` and its `variant` are one file in `folder`; None when there is no variant or

@@ -136,9 +136,10 @@ impl Preview {
         self.source.spec.display_size()
     }
 
-    /// When frame `k` shows, in seconds after the first frame; playback keeps to it.
+    /// When frame `k` shows, in seconds after the first frame, clamped to the last frame.
     pub fn seconds(&self, k: u64) -> f64 {
         let frames = &self.source.frames;
+        let k = k.min(self.frames() - 1);
         frames.time(k as usize).as_f64() - frames.time(0).as_f64()
     }
 
@@ -349,5 +350,51 @@ impl Playback<'_> {
             self.preview.mask(&mut frame, &mut self.regions)?;
         }
         Ok(Some((k, frame)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cloakframe_core::timeline::{Rational, SourceFrames};
+
+    #[test]
+    fn timestamps_clamp_to_the_last_frame_but_decoding_rejects_past_the_end() {
+        let spec = crate::media::probe::parse(include_bytes!(
+            "../../../../fuzz/seeds/probe_report/cfr-23976.json"
+        ))
+        .unwrap();
+        let frames = SourceFrames::new(Rational::new(1, 4).unwrap(), vec![2, 3, 5], None).unwrap();
+        let preview = Preview {
+            ffmpeg: PathBuf::new(),
+            input: PathBuf::new(),
+            source: Source { spec, frames },
+            regions: None,
+            grids: BTreeMap::new(),
+            fixed: Vec::new(),
+            style: MaskStyle::default(),
+            tracks: Vec::new(),
+        };
+        assert_eq!(preview.seconds(0), 0.0);
+        assert_eq!(preview.seconds(1), 0.25);
+        assert_eq!(preview.seconds(2), 0.75);
+        assert_eq!(preview.seconds(preview.frames()), 0.75);
+        assert_eq!(preview.seconds(u64::MAX), 0.75);
+
+        let Source { spec, frames } = &preview.source;
+        for k in [frames.len(), usize::MAX] {
+            assert!(matches!(
+                decode::source_frame(
+                    &preview.ffmpeg,
+                    &preview.input,
+                    spec,
+                    frames,
+                    k,
+                    preview.size(),
+                    &CancelToken::new(),
+                ),
+                Err(decode::DecodeError::NoFrame)
+            ));
+        }
     }
 }

@@ -142,19 +142,19 @@ fn decode_stride(heads: &Heads<'_>, stride: usize, min_score: f32, out: &mut Vec
 /// as 1.12.1's limit did for YOLO5Face-n (D11), so every candidate goes in. The 8,400 cells of
 /// the three strides bound the count.
 fn nms_int(faces: Vec<Raw>, min_score: f32, max_iou: f32) -> Vec<Raw> {
-    let rect = |f: &Raw| f.rect.map(|v| v as i32);
-    let iou = |a: [i32; 4], b: [i32; 4]| -> f32 {
+    let rect = |f: &Raw| f.rect.map(|v| i64::from(v as i32));
+    let iou = |a: [i64; 4], b: [i64; 4]| -> f32 {
         let (l, t) = (a[0].max(b[0]), a[1].max(b[1]));
         let (r, bt) = (
             (a[0] + a[2]).min(b[0] + b[2]),
             (a[1] + a[3]).min(b[1] + b[3]),
         );
         let inter = if r > l && bt > t {
-            f64::from(r - l) * f64::from(bt - t)
+            ((r - l) * (bt - t)) as f64
         } else {
             0.0
         };
-        let union = f64::from(a[2] * a[3]) + f64::from(b[2] * b[3]) - inter;
+        let union = (a[2] * a[3]) as f64 + (b[2] * b[3]) as f64 - inter;
         if union == 0.0 {
             0.0
         } else {
@@ -382,6 +382,18 @@ mod tests {
             0.4,
         );
         assert_eq!(kept.iter().map(|f| f.score).collect::<Vec<_>>(), [0.9, 0.7]);
+    }
+
+    #[test]
+    fn nms_handles_boxes_past_the_i32_coordinate_and_area_limits() {
+        let large = (i32::MAX / 2) as f32;
+        let best = raw(large, large, large, large, 0.9);
+        let overlapping = raw(large * 1.125, large, large, large, 0.8);
+        let separate = raw(-large, -large, large, large, 0.7);
+        assert_eq!(
+            nms_int(vec![overlapping, separate, best], 0.5, 0.4),
+            [best, separate]
+        );
     }
 
     #[test]

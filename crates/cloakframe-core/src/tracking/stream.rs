@@ -320,7 +320,11 @@ impl PostProcessor {
                     }
                 }
                 self.pipes.remove(&id);
-                if let Some(cut) = self.cuts.first_cut_after(end.frame) {
+                // A bridge needs at least one missing frame; a start at the cut leaves one
+                // fewer missing frame than the distance to the cut.
+                if let Some(cut) = self.cuts.first_cut_after(end.frame)
+                    && (cut - end.frame - 1).max(1) <= self.config.max_cut_boundary_gap
+                {
                     self.ended.push((cut, id, end));
                 }
                 return;
@@ -651,5 +655,61 @@ mod tests {
         let (short, long) = (held(2_000), held(60_000));
         assert_eq!(short, long);
         assert!(long < 100, "{long}");
+    }
+
+    #[test]
+    fn only_ends_within_bridging_distance_of_a_cut_are_held() {
+        let cut = 1_000;
+        let config = PostProcessConfig {
+            extension_frames: 0,
+            max_cut_boundary_gap: 4,
+            max_interpolation_gap: 4,
+            ..PostProcessConfig::default()
+        };
+        let summary = |frame| TrackSummary {
+            id: frame as TrackId,
+            first: frame,
+            last: frame,
+            real: 1,
+            strong: 1,
+        };
+        let mut post = PostProcessor::new(
+            config,
+            cut + 1,
+            SceneCuts::new([cut]),
+            (0..cut - 3).chain([cut]).map(summary),
+        );
+        let bbox = Rect::new(5.0, 5.0, 10.0, 10.0).unwrap();
+        let push = |post: &mut PostProcessor, frame| {
+            post.push(
+                frame,
+                &[(
+                    summary(frame).id,
+                    TrackedBox {
+                        frame,
+                        bbox,
+                        score: 0.9,
+                        interpolated: false,
+                        roll: None,
+                    },
+                )],
+            )
+        };
+        for frame in 0..cut - 5 {
+            push(&mut post, frame);
+            assert!(post.ended.is_empty());
+        }
+        push(&mut post, cut - 5);
+        assert_eq!(post.ended.len(), 1);
+        push(&mut post, cut - 4);
+        assert!(push(&mut post, cut).iter().any(|frame| {
+            frame.frame == cut - 4
+                && frame
+                    .boxes
+                    .iter()
+                    .any(|&(id, b)| id == summary(cut - 5).id && b.interpolated)
+        }));
+        assert!(post.ended.is_empty());
+        post.finish();
     }
 }

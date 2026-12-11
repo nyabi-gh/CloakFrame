@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::fs_case::NameRule;
+use crate::fs_case::{NameRule, folder_key};
 use crate::scan::{MediaKind, ScannedFile};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,15 +36,22 @@ pub fn output_relative(file: &ScannedFile) -> PathBuf {
 /// Plans one output per input in order. Name collisions inside the run are judged by each
 /// destination folder's own case rule (D10), probed once per folder.
 pub fn plan_outputs(files: &[ScannedFile], output: &Path) -> Vec<PlannedOutput> {
-    let mut cases: HashMap<PathBuf, NameRule> = HashMap::new();
-    let mut taken: HashSet<(PathBuf, String)> = HashSet::new();
+    plan_with_probe(files, output, NameRule::probe)
+}
+
+fn plan_with_probe(
+    files: &[ScannedFile],
+    output: &Path,
+    probe: impl Fn(&Path) -> NameRule,
+) -> Vec<PlannedOutput> {
+    let mut rules = HashMap::new();
+    let mut taken: HashMap<Vec<OsString>, HashSet<String>> = HashMap::new();
     let mut planned = Vec::with_capacity(files.len());
     for file in files {
         let relative = output_relative(file);
-        let folder = relative.parent().unwrap_or(Path::new("")).to_path_buf();
-        let case = *cases
-            .entry(folder.clone())
-            .or_insert_with(|| NameRule::probe(&output.join(&folder)));
+        let folder = relative.parent().unwrap_or(Path::new(""));
+        let (key, rule) = folder_key(output, folder, &mut rules, &probe);
+        let names = taken.entry(key).or_default();
         let name = relative
             .file_name()
             .map(OsStr::to_string_lossy)
@@ -52,16 +59,16 @@ pub fn plan_outputs(files: &[ScannedFile], output: &Path) -> Vec<PlannedOutput> 
             .into_owned();
         let conflict = if output.join(&relative).symlink_metadata().is_ok() {
             Some(Conflict::Existing)
-        } else if taken.contains(&(folder.clone(), case.key(&name))) {
+        } else if names.contains(&rule.key(&name)) {
             Some(Conflict::Duplicate)
         } else {
             None
         };
         let suggestion = conflict.map(|_| {
             let free = free_name(&name, |candidate| {
-                !taken.contains(&(folder.clone(), case.key(candidate)))
+                !names.contains(&rule.key(candidate))
                     && output
-                        .join(&folder)
+                        .join(folder)
                         .join(candidate)
                         .symlink_metadata()
                         .is_err()
@@ -72,7 +79,7 @@ pub fn plan_outputs(files: &[ScannedFile], output: &Path) -> Vec<PlannedOutput> 
             .as_ref()
             .and_then(|s| s.file_name())
             .map_or(name.clone(), |n| n.to_string_lossy().into_owned());
-        taken.insert((folder.clone(), case.key(&claimed)));
+        names.insert(rule.key(&claimed));
         planned.push(PlannedOutput {
             relative,
             conflict,
@@ -200,6 +207,52 @@ mod tests {
         assert_eq!(plan[0].conflict, None);
         let want = folds.then_some(Conflict::Duplicate);
         assert_eq!(plan[1].conflict, want, "folds: {folds}");
+    }
+
+    #[test]
+    fn duplicate_detection_uses_case_and_normalization_rules_for_parent_names() {
+        let dir = TestDir::new();
+        let out = dir.mkdir("out");
+        for (left, right, case_variant) in [
+            ("Trip/a.jpg", "trip/a.jpg", true),
+            ("Caf\u{e9}/day/a.jpg", "Cafe\u{301}/day/a.jpg", false),
+        ] {
+            let files = [
+                scanned(&dir, "one.jpg", left, MediaKind::Image),
+                scanned(&dir, "two.jpg", right, MediaKind::Image),
+                scanned(&dir, "three.jpg", left, MediaKind::Image),
+            ];
+            for aliases in [false, true] {
+                let plan = plan_with_probe(&files, &out, |_| NameRule {
+                    ignores_case: aliases && case_variant,
+                    ignores_normalization: aliases && !case_variant,
+                });
+                assert_eq!(plan[0].conflict, None);
+                assert_eq!(plan[1].conflict, aliases.then_some(Conflict::Duplicate));
+                let suffix = if aliases { "a (3).jpg" } else { "a (2).jpg" };
+                assert_eq!(
+                    plan[2].suggestion,
+                    Some(Path::new(left).with_file_name(suffix))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_parent_name_uses_its_own_parents_rule() {
+        let dir = TestDir::new();
+        let out = dir.mkdir("out");
+        let files = [
+            scanned(&dir, "one.jpg", "Trip/a.jpg", MediaKind::Image),
+            scanned(&dir, "two.jpg", "trip/a.jpg", MediaKind::Image),
+            scanned(&dir, "three.jpg", "trip/A.jpg", MediaKind::Image),
+        ];
+        let plan = plan_with_probe(&files, &out, |folder| NameRule {
+            ignores_case: folder == out,
+            ignores_normalization: false,
+        });
+        assert_eq!(plan[1].conflict, Some(Conflict::Duplicate));
+        assert_eq!(plan[2].conflict, None);
     }
 
     #[test]

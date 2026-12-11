@@ -129,7 +129,10 @@ fn linear(src: &View<'_>, dw: usize, dh: usize) -> Vec<u8> {
     // OpenCV finishes a row with an overlapping vector rather than the scalar formula, so every
     // row of at least 8 elements uses the vector one.
     let vector = row_len >= 8;
-    let mut cache: Vec<(usize, Vec<i32>)> = Vec::with_capacity(2);
+    let mut cache = [
+        (None, Vec::with_capacity(row_len)),
+        (None, Vec::with_capacity(row_len)),
+    ];
     let mut out = vec![0u8; dh * row_len];
     for (dy, dst) in out.chunks_exact_mut(row_len).enumerate() {
         // Vertically the coefficient keeps its fraction at the borders; only the row is clamped.
@@ -139,15 +142,24 @@ fn linear(src: &View<'_>, dw: usize, dh: usize) -> Vec<u8> {
         let (b0, b1) = (coef(1.0 - fy), coef(fy));
         let clamp = |v: f32| (v.max(0.0) as usize).min(sh - 1);
         let rows = [clamp(sy), clamp(sy + 1.0)];
-        cache.retain(|(r, _)| rows.contains(r));
         for r in rows {
-            if !cache.iter().any(|(c, _)| *c == r) {
-                let mut buf = Vec::with_capacity(row_len);
-                hrow(r, &mut buf);
-                cache.push((r, buf));
+            if !cache.iter().any(|(c, _)| *c == Some(r)) {
+                let (cached, buf) = cache
+                    .iter_mut()
+                    .find(|(c, _)| *c != Some(rows[0]) && *c != Some(rows[1]))
+                    .expect("a missing row leaves a free slot");
+                buf.clear();
+                hrow(r, buf);
+                *cached = Some(r);
             }
         }
-        let row = |r: usize| &cache.iter().find(|(c, _)| *c == r).expect("cached above").1;
+        let row = |r| {
+            &cache
+                .iter()
+                .find(|(c, _)| *c == Some(r))
+                .expect("cached above")
+                .1
+        };
         let (r0, r1) = (row(rows[0]), row(rows[1]));
         for (x, d) in dst.iter_mut().enumerate() {
             let v = if vector {
@@ -248,6 +260,19 @@ mod tests {
             .map(|c| format!("{:?} -> {:?}", c.src, c.dst))
             .collect();
         assert!(failing.is_empty(), "differs from OpenCV: {failing:?}");
+    }
+
+    #[test]
+    fn replacing_both_cached_rows_uses_the_new_pixels() {
+        let src = Rgb8Image {
+            width: 1,
+            height: 12,
+            data: (0..12).flat_map(|y| [2 * y, 4 * y, 6 * y]).collect(),
+        };
+        assert_eq!(
+            resize_linear(&src, 1, 3).data,
+            [3, 6, 9, 11, 22, 33, 19, 38, 57]
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::output_plan::{PlannedOutput, plan_outputs};
 use crate::publish::remove_stale_temp_files;
 use crate::run::{Fingerprint, Job, JobItem, RunReport, Start};
 use crate::scan::{MediaKind, ScannedFile};
-use crate::session::{FORMAT_VERSION, Session, SessionId, SessionItem, SessionStore, StoredMedia};
+use crate::session::{FORMAT_VERSION, Session, SessionItem, SessionLock, StoredMedia};
 
 /// One job item per scanned file, in scan order. An output whose name is taken goes to review
 /// even in automatic mode.
@@ -70,12 +70,11 @@ pub struct Kept {
     pub left_out: Vec<(ItemId, LeftOut)>,
 }
 
-/// Saves as session `id` the items `report` left for review, with the front end's `options`
+/// Saves in the locked session the items `report` left for review, with the front end's `options`
 /// ([`Session::options`]), and removes the video records of the rest. Done before anything is
 /// shown, which can fail once a terminal is gone.
 pub fn keep_for_review(
-    store: &SessionStore,
-    id: &SessionId,
+    mut lock: SessionLock,
     report: &RunReport,
     plan: &[PlannedOutput],
     output: &Path,
@@ -86,10 +85,10 @@ pub fn keep_for_review(
     if let Some(session) = &mut session {
         session.options = options;
     }
-    let saved = session.as_ref().map(|session| store.save(id, session));
+    let saved = session.as_ref().map(|session| lock.save(session));
     let cleaned = match (&session, &saved) {
-        (Some(session), Some(Ok(()))) => store.prune(id, session),
-        _ => store.remove(id),
+        (Some(session), Some(Ok(()))) => lock.prune(session),
+        _ => lock.remove(),
     };
     Kept {
         saved,
