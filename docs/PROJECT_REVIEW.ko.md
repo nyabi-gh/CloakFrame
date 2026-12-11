@@ -1,0 +1,251 @@
+# CloakFrame 2 프로젝트 종합 분석 및 검토 보고서
+
+- **작성일**: 2026-12-11
+- **분석 대상**: `main` 브랜치 `HEAD` (`b9c8ca8`, 워크스페이스 버전 `2.0.0-preview.4`)
+- **사전 검증 결과**:
+  - `cargo fmt --check`: 통과
+  - `cargo clippy --workspace --all-targets -- -D warnings`: 경고 0건 통과 (`--all-features`는 로컬 Windows 환경에 `nasm`이 없어 `turbojpeg-sys`의 `require-simd` 빌드 단계에서 중단)
+  - `cargo test --workspace --locked`: 외부 시험 자산·FFmpeg·ORT·FAT32 환경변수(`CLOAKFRAME_*`)를 요구하는 시험을 제외한 단위·통합·UI 시험 전수 통과 (`cloakframe-core` 103개, `cloakframe-engine` 단위·파이프라인 270+개, `cloakframe-app` 85개 등)
+  - 전체 3개 크레이트(`cloakframe-core`, `cloakframe-engine`, `cloakframe-app`), 최신 UI/UX 전면 개편 커밋(`b9c8ca8`), 다국어 리소스(`.ftl`), CI/CD 워크플로, 패키징 스크립트, 매니페스트 및 프로젝트 문서 전수 대조
+
+---
+
+## 1. 프로젝트 개요 및 아키텍처
+
+**CloakFrame 2**는 사진 및 동영상 속 얼굴과 번호판을 완전히 로컬 환경에서 익명화하는 크로스플랫폼 데스크톱 애플리케이션으로, 기존 1.12.1(C++/Qt)의 **Rust 전면 재작성** 프로젝트입니다(라이선스: Apache-2.0, Rust Edition 2024, 툴체인 `1.98.1` 고정, 워크스페이스 `unsafe_code = "deny"`).
+
+| 크레이트 | 역할 | 주요 기술·제약 |
+| --- | --- | --- |
+| `crates/cloakframe-core` | 도메인 타입, 기하/NMS, 마스크 렌더러, 양방향 추적·장면 전환(Hungarian 할당), 타임라인(`TimelineSpec`), 검토 규칙 및 게시 권한(`PublishPermit`) | `std` + `serde`만 사용. 파일·네트워크·GUI·ORT 의존성 0개, `unsafe` 0건 |
+| `crates/cloakframe-engine` | 스캔, 사진 파이프라인, 추론(`ort` 동적 로드 + CoreML/DirectML/Linux CUDA + CPU 폴백), 타일 피라미드 감지, 영상 파이프라인(외부 번들 FFmpeg/ffprobe 감독), 원자적 게시, 세션 저장, 업데이트 서명 검증, `cloakframe-cli` | `turbojpeg`, `image`, `libwebp-sys`, `tiff`, `moxcms`, `kamadak-exif` + 자체 allowlist EXIF writer, `ureq` + `rustls`, `ring`(Ed25519) |
+| `crates/cloakframe-app` | 데스크톱 GUI 앱(`cloakframe`) | `eframe`/`egui 0.37`(`wgpu` 기본 + `glow` 폴백), AccessKit, `muda` 네이티브 메뉴(macOS/Windows), Noto CJK 서브셋 폰트, `fluent-bundle`(en/ko/ja), `velopack`(Windows/Linux) |
+
+---
+
+## 2. 현재 진행 상황
+
+[재작성 계획](RUST_PORT_PLAN.md) 기준 **M0~M6 완료**, **M7 상당 부분 완료(~75%)**, **M8 착수 초입** 상태입니다.
+
+| 마일스톤 | 상태 | 핵심 달성 내역 |
+| --- | --- | --- |
+| **M0** 위험 검증·기준선 | 완료 | ORT/CoreML/DML, EXIF, egui IME/AccessKit, FFmpeg 파이프 검증, 1.12.1 기준 fixture 166건 및 벤치마크 세트 구축 |
+| **M1** Headless 골격 | 완료 | 작업 실행기, 스캐너, 원자적 게시, 세션 저장, CLI 골격, D4·D10·D12·P-1 검증 |
+| **M2** 사진 파이프라인 | 완료 | JPG/PNG/BMP/TIFF/WebP, D2 색 정책(ICC), D3 모자이크 강도, D6 인코딩, D9 원본복사 제거, EXIF allowlist |
+| **M3** 모델·GPU·타일 | 완료 | YOLO5Face-n/YuNet/YOLOv9-t, CoreML/DML/CPU 폴백, HTTPS allowlist 다운로드, 타일 피라미드 및 오탐 억제 |
+| **M4** 영상 시간축·인코딩 | 완료 | `TimelineSpec`, VFR→CFR 매핑, D1 색 태그, P-3/P-4/P-5 검증, HW→SW 인코더 폴백, ffprobe fuzz |
+| **M5** 영상 감지·추적·검토 | 완료 | 스트리밍 양방향 추적(영상 길이와 무관한 RAM), 장면 전환(P-6), 세션 레코드, gap 해결 규칙, 저해상도 미리보기 |
+| **M6** 데스크톱 앱(GUI) | 완료 | 3단 데스크톱 UX, 사진 타일/영상 타임라인 편집기, 설정/모델/업데이트 UI, CoreML `batch=1` 최적화 |
+| **M7** 패키징·업데이트 | **진행 중 (~75%)** | Windows Velopack 설치본, Linux AppImage, 소스 빌드 FFmpeg `9.0.2-1`, Ed25519 서명 피드(`2.0.0-preview.1`~`preview.4` 배포 완료), Linux CUDA GPU 팩 구현 |
+| **M8** 검증·안정화 | **초입** | 최근 커밋 `b9c8ca8`에서 UI/UX 전면 개편(모달 표준화, 8점 리사이즈 핸들, 모자이크 슬라이더 방향 수정, `F6`/`Cmd+Enter` 단축키, 검토 이탈 확인 등) 반영 |
+
+---
+
+## 3. 남은 작업 (2.0.0 Stable 출시 기준)
+
+### M7 마무리 (배포·업데이트)
+1. **macOS 정식 패키징 및 자동 업데이트**: [`tools/package/macos_preview.sh`](../tools/package/macos_preview.sh)는 현재 ad-hoc 서명 zip만 생성합니다. Developer ID 서명·공증(Notarization)된 DMG 및 **Sparkle 2.9.4 통합**(새 EdDSA 키, `SURequireSignedFeed`, `SUVerifyUpdateBeforeExtraction`)이 남아 있습니다. [`packaging/macos/entitlements.plist`](../packaging/macos/entitlements.plist)도 아직 스크립트에 연결되어 있지 않습니다.
+2. **실기기 및 최소 OS 검증**:
+   - 깨끗한 **Windows 10 1903 VM**에서의 설치·오프라인 실행·업데이트·제거 확인.
+   - **실제 Linux 데스크톱(Wayland/X11)** 및 구형 NVIDIA GPU에서의 AppImage 실행·업데이트·CUDA GPU 팩 검증.
+3. **릴리스 산출물 보강**: [`.github/workflows/release.yml`](../.github/workflows/release.yml)의 정식 릴리스 분기(현재 `--prerelease` 고정), **SBOM 및 `manifests/native.toml` 첨부**.
+4. **모델 미러 구축**: 현재 모든 모델이 GitHub 단일 URL에 의존([`crates/cloakframe-engine/src/model_files/mod.rs:50-92`](../crates/cloakframe-engine/src/model_files/mod.rs))하여 GitHub 504 장애 시 앱에서 모델을 받을 수 없습니다.
+5. **법률 검토**: Linux CUDA GPU 팩의 NVIDIA 약관 동의 흐름 및 AppImage 런타임 정적 링크 `libfuse`(LGPL) 고지 적정성 확인.
+
+### M8 (검증·기능 완성·안정화)
+1. **1.12.1 대비 종합 비교**: 감지 품질·속도, 장시간 실행, Windows DirectML(NVIDIA/Intel/AMD) 실기기 검증, 네트워크 감시(`netwatch`).
+2. **영상 감지 위험 2건 해소**([`M0_M5_REVIEW.md`](M0_M5_REVIEW.md) #7, #10):
+   - 영상 타일의 성긴 보기 확인이 점수 `0.1` 감지에도 통과해 사진보다 느슨함([`crates/cloakframe-engine/src/detect/tiles.rs:170-180`](../crates/cloakframe-engine/src/detect/tiles.rs), [`crates/cloakframe-engine/src/video/analysis.rs:312`](../crates/cloakframe-engine/src/video/analysis.rs)).
+   - 움직이는 대상이 예측 이동 상한(박스 한 변)과 IoU 0.3 게이트로 2초 전에 새 트랙으로 끊기며 사이 프레임이 미보고 노출됨([`crates/cloakframe-core/src/tracking/tracker.rs:37-51, 169`](../crates/cloakframe-core/src/tracking/tracker.rs)).
+3. **"사용자 이미지(CustomImage)" 가리기 방식 완성**: core와 사진 파이프라인에는 있으나 영상 파이프라인·세션/설정 저장·GUI에는 미구현.
+4. **CLI 기능 동등성 확보**: `--method`, `--mosaic-strength`, `--sensitivity`, `--remove-audio` 추가 및 서브커맨드별 부적합 플래그 검증.
+5. **EXIF Fuzz 타깃 추가**: 현재 `fuzz/`에는 ffprobe 파서 2개만 존재.
+6. **실제 OS 접근성·다국어 검수**: Windows Narrator/VoiceOver, CJK IME, HiDPI, 원격 데스크톱, **`ja.ftl` 미검토 346건(86.1%)** 일본어 원어민 검수.
+7. **릴리스 문서 전면 개정**: `README.md`, `CHANGELOG.md`, `PREVIEW_NOTES.md`, `ROADMAP.md`, `M6_UX.md` 현행화.
+
+### M9 (Stable 이후)
+- **HEIC/HEIF 사진 입력 및 10비트/HDR 영상 입력(SDR 톤매핑 출력)**.
+
+---
+
+## 4. 버그 및 회귀(Regression) 점검 결과
+
+### A. 높음 — 즉시 수정 권장 (최신 커밋 `b9c8ca8` 유입 회귀 포함)
+
+#### 1. [회귀 · 개인정보 위험] `Cmd/Ctrl+Enter` 승인 단축키가 차단 상태에서 얼굴/트랙 마스킹을 해제함
+- **위치**: [`crates/cloakframe-app/src/editor.rs:1972-1987`](../crates/cloakframe-app/src/editor.rs), [`crates/cloakframe-app/src/video_editor.rs:656-671`](../crates/cloakframe-app/src/video_editor.rs)
+- **원인**: `egui::Key::Enter if m.command && open && can_approve && draft.unresolved() == 0` 조건이 거짓일 때(미해결 문제가 남아 있거나 항목 진입 후 0.5초 승인 대기 중), 바로 아래 `egui::Key::Enter if open` 분기로 **폴스루(fall-through)** 됩니다.
+- **영향**: 사용자가 승인하려고 `Cmd/Ctrl+Enter`를 눌렀는데 승인이 막혀 있으면, 선택된 얼굴 또는 추적 대상의 마스킹이 **예기치 않게 해제(`draft.toggle` / `draft.toggle_track`)** 됩니다.
+- **수정 방향**: `m.command`가 참인 `Enter`를 별도 분기로 완전히 흡수하거나, 일반 `Enter` 분기에 `!m.command` 조건을 추가해야 합니다.
+
+#### 2. [회귀 · 기능 고장] `F6` 패널 전환 단축키가 인스펙터에서 캔버스로 복귀하지 못함
+- **위치**: [`crates/cloakframe-app/src/editor.rs:661-671, 1077-1079, 1968-1971`](../crates/cloakframe-app/src/editor.rs), [`crates/cloakframe-app/src/video_editor.rs:256-262, 652-655`](../crates/cloakframe-app/src/video_editor.rs)
+- **원인**:
+  - `inspector()`가 매 프레임 끝에 `if focus_footer { editor.focus_inspector = false; }`로 플래그를 즉시 초기화합니다(`editor.rs:1077`).
+  - 이어지는 `editor.rs:661`에서 `key_pressed(F6)`을 검사할 때 `editor.focus_inspector`는 항상 `false`이므로, 인스펙터에 포커스가 있을 때 `F6`을 눌러도 `if editor.focus_inspector` 분기에 들어가지 못하고 `else`만 실행되어 캔버스로 돌아오지 못합니다.
+  - 또한 `video_editor.rs:257`은 `focus_inspector`를 아예 참조하지 않으며, 이미 저장된 항목(`!open`)에서는 인스펙터 하단 버튼이 모두 비활성이라 포커스를 받을 위젯이 없어 다음 프레임에 캔버스가 포커스를 되찾아 갑니다.
+- **수정 방향**: 현재 포커스 위치(캔버스 vs 인스펙터)를 실제 포커스 상태(`canvas_focused`)로 판별해 전환하고, `video_editor`도 `focus_inspector`를 존중하도록 통일해야 합니다.
+
+#### 3. [회귀 · UI 깨짐] 상단 알림 배너(`notices_band`) 닫기 버튼이 긴 알림에서 화면 밖으로 밀림
+- **위치**: [`crates/cloakframe-app/src/app.rs:921-929`](../crates/cloakframe-app/src/app.rs)
+- **원인**: `ui.horizontal` 안에서 `Label::wrap()`이 닫기 버튼 폭을 남기지 않고 `available_width()` 전체를 차지한 뒤, 그 오른쪽에 `right_to_left`로 닫기 아이콘 버튼을 배치합니다. 경로가 포함된 오류 알림(`shell-failed`, `settings.toml` 저장 오류 등)에서 닫기 버튼이 클리핑되어 보이지 않거나 클릭할 수 없게 됩니다.
+- **수정 방향**: 닫기 버튼을 먼저 `right_to_left`로 배치하거나, 라벨에 `available_width() - close_width`로 명시적 폭을 지정해야 합니다.
+
+#### 4. [보안/프라이버시 · 계획 미이행] 릴리스 빌드 크래시 덤프 차단 미구현
+- **위치**: [`crates/cloakframe-app/src/main.rs:227-249`](../crates/cloakframe-app/src/main.rs), [`crates/cloakframe-engine/src/bin/cloakframe-cli.rs:1087`](../crates/cloakframe-engine/src/bin/cloakframe-cli.rs)
+- **원인**: 계획 5장("릴리스 빌드 크래시 덤프 차단") 및 1.12.0의 프라이버시 원칙과 달리, Unix `RLIMIT_CORE = 0`, Linux `PR_SET_DUMPABLE = 0`, Windows `SetErrorMode` / `WerSetFlags` 호출이 코드베이스 어디에도 구현되어 있지 않습니다.
+- **영향**: 릴리스 앱·CLI가 비정상 종료할 경우 OS 크래시 덤프에 복호화된 원본 사진·영상 픽셀 메모리가 기록될 수 있습니다.
+
+#### 5. [잠재적 메모리 안전성 · Windows] 메뉴 교체 실패 또는 종료 시 `accelerators::TABLE`에 해제된 `HACCEL` 잔존
+- **위치**: [`crates/cloakframe-app/src/main.rs:50-55, 64-75, 94-106, 219`](../crates/cloakframe-app/src/main.rs)
+- **원인**: `follow_view_choices()`에서 이전 메뉴를 제거·드롭한 뒤 `attach_menu`가 실패하거나, `on_exit()`으로 `App`이 드롭될 때 전역 `accelerators::TABLE`을 `0`으로 초기화하지 않습니다. `with_msg_hook`가 종료 도중 메시지를 받으면 해제된 `HACCEL`로 `TranslateAcceleratorW`를 호출할 위험이 있습니다.
+
+---
+
+### B. 중간 — 안정성·정확성·데이터 손실 위험
+
+| # | 영역 | 위치 | 내용 |
+| --- | --- | --- | --- |
+| 1 | 세션 저장 | `crates/cloakframe-engine/src/session.rs:173-181`, `batch.rs:89-93` | rename 이후 Unix 폴더 `sync_all`이 실패하면 `save()`가 에러를 반환하고 `keep_for_review`가 방금 저장한 세션과 영상 레코드를 삭제함 |
+| 2 | 세션 저장 | `crates/cloakframe-engine/src/identity.rs:48`, `session.rs:169` | 수정 시각(mtime)이 1970년 이전인 파일이 하나라도 있으면 `SystemTime` 직렬화가 실패해 전체 세션 저장이 무산됨 |
+| 3 | 검토 이탈 | `crates/cloakframe-app/src/app.rs:953-967` | 창 닫기(`watch_close`)가 `working()`(렌더 중)만 확인하고 `has_unsaved_edits()`는 확인하지 않아, 사이드바 이동과 달리 창 닫기 시 미저장 편집을 경고 없이 폐기함 |
+| 4 | 검토 이탈 | `crates/cloakframe-app/src/app.rs:1020-1033`, `review.rs:328-332` | 렌더 중 검토 이탈을 확인하면 백그라운드 렌더 스레드 종료를 기다리지 않고 `Review`와 `SessionLock`을 즉시 해제해 세션 업데이트가 유실될 수 있음 |
+| 5 | 실행 스레드 | `crates/cloakframe-app/src/app.rs:2132-2143`, `run.rs:168-174` | `cloakframe-app-run` 스레드가 패닉하면 `try_iter()`가 채널 단절(`Disconnected`)을 무시해 `board.is_over()`가 영원히 `false`로 남아 "취소하고 종료"가 무한 대기함 |
+| 6 | 영상 편집기 | `crates/cloakframe-app/src/video.rs:186` | 일시정지 프레임을 원본 해상도 그대로 텍스처로 올려 `probe` 허용 상한(16,384px) 중 8,192px 초과 영상에서 `wgpu` 텍스처 한도 초과 패닉 발생 |
+| 7 | 영상 편집기 | `crates/cloakframe-app/src/video.rs:191-194, 205-216` | 프레임 디코드 실패 시 `asked = None`이 되어 매 UI 프레임마다 실패한 프레임을 무한 재요청(FFmpeg 반복 실행) |
+| 8 | 영상 편집기 | `crates/cloakframe-app/src/video.rs:164-171` | `M` 키 마스킹 미리보기 중 편집 시 응답 매칭에 편집 세대(generation)가 없어 이전 편집의 마스킹 이미지가 보일 수 있음 |
+| 9 | 코어 마스크 | `crates/cloakframe-core/src/mask.rs:218, 291` | `Overlay::new` 및 `ImageMut::new`에서 `width * height * channels` 곱셈에 `checked_mul` 누락(디버그 패닉 / 릴리스 오버플로우 후 OOB 패닉 위험) |
+| 10 | 영상 파이프라인 | `crates/cloakframe-engine/src/video/process.rs:53-65, 540` | `VideoProcessor::new`가 `Method::CustomImage`를 사전에 거부하지 않아 1패스 전체 분석 뒤 2패스에서야 `MissingOverlay`로 실패 |
+| 11 | 영상 레코드 | `crates/cloakframe-engine/src/video/record.rs:594-607` | 역방향 읽기에서 손상된 블록 길이(`0..=11`) 검증 누락으로 슬라이스 패닉 가능 |
+| 12 | 사진 디코드 | `crates/cloakframe-engine/src/photo/decode.rs:142-147` | `image-webp 0.2.4`의 `ICCP` 청크 사전 할당 문제(100B 악성 파일로 최대 4GiB 메모리 요청 가능) |
+| 13 | 영상 미리보기 | `crates/cloakframe-engine/src/video/preview.rs:140-143`, `media/decode.rs:278-296` | `Preview::seconds(k)` 및 `decode::source_frame`의 프레임 인덱스 범위 검증 누락 |
+
+---
+
+### C. 낮음 — 엣지 케이스 및 기존 재검토 미결 항목
+
+- **앱(`cloakframe-app`)**:
+  - `app.rs:433-440`: Linux 단축키 가드 `any_modal_open()`에 단축키 도움말 모달(`editor.help`) 누락.
+  - `main.rs:115-119`: 저장된 창 위치(`WindowPlace`)가 모니터 분리 등으로 화면 밖 좌표일 때 보정 없이 복원.
+  - `editor.rs:1960`: `Delete`/`Backspace`/`Enter`/`PageUp`/`PageDown`에 키 자동 반복(`repeat: false`) 미차단.
+  - `draft.rs:132-159`: 드래그 도중 `change()` 호출 시 `end_gesture()` 미호출로 undo 순서 혼선.
+  - `shell.rs:53-56`: Windows `explorer.exe <path>`가 쉼표(`,`) 포함 파일명에서 오작동 가능.
+  - `tiles.rs:268-273`: 사진 타일 캐시(96개)가 LRU가 아닌 FIFO로 퇴출.
+  - `app.rs:500-505`: 편집기 화면(`in_editor`)에서는 새 `notices`가 화면에 표시되지 않음.
+- **엔진·코어·CLI**:
+  - `session.rs:237-249, 303-318`: 잠금 파일 생성~`try_lock` 사이 다른 프로세스 `sweep()`과 경쟁, 비정상 종료로 남은 `.cloakframe-tmp-<id>.json` 미정리.
+  - `output_plan.rs:44-75`: 대소문자/정규화 중복 규칙이 파일명에만 적용되고 상위 폴더명에는 미적용.
+  - `photo/process.rs:206-208`: 최대 2GiB 원본 바이트를 메모리 예산 permit 획득 전에 읽고 보유.
+  - `photo/encode.rs:150-185`: 90° 회전된 4:2:2 JPEG가 회전 후 크로마 서브샘플링 축을 바꾸지 않음.
+  - `run.rs:658-661`, `publish.rs:76-80`: `sync_all` 도중 발생한 취소가 게시를 중단하지 못함.
+  - `detect/runtime.rs:240-245`: CoreML 캐시 폴더 생성 실패 시 CoreML 세션 전체가 CPU로 폴백.
+  - `detect/yunet.rs:145-163`: `nms_int`의 `i32` 면적 곱셈 오버플로우 가능성.
+  - `bin/cloakframe-cli.rs:1194-1202`: `SIGHUP` 핸들러의 `libc::write`가 `errno`를 보존하지 않음; `--version`/`models`/`sessions` 등 일부 경로의 `println!`이 `EPIPE` 시 패닉; `--` 옵션 종료 구분자 미지원.
+  - `core/timeline.rs:446-449`: 길이 정보 없는 1프레임 WebM이 출력 프레임 0개로 일반 인코드 오류 발생.
+  - `core/review.rs:355-363`: 이미지 밖 수동 영역이 거부되지 않고 가장자리 1px 띠로 클램핑됨.
+  - `core/mask.rs:972-1081`: 사용자 이미지 오버레이가 픽셀당 16B 임시 버퍼 여러 벌을 할당해 메모리 예산 추정을 초과할 수 있음.
+  - `core/tracking/post.rs:89`: `max_interpolation_gap: 0`일 때 구멍을 채우지도 보고하지도 않음(엔진은 1 이상으로 강제).
+- *(기존 재검토 중 이미 수정 확인된 항목: `M0_M5_REVIEW` #11.6 오디오 오류 HW 오귀인, #11.7 미리보기 편집 검증 누락, `M0_M6_REVIEW` 추론 스레드 종료 미대기, `b9c8ca8`의 확대 영상 클리핑 및 저장 항목 undo 차단.)*
+
+---
+
+## 5. 보안 및 개인정보 보호 검토
+
+| 불변식 | 평가 | 근거 및 보완점 |
+| --- | --- | --- |
+| **메타데이터 제거** | 양호 | 사진은 픽셀 재인코딩 후 allowlist EXIF만 작성(IFD1/썸네일/XMP/IPTC/MakerNote 제거, GPS 별도 동의). 영상은 `-map_metadata -1 -map_chapters -1` + P-4 검증 |
+| **게시 게이트 (P-1)** | 양호 | `PublishPermit`은 `Verified` 상태와 미해결 근거 없음(또는 명시적 내보내기)을 강제. 게시 직전 원본 identity 재확인 + no-replace rename. (`sync_all` 중 취소 경합만 경미한 틈) |
+| **업데이트 서명 (P-7)** | 양호 | `ring` Ed25519 고정 공개키 검증, 키 없는 릴리스 빌드 차단, `channel/version/file_name/sha256` 바인딩, Velopack 자동 적용 차단, Linux 패키지 경로 `~/.cache/cloakframe/updates` 격리 |
+| **모델 무결성·네트워크** | 양호 | HTTPS 전용 + OS 인증서 저장소 + 리다이렉트 홉마다 호스트 allowlist 검증 + 로드 시마다 SHA-256 검증. (Linux GPU 팩은 설치 시 아카이브 SHA-256 검증, 로드 시 크기만 확인; 스테이징 경로 고정명 충돌 가능) |
+| **FFmpeg 인자 안전성** | 양호 | `-nostdin`, `-protocol_whitelist file`/`pipe`, `file:` 입력 접두사, ISO 639 언어 코드 검증 |
+| **ORT 텔레메트리 차단** | 양호 | `ORT_DISABLE_TELEMETRY=1` 미설정 시 로드 거부 + `with_telemetry(false)` |
+| **크래시 덤프 차단** | **미구현** | 계획 5장 요구사항 미이행 (4장 A-4 참조) |
+
+---
+
+## 6. UI/UX, 접근성 및 다국어(i18n) 검토
+
+### UI/UX 개선점
+1. **모자이크 강도 수치 불일치**: UI는 `1..=9`(오른쪽=더 강함)로 표시하지만 `settings.toml`과 향후 CLI는 셀 수 `4..=12`(작을수록 강함)를 사용합니다([`crates/cloakframe-app/src/app.rs:1622-1632`](../crates/cloakframe-app/src/app.rs)). 설정·CLI 문서화 및 단위 통일 검토가 필요합니다.
+2. **영상 타임라인 스크롤바 겹침**: [`crates/cloakframe-app/src/video_editor.rs:985-995`](../crates/cloakframe-app/src/video_editor.rs)에서 `ScrollArea::vertical` 내부를 `lanes_view.width()` 전체 폭으로 할당해, 트랙이 많아 세로 스크롤바가 나타날 때 타임라인 우측 끝 구간이 스크롤바와 겹칠 수 있습니다.
+3. **비메인 화면에서의 메뉴 항목 활성 상태**: `Screen::Run` / `Screen::Review` 상태에서도 `파일 추가` / `폴더 추가` 메뉴가 활성 상태로 남아 클릭 시 조용히 무시됩니다([`crates/cloakframe-app/src/app.rs:1041-1054`](../crates/cloakframe-app/src/app.rs)).
+4. **정보 창(`About`) 크레이트 고지**: 패키지는 `RUST_CRATE_NOTICES.txt`를 동봉하지만, 앱 내 정보 창([`crates/cloakframe-app/src/about.rs:9-10`](../crates/cloakframe-app/src/about.rs))은 `THIRD_PARTY_NOTICES.txt`와 `OFL.txt`만 표시합니다.
+5. **Linux 데스크톱 통합**: `main.rs`가 `ViewportBuilder`에 `.with_app_id(...)`와 `.with_icon(...)`을 지정하지 않아 Wayland/X11 작업 표시줄 아이콘 그룹핑(`StartupWMClass=CloakFrameApp`)이 어긋날 수 있습니다.
+
+### 다국어(i18n) 점검 (`en.ftl`, `ko.ftl`, `ja.ftl`)
+- **구조 정합성**: 3개 언어 모두 정확히 **402개 키**, 누락·중복·플레이스홀더 불일치 **0건**.
+- **미사용 키 4개**: `found-summary`, `no-output-folder`, `session-open`, `sample-title` (3개 언어 공통 제거 가능).
+- **포맷 표기 누락 (`drop-formats`)**: 3개 언어 모두 `MP4, MOV, WebM`만 표기하고 실제 지원하는 **`M4V`**가 누락됨([`scan.rs:11`](../crates/cloakframe-engine/src/scan.rs)).
+- **`ko.ftl` 용어 불일치**:
+  - `동영상`(18곳) vs `영상`(11곳 잔존: `ko.ftl:90-94, 210-212, 304, 308, 317, 332, 334`).
+  - 출력 폴더 3종 혼용: `저장 위치` / `저장 폴더` / `출력 폴더`.
+  - `받기`·`받음`(14곳) vs `다운로드`(`ko.ftl:392-393`).
+  - `Shift: 10 px`(`ko.ftl:261`) vs `Shift: 10픽셀`(`ko.ftl:268`), `Space`(`ko.ftl:204`) vs `스페이스`(`ko.ftl:250`).
+- **`ja.ftl` 검수 필요 및 불일치**:
+  - **346 / 402키(86.1%)가 `## needs review`** 기계 초안 상태.
+  - `b9c8ca8`의 `書き出す → 保存` 통일이 `ja.ftl:264, 266`(`confirm-warnings*`)에 미반영되어 `ja.ftl:215`(`警告付きで保存…`)와 충돌.
+  - `editor-reopen`과 `editor-undo`가 둘 다 `元に戻す`로 동일(`ja.ftl:207, 209`).
+  - 전각/반각 괄호·콜론 혼용, `分析`/`解析`, `更新`/`アップデート`, `隠した結果`/`マスク結果` 혼용.
+- **`en.ftl` 사소한 불일치**: `drop-hint`만 `images`(나머지는 `photo(s)`), `face-model-*`의 `·` 앞뒤 이중 공백(3개 언어 공통).
+
+---
+
+## 7. 코드 품질·성능·유지보수성 검토
+
+1. **거대 파일 모듈 분리 필요**:
+   - `crates/cloakframe-app/src/app.rs`: **3,403줄**
+   - `crates/cloakframe-app/src/editor.rs`: **2,421줄**
+   - `crates/cloakframe-core/src/mask.rs`: 1,548줄
+   - `crates/cloakframe-engine/src/video/process.rs`: 1,377줄
+   - `crates/cloakframe-engine/src/bin/cloakframe-cli.rs`: 1,240줄
+   - `crates/cloakframe-app/src/video_editor.rs`: 1,231줄
+   - `app.rs`와 `editor.rs`는 화면/컴포넌트 단위로 서브모듈화하면 변경 영향과 회귀 위험을 크게 낮출 수 있습니다.
+2. **성능 병목**:
+   - **UI 프레임당 O(N²) 진행률 계산**([`crates/cloakframe-app/src/progress.rs:40-63`](../crates/cloakframe-app/src/progress.rs)): `average` 클로저가 `items` 루프 안에서 호출되어 대량 배치 시 매 프레임 수백만 회 이상 순회합니다. 루프 전 종류별 평균을 1회만 계산하면 O(N)으로 개선됩니다.
+   - **실행 화면 행 검색**([`crates/cloakframe-app/src/app.rs:2240-2243`](../crates/cloakframe-app/src/app.rs)): 보이는 행마다 `found.files.iter().find(...)` 선형 탐색.
+   - **엔진 내부**: `video/tracking.rs:180-285`의 정방향 `ByteTracker` 3회 순회 및 O(T²) 요약 조회(`:251-254`), `ordered.rs:72-75`의 head-of-line 블로킹(느린 영상 뒤의 사진들이 유휴 대기), `detect/resize.rs:145`의 행별 `Vec<i32>` 반복 할당, `tracking/stream.rs:323-325`의 `PostProcessor::ended` 누적.
+3. **`unsafe` 감사**:
+   - `cloakframe-core` 0건, `cloakframe-engine` Win32/Unix/FFI 9개 영역은 모두 안전성 주석과 경계 검사가 적절하며 건전합니다(`cloakframe-cli.rs` `SIGHUP` 핸들러의 `errno` 보존만 보완).
+   - `cloakframe-app`은 Windows `accelerators::TABLE` 수명 관리(4장 A-5) 외에는 건전합니다.
+4. **CLI 공백**:
+   - 앱에 있는 `--method`, `--mosaic-strength`, `--sensitivity`, `--remove-audio`가 CLI에 없어, 앱이 비기본 설정으로 저장한 검토 세션을 `cloakframe-cli review`로 재개할 수 없습니다(`Rejection::SettingsChanged`).
+   - 모든 서브커맨드가 단일 `Options` 파서를 공유해 무관한 플래그를 경고 없이 무시합니다.
+
+---
+
+## 8. 패키징·CI/CD·문서 정합성 검토
+
+1. **`Cargo.toml` vs `manifests/rust.toml` 드리프트 (10건)**:
+   - `manifests/rust.toml` 누락 크레이트 7개: `base64`, `ring`, `flate2`, `tar`, `zip`, `semver`, `fluent-syntax`.
+   - 버전 불일치 1건: `rustix`가 `crates/cloakframe-engine/Cargo.toml:56`에서는 `=1.1.6`(`4ef5e02` 보안 패치)이나 `manifests/rust.toml:132`는 `=1.1.5`로 표기.
+   - Feature 불일치 2건: `ort`의 Linux `cuda` feature, `velopack`의 `public-utils` feature 누락.
+2. **`deny.toml` 예외**: 라이선스 예외 1건(`webpki-roots`), 보안 권고 무시 8건(`zbus 5` 관련 3건, `zip 8.6.0` `extract()` 관련 4건, `derivative` 1건). `velopack` 1.3 안정판 출시 시 `zip 9` 전환으로 5건 정리 가능.
+3. **문서 불일치**:
+   - [`README.md`](../README.md): 1.12.1 기준 설명 다수 잔존(Windows 10 `1903` 하한 누락, `Fedora 40` vs 실제 테스트 `Fedora 43`, 사용자 이미지/SCRFD/Redactly 설정 이전 설명, "3종 네트워크 요청"에 Linux GPU 팩 누락, 업데이트 설정 위치 "Settings" vs 실제 Help 메뉴).
+   - [`CHANGELOG.md`](../CHANGELOG.md): `## Unreleased` 비어 있음.
+   - [`docs/ROADMAP.md`](ROADMAP.md): `b9c8ca8` 개편 미반영, Linux `/var/tmp` 캐시 항목이 [`docs/M7_LINUX.md:36`](M7_LINUX.md)에서 이미 해소되었음에도 미확인으로 잔존, CLI 공백에 `--method` 누락.
+   - [`docs/M6_UX.md`](M6_UX.md): `DARK.failed` 색상(`#F87171` vs 실제 `#EF4444`), 설정 모달 최대 높이 상한 제거 기술(실제는 `DIALOG_MAX_HEIGHT = 620.0`), `b9c8ca8` 변경 사항 미반영.
+   - [`docs/PREVIEW_NOTES.md`](PREVIEW_NOTES.md): `preview.4` 이후(`b9c8ca8`) 변경점 미기재, Linux NVENC 하드웨어 인코딩 누락.
+   - [`CONTRIBUTING.md`](../CONTRIBUTING.md): CLI 섹션에 `--shape`, `--coverage`, `gpu-pack`, Linux CUDA 누락, 1.x 용어 `"activity-log"` 잔존.
+   - [`packaging/linux/cloakframe.desktop`](../packaging/linux/cloakframe.desktop): 미사용 파일이며 `Exec=CloakFrame %F`(실제 바이너리 `cloakframe`), `video/webm` 및 `StartupWMClass` 누락.
+
+---
+
+## 9. 권장 우선순위별 실행 로드맵
+
+### 1단계: 즉시 수정 (회귀·안전성 핫픽스 — 다음 프리뷰 전 필수) — **완료**
+1. [x] `editor.rs` / `video_editor.rs`: `Cmd/Ctrl+Enter`가 일반 `Enter`(마스킹 토글)로 폴스루되지 않도록 수정 + `F6` 양방향 포커스 전환 수정(회귀 테스트 추가).
+2. [x] `app.rs`: `notices_band` 닫기 버튼 레이아웃 수정, 창 닫기 시 `has_unsaved_edits()` 확인 일관화, `take_run_messages`의 채널 단절(스레드 패닉) 처리.
+3. [x] `main.rs` / `cloakframe-cli.rs`: 릴리스 빌드 크래시 덤프 차단 구현, Windows `accelerators::TABLE` 메뉴 교체/종료 시 `0` 초기화.
+4. [x] `progress.rs`: `overall()` O(N²) → O(N) 최적화.
+5. [x] `video.rs`: 디코드 실패 프레임 무한 재요청 중단, 일시정지 프레임 텍스처 최대 크기(8,192px) 리사이즈/캡, 마스킹 요청 세대 매칭.
+6. [x] `core/mask.rs` & `engine`: `Overlay::new`/`ImageMut::new` `checked_mul`, `VideoProcessor::new`의 `CustomImage` 조기 거부, `session.rs` 폴더 `fsync` 경고 처리 및 `SystemTime` 직렬화 방어, `record.rs` 역방향 블록 길이 검증.
+
+### 2단계: M7 완료 (배포 체계 완성)
+1. macOS Developer ID 서명·공증 DMG + Sparkle 2.9.4 통합.
+2. Windows 10 1903 VM 및 실제 Linux 데스크톱(Wayland, `with_app_id`/`with_icon` 포함) 검증.
+3. 릴리스 워크플로에 SBOM·`manifests/native.toml` 첨부, 정식 릴리스 경로 정비, 모델 미러 구축.
+
+### 3단계: M8 품질·기능·문서 완성 (2.0.0 Stable)
+1. 영상 감지 위험 2건(`M0_M5_REVIEW` #7, #10) 개선 및 1.12.1 대비 품질·속도 벤치마크.
+2. `CustomImage` 영상/앱 통합, CLI 옵션(`--method`, `--mosaic-strength`, `--sensitivity`, `--remove-audio`) 및 플래그 검증 추가, EXIF fuzz 타깃 추가.
+3. `app.rs`/`editor.rs` 모듈 분할, i18n 용어 통일·미사용 키 정리·`ja.ftl` 검수, `manifests/rust.toml` 및 `README`/`CHANGELOG`/설계 문서 일괄 현행화.
