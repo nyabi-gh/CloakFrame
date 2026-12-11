@@ -500,11 +500,11 @@ impl SourceFrames {
     }
 
     /// How many constant-rate frames the output has: those whose middle falls before the last
-    /// source frame stops showing.
+    /// source frame stops showing, with at least one for a single frame that has not ended.
     pub fn output_frames(&self, spec: &TimelineSpec) -> u64 {
         let end = Seconds::of_ticks(self.end, self.time_base);
         if spec.frame_middle(0) >= end {
-            return 0;
+            return u64::from(self.pts.len() == 1 && end > spec.start);
         }
         // frame_middle(n) < end  <=>  n < (end - start) * rate - 1/2
         let rate = spec.rate;
@@ -563,6 +563,10 @@ impl SourceFrames {
                 (most, candidates[lowest])
             }
         };
+        // A lone frame shorter than the first slot cannot establish a playback rate.
+        if every == 1 && most == every && self.first_slot_from(self.end, start, lowest) == Some(0) {
+            return nominal.filter(|&rate| rate <= fastest).unwrap_or(lowest);
+        }
         let Some(twin) = integer_twin(lowest) else {
             return lowest;
         };
@@ -616,6 +620,9 @@ impl SourceFrames {
     /// arithmetic would overflow.
     fn frames_shown(&self, start: Seconds, rate: Rational, stop_at_missing: bool) -> Option<usize> {
         let slots = self.first_slot_from(self.end, start, rate)?.max(0);
+        if slots == 0 && self.pts.len() == 1 && self.end() > start {
+            return Some(1);
+        }
         let mut shown = 0;
         // Output frames before the first source frame starts show it as well.
         let mut from = 0;
@@ -910,6 +917,23 @@ mod tests {
             ticks,
         );
         assert_eq!(frames.output_frames(&late), 0);
+    }
+
+    #[test]
+    fn a_single_frame_without_duration_is_shown_at_the_nominal_or_lowest_rate() {
+        let ticks = tb(1000);
+        let frames = SourceFrames::new(ticks, vec![0], None).unwrap();
+        let rate = rational(30, 1);
+        let s = at(rate, Seconds::ZERO, ticks);
+        assert_eq!(frames.output_frames(&s), 1);
+        assert_eq!(frames.shown_at(&s, 0), 0);
+        assert_eq!(every_shown(&frames, &s), [0]);
+        assert_eq!(frames.constant_rate(Seconds::ZERO, Some(rate), None), rate);
+        assert_eq!(
+            frames.constant_rate(Seconds::ZERO, None, None),
+            rational(24000, 1001)
+        );
+        assert_eq!(frames.output_frames(&at(rate, frames.end(), ticks)), 0);
     }
 
     #[test]

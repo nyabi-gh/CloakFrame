@@ -12,7 +12,7 @@ use std::io::Write;
 
 use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::identity::identity;
-use cloakframe_engine::publish::TempOutput;
+use cloakframe_engine::publish::{PublishError, TempOutput};
 use cloakframe_engine::scan::{ScanRequest, scan};
 use common::{permit, required_env};
 
@@ -45,13 +45,13 @@ fn photos_on_fat32_are_scanned_and_published() {
     let destination = root.join("out").join("IMG_0001.JPG");
     let mut out = TempOutput::create(&destination).unwrap();
     out.file().write_all(b"masked").unwrap();
-    out.publish(&permit()).unwrap();
+    out.publish(&permit(), &CancelToken::new()).unwrap();
     let mut again = TempOutput::create(&destination).unwrap();
     again.file().write_all(b"other").unwrap();
-    assert_eq!(
-        again.publish(&permit()).unwrap_err().kind(),
-        std::io::ErrorKind::AlreadyExists
-    );
+    assert!(matches!(
+        again.publish(&permit(), &CancelToken::new()),
+        Err(PublishError::Io(e)) if e.kind() == std::io::ErrorKind::AlreadyExists
+    ));
     assert_eq!(std::fs::read(&destination).unwrap(), b"masked");
     std::fs::remove_dir_all(root).unwrap();
 }

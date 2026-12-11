@@ -6,13 +6,14 @@ mod common;
 use std::io::Write;
 use std::path::Path;
 
+use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::publish::TempOutput;
 use common::permit;
 
 fn publish(destination: &Path) {
     let mut out = TempOutput::create(destination).unwrap();
     out.file().write_all(b"pixels").unwrap();
-    out.publish(&permit()).unwrap();
+    out.publish(&permit(), &CancelToken::new()).unwrap();
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {

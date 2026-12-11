@@ -285,7 +285,7 @@ fn review_edits_leave_excluded_detections_and_mask_added_areas() {
 
     let edits = PhotoEdits {
         excluded: vec![0],
-        added: vec![Rect::new(60.0, 20.0, 10.0, 10.0).unwrap()],
+        added: vec![Rect::new(60.0, 20.0, 25.0, 10.0).unwrap()],
     };
     let report = run(
         vec![reviewed(
@@ -307,6 +307,54 @@ fn review_edits_leave_excluded_detections_and_mask_added_areas() {
     assert_eq!(*out.get_pixel(10, 10), BACKGROUND, "excluded");
     assert_eq!(*out.get_pixel(36, 10), BLACK, "kept");
     assert_eq!(*out.get_pixel(65, 25), BLACK, "added");
+    assert_eq!(*out.get_pixel(79, 25), BLACK, "clipped at the right edge");
+}
+
+#[test]
+fn an_outside_manual_area_fails_anonymization() {
+    let dir = Dir::new();
+    let input = dir.input("photo.png", &png(80, 40));
+    let destination = dir.out("photo.png");
+    let report = run(
+        vec![fresh(0, &input, destination.clone())],
+        ReviewMode::Required,
+        processor(MetadataPolicy::Strip),
+        Scripted::default(),
+    );
+    let analysis = &report.items[0].analysis;
+    let edits = PhotoEdits {
+        added: vec![Rect::new(80.0, 10.0, 10.0, 10.0).unwrap()],
+        ..PhotoEdits::default()
+    };
+    let resume = |decision| {
+        run(
+            vec![reviewed(
+                &input,
+                destination.clone(),
+                decision,
+                analysis.clone(),
+                edits.clone(),
+            )],
+            ReviewMode::Required,
+            processor(MetadataPolicy::Strip),
+            Scripted::default(),
+        )
+    };
+
+    let failed = resume(Decision::Approve);
+    let item = &failed.items[0];
+    assert_eq!(item.state, ItemState::Failed);
+    assert_eq!(
+        item.failure_reason(),
+        Some("manual area 0 is outside the image")
+    );
+    assert!(dir.outputs().is_empty());
+
+    let exported = resume(Decision::ExportWithoutAnonymization);
+    assert_eq!(
+        exported.items[0].state,
+        ItemState::Published(PublishBasis::ExportedWithoutAnonymization)
+    );
 }
 
 fn exif_of(bytes: &[u8]) -> Option<exif::Exif> {

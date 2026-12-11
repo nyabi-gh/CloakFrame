@@ -974,21 +974,6 @@ fn custom_image<S: Sample>(area: &mut Effect<S>, overlay: &Overlay, roll: Option
 
 /// The overlay as straight RGBA in 0..=255 for each pixel of a `tw` x `th` target.
 fn overlay_pixels(overlay: &Overlay, tw: usize, th: usize, roll: Option<f32>) -> Vec<[f32; 4]> {
-    let premultiplied: Vec<[f32; 4]> = overlay
-        .rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| {
-            let a = f32::from(p[3]);
-            [
-                f32::from(p[0]) * a / 255.0,
-                f32::from(p[1]) * a / 255.0,
-                f32::from(p[2]) * a / 255.0,
-                a,
-            ]
-        })
-        .collect();
     let roll = roll.filter(|r| r.abs() > 0.001);
     let (cos, sin) = roll.map_or((1.0, 0.0), |r| (r.cos().abs(), r.sin().abs()));
     let overscan = if roll.is_some() { 2 } else { 0 };
@@ -1007,9 +992,20 @@ fn overlay_pixels(overlay: &Overlay, tw: usize, th: usize, roll: Option<f32>) ->
         ch = ((ow as f64 / canvas_aspect).round() as usize).clamp(1, oh);
         cy = (oh - ch) / 2;
     }
-    let crop: Vec<[f32; 4]> = (cy..cy + ch)
-        .flat_map(|y| premultiplied[y * ow + cx..y * ow + cx + cw].iter().copied())
-        .collect();
+    let pixels = overlay.rgba.as_chunks::<4>().0;
+    let mut crop = Vec::with_capacity(cw * ch);
+    for y in cy..cy + ch {
+        let start = y * ow + cx;
+        crop.extend(pixels[start..start + cw].iter().map(|p| {
+            let a = f32::from(p[3]);
+            [
+                f32::from(p[0]) * a / 255.0,
+                f32::from(p[1]) * a / 255.0,
+                f32::from(p[2]) * a / 255.0,
+                a,
+            ]
+        }));
+    }
     let canvas = resample(&crop, cw, ch, canvas_w, canvas_h);
 
     let mut out = match roll {

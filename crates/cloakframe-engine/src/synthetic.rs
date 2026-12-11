@@ -16,7 +16,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::detect::{DetectError, Detector, Found, Rgb8Image};
 use crate::identity::{SourceStamp, content_digest};
-use crate::publish::TempOutput;
+use crate::publish::{PublishError, TempOutput};
 use crate::run::{
     Analysis, FailureKind, Fingerprint, ItemContext, ItemProcessor, RenderRequest, StepError,
 };
@@ -160,18 +160,19 @@ impl ItemProcessor for SyntheticProcessor {
                 "the source changed while it was processed",
             ));
         }
-        match out.publish(permit) {
+        match out.publish(permit, ctx.cancel) {
             Ok(published) => {
                 for w in &published.warnings {
                     ctx.notes.add(w.note());
                 }
                 Ok(())
             }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(failed(
+            Err(PublishError::Cancelled) => Err(StepError::Cancelled),
+            Err(PublishError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists => Err(failed(
                 FailureKind::NameTaken,
                 "the output name was taken during the run",
             )),
-            Err(e) => Err(write_failed(e)),
+            Err(PublishError::Io(e)) => Err(write_failed(e)),
         }
     }
 

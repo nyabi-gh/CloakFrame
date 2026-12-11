@@ -1,4 +1,5 @@
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io;
@@ -7,6 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use cloakframe_core::item::PublishPermit;
 
+use crate::cancel::CancelToken;
 use crate::run::Note;
 
 pub const TEMP_PREFIX: &str = ".cloakframe-tmp-";
@@ -59,21 +61,31 @@ impl TempOutput {
 
     /// Flushes the file to disk and moves it to the destination. Taking the permit means no
     /// output becomes visible for an item that was not cleared for publishing (P-1). Fails with
-    /// `io::ErrorKind::AlreadyExists` if anything has appeared under that name. Once the output
+    /// `io::ErrorKind::AlreadyExists` if anything has appeared under that name. Cancellation
+    /// during the file flush prevents the output from becoming visible. Once the output
     /// is visible under its final name it is published; what fails after that is returned as a
     /// warning, not an error.
-    pub fn publish(self, permit: &PublishPermit) -> io::Result<Published> {
-        self.publish_with(permit, sync_folder)
+    pub fn publish(
+        self,
+        permit: &PublishPermit,
+        cancel: &CancelToken,
+    ) -> Result<Published, PublishError> {
+        self.publish_with(permit, cancel, File::sync_all, sync_folder)
     }
 
     fn publish_with(
         mut self,
         _permit: &PublishPermit,
+        cancel: &CancelToken,
+        sync_file: impl FnOnce(&File) -> io::Result<()>,
         sync_folder: impl FnOnce(&Path) -> io::Result<()>,
-    ) -> io::Result<Published> {
+    ) -> Result<Published, PublishError> {
         self.file.take();
         // Reopened so that data written through `temp_path` by another process is flushed too.
-        File::options().write(true).open(&self.temp)?.sync_all()?;
+        sync_file(&File::options().write(true).open(&self.temp)?)?;
+        if cancel.is_cancelled() {
+            return Err(PublishError::Cancelled);
+        }
         let mut warnings = Vec::new();
         if let Some(left) = rename_no_replace(&self.temp, &self.destination)? {
             warnings.push(AfterPublish::TempNameLeft(left));
@@ -88,6 +100,36 @@ impl TempOutput {
             path: self.destination.clone(),
             warnings,
         })
+    }
+}
+
+#[derive(Debug)]
+pub enum PublishError {
+    Cancelled,
+    Io(io::Error),
+}
+
+impl fmt::Display for PublishError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("cancelled"),
+            Self::Io(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for PublishError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Cancelled => None,
+            Self::Io(e) => Some(e),
+        }
+    }
+}
+
+impl From<io::Error> for PublishError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
     }
 }
 
@@ -286,7 +328,10 @@ mod tests {
         assert!(during[0].starts_with(TEMP_PREFIX) && during[0].ends_with(".png"));
         assert!(!destination.exists());
 
-        assert_eq!(out.publish(&permit()).unwrap().path, destination);
+        assert_eq!(
+            out.publish(&permit(), &CancelToken::new()).unwrap().path,
+            destination
+        );
         assert_eq!(names(&dir.path().join("nested")), ["result.png"]);
         assert_eq!(fs::read(&destination).unwrap(), b"pixels");
     }
@@ -297,10 +342,10 @@ mod tests {
         let destination = dir.write("result.png");
         let mut out = TempOutput::create(&destination).unwrap();
         out.file().write_all(b"new").unwrap();
-        assert_eq!(
-            out.publish(&permit()).unwrap_err().kind(),
-            io::ErrorKind::AlreadyExists
-        );
+        assert!(matches!(
+            out.publish(&permit(), &CancelToken::new()),
+            Err(PublishError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists
+        ));
         assert_eq!(fs::read(&destination).unwrap(), b"x");
         assert_eq!(names(dir.path()), ["result.png"]);
     }
@@ -310,7 +355,7 @@ mod tests {
         let dir = TestDir::new();
         let destination = dir.path().join("result.png");
         let barrier = std::sync::Barrier::new(2);
-        let results: Vec<io::Result<Published>> = std::thread::scope(|s| {
+        let results: Vec<_> = std::thread::scope(|s| {
             let writers: Vec<_> = [b"first".as_slice(), b"second".as_slice()]
                 .into_iter()
                 .map(|bytes| {
@@ -319,7 +364,7 @@ mod tests {
                         let mut out = TempOutput::create(destination).unwrap();
                         out.file().write_all(bytes).unwrap();
                         barrier.wait();
-                        out.publish(&permit())
+                        out.publish(&permit(), &CancelToken::new())
                     })
                 })
                 .collect();
@@ -347,8 +392,30 @@ mod tests {
         let destination = dir.path().join("clip.mp4");
         let out = TempOutput::create(&destination).unwrap();
         fs::write(out.temp_path(), b"encoded").unwrap();
-        out.publish(&permit()).unwrap();
+        out.publish(&permit(), &CancelToken::new()).unwrap();
         assert_eq!(fs::read(&destination).unwrap(), b"encoded");
+    }
+
+    #[test]
+    fn cancellation_during_file_sync_leaves_no_output() {
+        let dir = TestDir::new();
+        let destination = dir.path().join("result.png");
+        let mut out = TempOutput::create(&destination).unwrap();
+        out.file().write_all(b"masked").unwrap();
+        let temp = out.temp_path().to_owned();
+        let cancel = CancelToken::new();
+        let result = out.publish_with(
+            &permit(),
+            &cancel,
+            |file| {
+                cancel.cancel();
+                file.sync_all()
+            },
+            sync_folder,
+        );
+        assert!(matches!(result, Err(PublishError::Cancelled)));
+        assert!(!destination.exists());
+        assert!(!temp.exists());
     }
 
     #[test]
@@ -401,7 +468,7 @@ mod tests {
         let mut out = TempOutput::create(&destination).unwrap();
         out.file().write_all(b"masked").unwrap();
         let published = out
-            .publish_with(&permit(), |_| {
+            .publish_with(&permit(), &CancelToken::new(), File::sync_all, |_| {
                 Err(io::Error::other("folder sync not supported"))
             })
             .unwrap();
@@ -425,7 +492,10 @@ mod tests {
         assert!(destination.as_os_str().len() > 300);
         let mut out = TempOutput::create(&destination).unwrap();
         out.file().write_all(b"masked").unwrap();
-        assert_eq!(out.publish(&permit()).unwrap().path, destination);
+        assert_eq!(
+            out.publish(&permit(), &CancelToken::new()).unwrap().path,
+            destination
+        );
         assert_eq!(names(&deep), ["photo.jpg"]);
         assert_eq!(fs::read(&destination).unwrap(), b"masked");
     }

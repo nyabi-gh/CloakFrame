@@ -10,7 +10,7 @@ use cloakframe_core::coverage::{CoverageEvidence, Problem};
 use cloakframe_core::detection::{DetectionKind, Thresholds};
 use cloakframe_core::item::{PublishBasis, PublishPermit};
 use cloakframe_core::mask::{MaskError, MaskStyle, Method, Overlay};
-use cloakframe_core::review::Digest;
+use cloakframe_core::review::{Digest, EditError};
 use sha2::{Digest as _, Sha256};
 
 use super::budget::{BudgetError, MemoryBudget};
@@ -23,7 +23,7 @@ use super::metadata::MetadataPolicy;
 use crate::detect::models::DetectionModels;
 use crate::detect::{Found, Rgb8Image, tiles};
 use crate::identity::{SourceStamp, content_digest};
-use crate::publish::TempOutput;
+use crate::publish::{PublishError, TempOutput};
 use crate::run::{
     Analysis, Classify, FailureKind, Fingerprint, ItemContext, ItemProcessor, Note, RenderRequest,
     StepError,
@@ -134,6 +134,12 @@ impl Classify for PhotoError {
             Self::NameTaken => FailureKind::NameTaken,
             Self::UnreadableOutput(_) => FailureKind::Encode,
         }
+    }
+}
+
+impl Classify for EditError {
+    fn kind(&self) -> FailureKind {
+        FailureKind::Other
     }
 }
 
@@ -340,9 +346,15 @@ impl ItemProcessor for PhotoProcessor {
             ColorOutcome::Untagged | ColorOutcome::Kept(_) => {}
         }
 
+        let image = &mut prepared.decoded.image;
         let regions = if request.basis == PublishBasis::ExportedWithoutAnonymization {
             Vec::new()
         } else {
+            request
+                .edits
+                .photo
+                .check_bounds((image.width(), image.height()))
+                .map_err(failed)?;
             if request.analysis.detections.is_empty() {
                 ctx.notes.add(Note::NothingDetected);
             }
@@ -355,7 +367,6 @@ impl ItemProcessor for PhotoProcessor {
             .map(|o| color::overlay_for(o, prepared.color))
             .transpose()
             .map_err(failed)?;
-        let image = &mut prepared.decoded.image;
         mask::apply(image, &regions, &self.settings.style, overlay.as_deref()).map_err(failed)?;
         checkpoint(ctx)?;
         let bytes = encode::encode(
@@ -386,17 +397,18 @@ impl ItemProcessor for PhotoProcessor {
         if SourceStamp::of(ctx.input).ok() != Some(rendered.source) {
             return Err(failed(PhotoError::ChangedWhileProcessing));
         }
-        match rendered.output.publish(permit) {
+        match rendered.output.publish(permit, ctx.cancel) {
             Ok(published) => {
                 for w in &published.warnings {
                     ctx.notes.add(w.note());
                 }
                 Ok(())
             }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            Err(PublishError::Cancelled) => Err(StepError::Cancelled),
+            Err(PublishError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists => {
                 Err(failed(PhotoError::NameTaken))
             }
-            Err(e) => Err(StepError::failed(FailureKind::Output, e)),
+            Err(PublishError::Io(e)) => Err(StepError::failed(FailureKind::Output, e)),
         }
     }
 

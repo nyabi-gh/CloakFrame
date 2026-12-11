@@ -115,6 +115,7 @@ pub enum EditError {
     NoSuchDetection(usize),
     /// An added area with no width or height, which would mask nothing.
     EmptyArea(usize),
+    AreaOutside(usize),
     NoSuchTrack(TrackId),
     ManualTrack {
         track: usize,
@@ -129,6 +130,7 @@ impl fmt::Display for EditError {
         match self {
             Self::NoSuchDetection(i) => write!(f, "the item has no detection #{i}"),
             Self::EmptyArea(i) => write!(f, "added area #{i} is empty"),
+            Self::AreaOutside(i) => write!(f, "manual area {i} is outside the image"),
             Self::NoSuchTrack(id) => write!(f, "the item has no track {id}"),
             Self::ManualTrack { track, error } => write!(f, "added track #{track}: {error}"),
             Self::WrongMedia => f.write_str(
@@ -359,6 +361,22 @@ impl PhotoEdits {
         if let Some(i) = self.added.iter().position(|r| r.area() <= 0.0) {
             return Err(EditError::EmptyArea(i));
         }
+        if let Some(i) = self
+            .added
+            .iter()
+            .position(|r| r.right() <= 0.0 || r.bottom() <= 0.0)
+        {
+            return Err(EditError::AreaOutside(i));
+        }
+        Ok(())
+    }
+
+    pub fn check_bounds(&self, (width, height): (u32, u32)) -> Result<(), EditError> {
+        if let Some(i) = self.added.iter().position(|r| {
+            r.right() <= 0.0 || r.bottom() <= 0.0 || r.x() >= width as f32 || r.y() >= height as f32
+        }) {
+            return Err(EditError::AreaOutside(i));
+        }
         Ok(())
     }
 
@@ -521,5 +539,26 @@ mod tests {
             added: vec![rect(0.0), Rect::new(5.0, 5.0, 0.0, 8.0).unwrap()],
         };
         assert_eq!(empty.check(0), Err(EditError::EmptyArea(1)));
+    }
+
+    #[test]
+    fn manual_photo_areas_must_overlap_the_image() {
+        let edits = |x, y| PhotoEdits {
+            added: vec![rect(0.0), Rect::new(x, y, 10.0, 10.0).unwrap()],
+            ..PhotoEdits::default()
+        };
+        let outside = Err(EditError::AreaOutside(1));
+        for (x, y) in [(-10.0, 5.0), (5.0, -10.0)] {
+            assert_eq!(edits(x, y).check(0), outside);
+            assert_eq!(edits(x, y).check_bounds((100, 80)), outside);
+        }
+        for (x, y) in [(100.0, 5.0), (5.0, 80.0)] {
+            assert_eq!(edits(x, y).check(0), Ok(()));
+            assert_eq!(edits(x, y).check_bounds((100, 80)), outside);
+        }
+        for (x, y) in [(-5.0, 5.0), (5.0, -5.0), (95.0, 5.0), (5.0, 75.0)] {
+            assert_eq!(edits(x, y).check(0), Ok(()));
+            assert_eq!(edits(x, y).check_bounds((100, 80)), Ok(()));
+        }
     }
 }

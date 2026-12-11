@@ -239,9 +239,9 @@ impl OrtRuntime {
                     .with_compute_units(ep::coreml::ComputeUnits::All);
                 if let Some(dir) = cache {
                     let dir = coreml_build_dir(dir).join(coreml_cache_name(&model_sha256));
-                    std::fs::create_dir_all(&dir)
-                        .map_err(|e| ort::Error::new(format!("{}: {e}", dir.display())))?;
-                    coreml = coreml.with_model_cache_dir(dir.display());
+                    if let Some(dir) = prepare_cache_dir(&dir) {
+                        coreml = coreml.with_model_cache_dir(dir.display());
+                    }
                 }
                 coreml.build()
             }
@@ -267,6 +267,11 @@ impl OrtRuntime {
         option(builder.with_execution_providers([provider.error_on_failure()]))?
             .commit_from_memory(model)
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn prepare_cache_dir(dir: &Path) -> Option<&Path> {
+    std::fs::create_dir_all(dir).is_ok().then_some(dir)
 }
 
 /// The free dimensions fixed in the CoreML sessions of the model with this SHA-256. Only there: on
@@ -319,5 +324,22 @@ fn remove(path: &Path) -> std::io::Result<()> {
         std::fs::remove_dir_all(path)
     } else {
         std::fs::remove_file(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestDir;
+
+    #[test]
+    fn a_cache_directory_is_only_used_if_it_can_be_created() {
+        let root = TestDir::new();
+        let creatable = root.path().join("cache/model");
+        assert_eq!(prepare_cache_dir(&creatable), Some(creatable.as_path()));
+        assert!(creatable.is_dir());
+
+        let occupied = root.write("file");
+        assert_eq!(prepare_cache_dir(&occupied), None);
     }
 }

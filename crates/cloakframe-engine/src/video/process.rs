@@ -36,7 +36,7 @@ use crate::media::encode::{
 use crate::media::source::{self, Source};
 use crate::media::verify::{self, Expected, VerifyError};
 use crate::photo::mask::{self, ApplyError};
-use crate::publish::TempOutput;
+use crate::publish::{PublishError, TempOutput};
 use crate::run::{
     Analysis, Classify, FailureKind, Fingerprint, ItemContext, ItemProcessor, Note, Notes,
     RenderRequest, StepError,
@@ -949,7 +949,7 @@ impl ItemProcessor for VideoProcessor {
         permit: &PublishPermit,
     ) -> Result<(), StepError> {
         unchanged(ctx, rendered.source)?;
-        match rendered.output.publish(permit) {
+        match rendered.output.publish(permit, ctx.cancel) {
             Ok(published) => {
                 for w in &published.warnings {
                     ctx.notes.add(w.note());
@@ -962,10 +962,11 @@ impl ItemProcessor for VideoProcessor {
                 }
                 Ok(())
             }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            Err(PublishError::Cancelled) => Err(StepError::Cancelled),
+            Err(PublishError::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists => {
                 Err(failed(VideoError::NameTaken))
             }
-            Err(e) => Err(StepError::failed(FailureKind::Output, e)),
+            Err(PublishError::Io(e)) => Err(StepError::failed(FailureKind::Output, e)),
         }
     }
 

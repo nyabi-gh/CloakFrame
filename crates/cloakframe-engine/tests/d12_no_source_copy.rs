@@ -5,6 +5,7 @@ mod common;
 
 use std::io::Write;
 
+use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::publish::{TEMP_PREFIX, TempOutput};
 use common::permit;
 
@@ -38,7 +39,7 @@ fn the_system_temp_folder_stays_untouched() {
     assert_eq!(during.len(), 1);
     assert!(during[0].starts_with(TEMP_PREFIX));
 
-    out.publish(&permit()).unwrap();
+    out.publish(&permit(), &CancelToken::new()).unwrap();
 
     assert_eq!(std::fs::read_dir(&private_temp).unwrap().count(), 0);
     let after: Vec<String> = std::fs::read_dir(&out_dir)

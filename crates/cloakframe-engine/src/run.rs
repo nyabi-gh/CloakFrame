@@ -475,7 +475,9 @@ impl<P: ItemProcessor> Runner<P> {
         let result = process_ordered(
             self.job.items.len(),
             self.job.workers,
-            self.job.workers.max(1) * 2,
+            // ItemOutcome holds no pixels; the worker count still bounds concurrency, and
+            // fast photos can finish while an earlier video is still running.
+            self.job.items.len(),
             &self.cancel,
             |i| Ok::<_, std::convert::Infallible>(self.process(&self.job.items[i])),
             |i, outcome| {
@@ -707,6 +709,7 @@ mod tests {
     #[derive(Default)]
     struct Scripted {
         published: Mutex<Vec<(ItemId, PublishBasis)>>,
+        release_first: Option<Mutex<mpsc::Receiver<()>>>,
     }
 
     fn name<'a>(ctx: &'a ItemContext<'a>) -> &'a str {
@@ -718,6 +721,11 @@ mod tests {
         type Rendered = PublishBasis;
 
         fn analyze(&self, ctx: &ItemContext<'_>) -> Result<(Analysis, ()), StepError> {
+            if ctx.item == ItemId(0)
+                && let Some(release) = &self.release_first
+            {
+                release.lock().unwrap().recv().unwrap();
+            }
             ctx.detector
                 .detect(
                     Rgb8Image {
@@ -896,6 +904,42 @@ mod tests {
                 ItemState::Verified(PublishBasis::AutomaticUnreviewed),
                 ItemState::Published(PublishBasis::AutomaticUnreviewed),
             ]
+        );
+    }
+
+    #[test]
+    fn later_items_finish_while_the_first_item_is_blocked() {
+        let (release, blocked) = mpsc::channel();
+        let processor = Arc::new(Scripted {
+            release_first: Some(Mutex::new(blocked)),
+            ..Scripted::default()
+        });
+        let detector = DetectorHandle::spawn(Box::new(NoFaces)).unwrap();
+        let handle = start(job(&["ok"; 6], ReviewMode::Off, 2), processor, detector).unwrap();
+        let mut published = Vec::new();
+        while published.len() < 5 {
+            if let Event::ItemState {
+                item,
+                state: ItemState::Published(_),
+            } = handle
+                .events()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+            {
+                published.push(item);
+            }
+        }
+        assert_eq!(published, (1..=5).map(ItemId).collect::<Vec<_>>());
+        release.send(()).unwrap();
+        let report = handle.wait();
+        assert_eq!(report.completed(), 6);
+        assert_eq!(
+            report
+                .items
+                .iter()
+                .map(|outcome| outcome.item)
+                .collect::<Vec<_>>(),
+            (0..6).map(ItemId).collect::<Vec<_>>()
         );
     }
 
