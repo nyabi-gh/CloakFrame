@@ -1,0 +1,909 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use cloakframe_core::item::{ItemId, ItemState, PublishBasis};
+use cloakframe_engine::events::Progress;
+use cloakframe_engine::run::Note;
+use cloakframe_engine::scan::MediaKind;
+use cloakframe_engine::session::SessionId;
+use eframe::egui;
+use fluent_bundle::FluentValue;
+
+use crate::a11y;
+use crate::clock;
+use crate::i18n::Translator;
+use crate::progress::Left;
+use crate::run::{self, Board, Failure, Logged};
+use crate::shell;
+use crate::style::{self, Palette};
+use crate::summary;
+use crate::wording;
+
+use super::main_screen::result_title;
+use super::{AppState, Command, Quit};
+
+impl AppState {
+    pub(super) fn take_run_messages(&mut self) {
+        let (Some(running), Some(board)) = (&self.running, &mut self.board) else {
+            return;
+        };
+        while !board.is_over() {
+            match running.try_recv() {
+                Ok(message) => board.take(message),
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    board.take(run::Message::worker_disconnected());
+                }
+            }
+        }
+        if board.is_over() {
+            self.running = None;
+            self.sessions_read = false;
+        }
+    }
+
+    /// Waits until the run in progress has named its items, for tests that act on one.
+    pub fn wait_for_run_items(&mut self) {
+        let (Some(running), Some(board)) = (&self.running, &mut self.board) else {
+            return;
+        };
+        while board.items.is_empty() && !board.is_over() {
+            match running.wait() {
+                Some(message) => board.take(message),
+                None => board.take(run::Message::worker_disconnected()),
+            }
+        }
+    }
+
+    /// Waits for the run in progress to end, for tests.
+    pub fn wait_for_run(&mut self) {
+        let (Some(running), Some(board)) = (&self.running, &mut self.board) else {
+            return;
+        };
+        while !board.is_over() {
+            match running.wait() {
+                Some(message) => board.take(message),
+                None => board.take(run::Message::worker_disconnected()),
+            }
+        }
+        self.running = None;
+        self.sessions_read = false;
+    }
+
+    pub(super) fn show(&mut self, path: &Path, open: bool) {
+        let result = if open {
+            shell::open(path)
+        } else {
+            shell::reveal(path)
+        };
+        if let Err(e) = result {
+            let path = path.display().to_string();
+            self.notices.push(self.tr.with(
+                "shell-failed",
+                &[
+                    ("path", FluentValue::from(path)),
+                    ("error", FluentValue::from(e.to_string())),
+                ],
+            ));
+        }
+    }
+
+    /// The run's items as they are worked on, then what became of each (plan 6, M6 scope ③).
+    pub(super) fn run_view(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        self.open_thumbnails(&ctx);
+        let Self {
+            board: Some(board),
+            thumbnails,
+            tr,
+            ..
+        } = self
+        else {
+            return;
+        };
+        let mut act = run_summary(ui, board, tr);
+        let details = egui::Id::unique("run-details");
+        // The details' height as the last frame drew them, folded or not.
+        let details_height = details.with("height");
+        let reserve = ctx
+            .data(|d| d.get_temp::<f32>(details_height))
+            .unwrap_or(0.0);
+        let progress = board
+            .progress
+            .as_ref()
+            .map(|p| p.snapshot())
+            .unwrap_or_default();
+        let session = board.finished.as_ref().and_then(|f| f.session.clone());
+        egui::ScrollArea::vertical()
+            .id_salt("run-items")
+            .auto_shrink([false, false])
+            .max_height((ui.available_height() - reserve).max(ROW_HEIGHT))
+            .show(ui, |ui| {
+                a11y::list(ui, &tr.get("run-list"), |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (item, input) in &board.items {
+                        let row = RunRow::of(board, *item, input, &progress, session.is_some(), tr);
+                        let next = egui::Rect::from_min_size(
+                            ui.cursor().min,
+                            egui::vec2(ui.available_width(), ROW_HEIGHT),
+                        );
+                        let thumbnail = if ui.is_rect_visible(next) {
+                            let kind = MediaKind::of(input).unwrap_or(MediaKind::Image);
+                            thumbnails
+                                .as_mut()
+                                .and_then(|t| t.get(input, kind).flatten())
+                        } else {
+                            None
+                        };
+                        let chosen = ui.scope(|ui| {
+                            a11y::mark_item(ui, &row.described);
+                            run_row(ui, &row, thumbnail)
+                        });
+                        match chosen.inner {
+                            None => {}
+                            Some(RowAct::Cancel) => act = Act::CancelItem(*item),
+                            Some(RowAct::Show(path, open)) => act = Act::Show(path, open),
+                            Some(RowAct::Review) => {
+                                if let Some(session) = &session {
+                                    act = Act::Review(session.clone(), Some(*item));
+                                }
+                            }
+                        }
+                    }
+                });
+            });
+        let list_bottom = ui.min_rect().bottom();
+        run_details(ui, board, tr, details);
+        let needed = ui.min_rect().bottom() - list_bottom;
+        if (needed - reserve).abs() >= 0.5 {
+            ctx.data_mut(|d| d.insert_temp(details_height, needed));
+            ctx.request_discard("run details measured");
+        }
+        self.run_act(act, &ctx);
+    }
+
+    fn run_act(&mut self, act: Act, ctx: &egui::Context) {
+        match act {
+            Act::None => {}
+            Act::CancelRun => {
+                if let Some(running) = &self.running {
+                    running.cancel();
+                }
+            }
+            Act::CancelItem(item) => {
+                if let Some(board) = &mut self.board {
+                    board.cancel_item(item);
+                }
+            }
+            Act::NewRun => self.board = None,
+            Act::Models => self.command(Command::Models),
+            Act::Show(path, open) => self.show(&path, open),
+            Act::Review(id, item) => self.open_review(id, item, ctx),
+        }
+    }
+
+    /// The run's title with how far it is, or once it is over, when it ended and where it saved.
+    pub(super) fn run_heading(&mut self) -> (String, Option<String>) {
+        self.progress_line = None;
+        let tr = &self.tr;
+        let Some(board) = &mut self.board else {
+            return (tr.get("running"), None);
+        };
+        if board.is_over() {
+            let folder = board.output.file_name().map_or_else(
+                || board.output.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            let detail = board.ended.map(|at| {
+                tr.with(
+                    "run-ended",
+                    &[
+                        (
+                            "when",
+                            FluentValue::from(clock::when(at, SystemTime::now(), tr)),
+                        ),
+                        ("folder", FluentValue::from(folder)),
+                    ],
+                )
+            });
+            return (
+                tr.get(result_title(board, &self.sessions, self.review.as_ref())),
+                detail,
+            );
+        }
+        if board.progress.is_none() {
+            return (tr.get("running"), None);
+        }
+        let (fraction, left) = board.measure(Instant::now());
+        self.progress_line = Some(fraction);
+        let percent = FluentValue::from((fraction * 100.0).floor() as u64);
+        let detail = format!(
+            "{} · {}",
+            tr.with("progress-percent", &[("percent", percent)]),
+            time_left(tr, left)
+        );
+        (tr.get("running"), Some(detail))
+    }
+
+    fn run_action_buttons(&self) -> Vec<(String, ToolbarButton, Act)> {
+        let Some(board) = &self.board else {
+            return Vec::new();
+        };
+        let tr = &self.tr;
+        if board.is_over() {
+            match board.finished.as_ref().and_then(|f| f.session.clone()) {
+                Some(session) => vec![
+                    (tr.get("new-task"), ToolbarButton::Plain, Act::NewRun),
+                    (
+                        tr.get("review-all"),
+                        ToolbarButton::Primary,
+                        Act::Review(session, None),
+                    ),
+                ],
+                None => vec![(tr.get("new-task"), ToolbarButton::Primary, Act::NewRun)],
+            }
+        } else if self.quit == Quit::AfterRun {
+            vec![(tr.get("quit-waiting"), ToolbarButton::Text, Act::None)]
+        } else {
+            vec![(
+                tr.get("cancel-all"),
+                ToolbarButton::Outlined,
+                Act::CancelRun,
+            )]
+        }
+    }
+
+    pub(super) fn run_actions_width(&self, ui: &egui::Ui) -> f32 {
+        let buttons = self.run_action_buttons();
+        if buttons.is_empty() {
+            return 0.0;
+        }
+        let widths: Vec<f32> = buttons
+            .iter()
+            .map(|(text, kind, _)| match kind {
+                ToolbarButton::Text => style::text_width(ui, text),
+                kind => style::button_width(ui, text, *kind == ToolbarButton::Primary),
+            })
+            .collect();
+        let spacing = ui.spacing().item_spacing.x;
+        widths.iter().sum::<f32>() + spacing * (widths.len() - 1) as f32
+    }
+
+    /// Cancel All while the run works; New Task and Review once it is over.
+    pub(super) fn run_actions(&mut self, ui: &mut egui::Ui, bar: egui::Rect) {
+        let buttons = self.run_action_buttons();
+        if buttons.is_empty() {
+            return;
+        }
+        let width = self.run_actions_width(ui);
+        let right = bar.right() - 14.0;
+        let mut act = Act::None;
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_x_y_ranges(
+                    right - width..=right,
+                    bar.y_range(),
+                ))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                for (text, kind, chosen) in buttons {
+                    let clicked = match kind {
+                        ToolbarButton::Primary => style::primary(ui, &text, true).clicked(),
+                        ToolbarButton::Outlined => style::outlined(ui, text).clicked(),
+                        ToolbarButton::Plain => style::plain(ui, text).clicked(),
+                        ToolbarButton::Text => {
+                            ui.label(egui::RichText::new(text).color(Palette::of(ui).secondary));
+                            false
+                        }
+                    };
+                    if clicked {
+                        act = chosen;
+                    }
+                }
+            },
+        );
+        let ctx = ui.ctx().clone();
+        self.run_act(act, &ctx);
+    }
+}
+
+/// What a click asked for, done once drawing no longer borrows the state.
+enum Act {
+    None,
+    CancelRun,
+    CancelItem(ItemId),
+    NewRun,
+    Models,
+    /// Show in the file manager, or open with `true`.
+    Show(PathBuf, bool),
+    /// Open the session for review, at an item if given.
+    Review(SessionId, Option<ItemId>),
+}
+
+fn time_left(tr: &Translator, left: Option<Duration>) -> String {
+    match left.map(Left::of) {
+        None => tr.get("progress-left-estimating"),
+        Some(Left::UnderAMinute) => tr.get("progress-left-under-minute"),
+        Some(Left::Minutes(minutes)) => tr.with(
+            "progress-left-minutes",
+            &[("minutes", FluentValue::from(minutes))],
+        ),
+        Some(Left::Hours { hours, minutes }) => tr.with(
+            "progress-left-hours",
+            &[
+                ("hours", FluentValue::from(hours)),
+                ("minutes", FluentValue::from(minutes)),
+            ],
+        ),
+    }
+}
+
+/// One log line: time since the start, the item's name, and what happened.
+pub fn log_line(board: &Board, at: Duration, logged: &Logged, tr: &Translator) -> String {
+    let secs = at.as_secs();
+    let time = format!("{:02}:{:02}", secs / 60, secs % 60);
+    let (item, text) = match logged {
+        Logged::State(item, state) => (Some(*item), tr.get(state_id(*state))),
+        Logged::Note(note) => (None, wording::run_note(note, |item| board.name(item), tr)),
+        Logged::ItemNote(item, note) => (Some(*item), wording::note(note, tr)),
+        Logged::Failed(item, failure) => (Some(*item), wording::failure_with_detail(failure, tr)),
+    };
+    match item {
+        Some(item) => format!("{time}  {}  {text}", board.name(item)),
+        None => format!("{time}  {text}"),
+    }
+}
+
+/// The run's log, folded away under the list (plan 6).
+const ROW_HEIGHT: f32 = 52.0;
+/// The engine updates a run's progress without a message that would draw the window again.
+pub(super) const PROGRESS_REDRAW: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Copy, PartialEq)]
+enum ToolbarButton {
+    Primary,
+    Outlined,
+    Plain,
+    Text,
+}
+
+enum RowAct {
+    Cancel,
+    Review,
+    /// Show in the file manager, or open with `true`.
+    Show(PathBuf, bool),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Look {
+    Waiting,
+    Working,
+    NeedsReview,
+    Saved,
+    Failed,
+    Stopped,
+}
+
+struct RowButton {
+    label: String,
+    act: RowAct,
+    icon: bool,
+    plain: bool,
+}
+
+/// One item of the run as its row shows it.
+pub(super) struct RunRow {
+    id: u64,
+    name: String,
+    pub(super) state: String,
+    pub(super) look: Look,
+    pub(super) progress: Option<f32>,
+    /// A few words beside the state; `full` has everything, for the pointer and screen readers.
+    short: Option<String>,
+    full: Vec<String>,
+    described: String,
+    buttons: Vec<RowButton>,
+}
+
+impl RunRow {
+    pub(super) fn of(
+        board: &Board,
+        item: ItemId,
+        input: &Path,
+        progress: &BTreeMap<ItemId, Progress>,
+        has_session: bool,
+        tr: &Translator,
+    ) -> Self {
+        let state = board
+            .states
+            .get(&item)
+            .copied()
+            .unwrap_or(ItemState::Queued);
+        let cancelling = board.cancelling.contains(&item);
+        let outcome = board
+            .finished
+            .as_ref()
+            .and_then(|f| f.report.items.iter().find(|o| o.item == item));
+        let working = !state.is_terminal() && state != ItemState::NeedsReview && !board.is_over();
+        // The engine has no state for an item it is analyzing: it stays queued until analyzed.
+        let analyzing = state == ItemState::Queued
+            && working
+            && progress.get(&item).is_some_and(|p| p.done > 0);
+        let look = match state {
+            ItemState::Queued if !board.is_over() && !analyzing => Look::Waiting,
+            ItemState::NeedsReview => Look::NeedsReview,
+            ItemState::Published(_) => Look::Saved,
+            ItemState::Failed => Look::Failed,
+            ItemState::Cancelled => Look::Stopped,
+            _ if working => Look::Working,
+            _ => Look::Stopped,
+        };
+        let mut problems = Vec::new();
+        let mut full = Vec::new();
+        let mut short = None;
+        if let Some(o) = outcome {
+            if let Some(failure) = &o.failure {
+                short = Some(wording::failure(failure, tr));
+                full.push(wording::failure_with_detail(failure, tr));
+            }
+            if o.state == ItemState::NeedsReview {
+                let video = o.analysis.video.as_ref().map(|v| (v.frames, v.seconds));
+                problems = o
+                    .analysis
+                    .evidence
+                    .iter()
+                    .filter(|e| !e.is_resolved())
+                    .map(|e| summary::problem(e, video, tr))
+                    .collect();
+            }
+            let masked = matches!(o.state, ItemState::Published(b)
+                    if b != PublishBasis::ExportedWithoutAnonymization)
+            .then(|| wording::masked(&o.analysis, tr));
+            // The count says what these notes would.
+            let notes: Vec<String> = o
+                .notes
+                .iter()
+                .filter(|n| {
+                    masked.is_none() || !matches!(n, Note::Tracked { .. } | Note::NothingDetected)
+                })
+                .map(|n| wording::note(n, tr))
+                .collect();
+            if let Some(masked) = masked {
+                short = short.or_else(|| Some(masked.clone()));
+                full.push(masked);
+            }
+            short = short
+                .or_else(|| problems.first().cloned())
+                .or_else(|| notes.first().cloned());
+            full.extend(problems);
+            full.extend(notes);
+        }
+        let mut buttons = Vec::new();
+        if working && !cancelling {
+            buttons.push(RowButton {
+                label: tr.get("cancel-item"),
+                act: RowAct::Cancel,
+                icon: true,
+                plain: true,
+            });
+        }
+        if let Some(o) = outcome {
+            match o.state {
+                ItemState::Published(_) => {
+                    buttons.push(RowButton {
+                        label: tr.get("item-reveal"),
+                        act: RowAct::Show(o.destination.clone(), false),
+                        icon: false,
+                        plain: true,
+                    });
+                    buttons.push(RowButton {
+                        label: tr.get("item-open"),
+                        act: RowAct::Show(o.destination.clone(), true),
+                        icon: false,
+                        plain: true,
+                    });
+                }
+                ItemState::NeedsReview if has_session => buttons.push(RowButton {
+                    label: tr.get("item-review"),
+                    act: RowAct::Review,
+                    icon: false,
+                    plain: false,
+                }),
+                ItemState::Failed => buttons.push(RowButton {
+                    label: tr.get("item-reveal-source"),
+                    act: RowAct::Show(input.to_path_buf(), false),
+                    icon: false,
+                    plain: true,
+                }),
+                _ => {}
+            }
+        }
+        let name = board.name(item);
+        let state_text = tr.get(if cancelling {
+            "state-cancelling"
+        } else if analyzing {
+            "state-analyzing"
+        } else {
+            state_id(state)
+        });
+        let described = [name.as_str(), state_text.as_str()]
+            .into_iter()
+            .chain(full.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(&tr.get("list-separator"));
+        Self {
+            id: item.0,
+            name,
+            state: state_text,
+            described,
+            look,
+            progress: working
+                .then(|| progress.get(&item).filter(|p| p.total > 0))
+                .flatten()
+                .map(|p| p.done as f32 / p.total as f32),
+            short,
+            full,
+            buttons,
+        }
+    }
+}
+
+/// A row of the run: thumbnail, name, state, a few words or the progress, and its buttons.
+fn run_row(
+    ui: &mut egui::Ui,
+    row: &RunRow,
+    thumbnail: Option<&egui::TextureHandle>,
+) -> Option<RowAct> {
+    let p = *Palette::of(ui);
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::hover());
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("run-item", row.id)),
+        egui::Sense::hover(),
+    );
+    if row.progress.is_some() || ui.rect_contains_pointer(rect) {
+        ui.painter().rect_filled(rect, 0.0, p.empty);
+    }
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        egui::Stroke::new(1.0, p.faint_line),
+    );
+
+    let gap = 14.0;
+    let inner_width = (rect.width() - 48.0).max(200.0);
+    // Keep columns aligned between running and finished states, shrinking gracefully on narrow
+    // windows so the right-side action buttons never clip off-screen.
+    let (state_width, detail_width, buttons_width) = if inner_width >= 740.0 {
+        (160.0, 200.0, 200.0)
+    } else {
+        let scale = (inner_width / 740.0).clamp(0.55, 1.0);
+        (
+            (130.0 * scale).max(88.0),
+            (170.0 * scale).max(96.0),
+            (180.0 * scale).max(110.0),
+        )
+    };
+    let mut x = rect.left() + 24.0;
+    let mut column = |w: f32| {
+        let column = egui::Rect::from_x_y_ranges(x..=x + w, rect.y_range());
+        x += w + gap;
+        column
+    };
+    let thumb = column(48.0);
+    let name_width = (rect.right()
+        - 24.0
+        - (thumb.right() + gap)
+        - state_width
+        - detail_width
+        - buttons_width
+        - gap * 3.0)
+        .max(60.0);
+    let name = column(name_width);
+    let state = column(state_width);
+    let detail = column(detail_width);
+    let buttons_left = (detail.right() + gap).min(rect.right() - 24.0 - buttons_width);
+    let buttons = egui::Rect::from_x_y_ranges(buttons_left..=rect.right() - 24.0, rect.y_range());
+
+    let picture = egui::Rect::from_center_size(thumb.center(), egui::vec2(48.0, 36.0));
+    match thumbnail {
+        Some(texture) => {
+            egui::Image::new(texture)
+                .uv(style::cover(texture.size_vec2(), picture.size()))
+                .corner_radius(3)
+                .paint_at(ui, picture);
+        }
+        None => {
+            ui.painter().rect_filled(picture, 3, p.separator);
+        }
+    }
+    let font = if row.progress.is_some() {
+        style::medium(13.0)
+    } else {
+        egui::FontId::proportional(13.0)
+    };
+    paint_line(ui, &row.name, font, p.text, name);
+
+    let color = match row.look {
+        Look::Waiting | Look::Stopped => p.secondary,
+        Look::Working => p.text,
+        Look::NeedsReview => p.needs_review,
+        Look::Saved => p.saved,
+        Look::Failed => p.failed,
+    };
+    let mark = egui::Rect::from_center_size(
+        egui::pos2(state.left() + 3.5, state.center().y),
+        egui::vec2(7.0, 7.0),
+    );
+    if row.look == Look::Waiting || row.look == Look::Stopped {
+        ui.painter()
+            .circle_stroke(mark.center(), 2.75, egui::Stroke::new(1.5, color));
+    } else {
+        ui.painter().circle_filled(mark.center(), 3.5, color);
+    }
+    let words = if row.look == Look::Waiting {
+        p.secondary
+    } else {
+        p.text
+    };
+    paint_line(
+        ui,
+        &row.state,
+        egui::FontId::proportional(13.0),
+        words,
+        egui::Rect::from_x_y_ranges(state.left() + 14.0..=state.right(), state.y_range()),
+    );
+
+    if let Some(fraction) = row.progress {
+        let rail = egui::Rect::from_x_y_ranges(
+            detail.left()..=detail.right() - 38.0,
+            detail.center().y - 1.5..=detail.center().y + 1.5,
+        );
+        ui.painter().rect_filled(rail, 2, p.separator);
+        let done = egui::Rect::from_x_y_ranges(
+            rail.left()..=rail.left() + rail.width() * fraction.clamp(0.0, 1.0),
+            rail.y_range(),
+        );
+        ui.painter().rect_filled(done, 2, p.text);
+        ui.painter().text(
+            egui::pos2(detail.right(), detail.center().y),
+            egui::Align2::RIGHT_CENTER,
+            format!("{}%", (fraction * 100.0).floor()),
+            egui::FontId::proportional(12.0),
+            p.secondary,
+        );
+    } else if let Some(short) = &row.short {
+        paint_line(
+            ui,
+            short,
+            egui::FontId::proportional(13.0),
+            p.secondary,
+            detail,
+        );
+    }
+
+    let mut chosen = None;
+    let spacing = 4.0;
+    let widths: Vec<f32> = row
+        .buttons
+        .iter()
+        .map(|b| {
+            if b.icon {
+                style::SMALL_BUTTON_HEIGHT
+            } else {
+                style::small_width(ui, &b.label)
+            }
+        })
+        .collect();
+    let total = widths.iter().sum::<f32>() + spacing * widths.len().saturating_sub(1) as f32;
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(egui::Rect::from_x_y_ranges(
+                (buttons.right() - total).max(buttons.left())..=buttons.right(),
+                rect.y_range(),
+            ))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = spacing;
+            for (i, button) in row.buttons.iter().enumerate() {
+                let response = ui.push_id(i, |ui| {
+                    if button.icon {
+                        style::icon_button(ui, &button.label, style::icon::close)
+                    } else {
+                        style::small(ui, &button.label, button.plain)
+                    }
+                });
+                if response.inner.clicked() {
+                    chosen = Some(i);
+                }
+            }
+        },
+    );
+    let name_overflow = style::text_width(ui, &row.name) > name.width();
+    if !row.full.is_empty() || name_overflow {
+        let mut tip = Vec::new();
+        if name_overflow {
+            tip.push(row.name.clone());
+        }
+        tip.extend(row.full.iter().cloned());
+        response.on_hover_text(tip.join("\n"));
+    }
+    chosen.map(|i| match &row.buttons[i].act {
+        RowAct::Cancel => RowAct::Cancel,
+        RowAct::Review => RowAct::Review,
+        RowAct::Show(path, open) => RowAct::Show(path.clone(), *open),
+    })
+}
+
+/// What the run came to in a sentence, the notes on it, or why it could not start.
+fn run_summary(ui: &mut egui::Ui, board: &Board, tr: &Translator) -> Act {
+    let notes: Vec<String> = board
+        .notes
+        .iter()
+        .chain(board.finished.iter().flat_map(|f| f.problems.iter()))
+        .map(|note| wording::run_note(note, |item| board.name(item), tr))
+        .collect();
+    if !board.is_over() && notes.is_empty() {
+        return Act::None;
+    }
+    let p = *Palette::of(ui);
+    let mut act = Act::None;
+    let shown = egui::Frame::NONE
+        .inner_margin(egui::Margin {
+            left: 24,
+            right: 24,
+            top: 22,
+            bottom: 18,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let headline = match (&board.finished, &board.failure) {
+                (Some(finished), _) => Some(summary::sentence(
+                    &summary::summarize(finished.report.items.iter().map(|o| summary::Item {
+                        state: o.state,
+                        evidence: &o.analysis.evidence,
+                        video: o.analysis.video.as_ref().map(|v| (v.frames, v.seconds)),
+                    })),
+                    tr,
+                )),
+                (None, Some(failure)) => Some(run_failure(failure, tr)),
+                (None, None) => None,
+            };
+            if let Some(headline) = headline {
+                ui.label(
+                    egui::RichText::new(headline)
+                        .font(style::medium(17.0))
+                        .color(p.text),
+                );
+            }
+            if board.finished.as_ref().is_some_and(|f| f.session.is_some()) {
+                ui.label(egui::RichText::new(tr.get("run-session-kept")).color(p.secondary));
+            }
+            for note in &notes {
+                ui.label(egui::RichText::new(note).color(p.secondary));
+            }
+            if matches!(board.failure, Some(Failure::MissingModel(_)))
+                && style::outlined(ui, tr.get("models-open")).clicked()
+            {
+                act = Act::Models;
+            }
+        });
+    let rect = shown.response.rect;
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        egui::Stroke::new(1.0, p.separator),
+    );
+    act
+}
+
+fn run_failure(failure: &Failure, tr: &Translator) -> String {
+    match failure {
+        Failure::NoRuntime => tr.get("start-needs-runtime"),
+        Failure::MissingModel(name) => {
+            tr.with("model-missing", &[("name", FluentValue::from(*name))])
+        }
+        Failure::NoDataFolder => tr.get("run-failed-no-data-folder"),
+        Failure::Other(e) => tr.with("run-failed", &[("error", FluentValue::from(e.as_str()))]),
+    }
+}
+
+/// The run's log, folded under its list.
+fn run_details(ui: &mut egui::Ui, board: &Board, tr: &Translator, id: egui::Id) {
+    let p = *Palette::of(ui);
+    let top = ui.cursor().top();
+    ui.painter().hline(
+        ui.max_rect().x_range(),
+        top + 0.5,
+        egui::Stroke::new(1.0, p.separator),
+    );
+    egui::Frame::NONE
+        .inner_margin(egui::Margin::symmetric(24, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
+                ui.ctx(),
+                id,
+                false,
+            );
+            let title = tr.get("log-title");
+            let open = state.is_open();
+            let header = ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let (icon_rect, icon_resp) =
+                        ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+                    let draw = if open {
+                        style::icon::chevron_down
+                    } else {
+                        style::icon::next
+                    };
+                    draw(ui.painter(), icon_rect, p.secondary);
+                    let button = ui.add(
+                        egui::Button::new(egui::RichText::new(&title).color(p.secondary))
+                            .frame(false),
+                    );
+                    style::focus_ring(ui, &button);
+                    icon_resp
+                        .union(button)
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                })
+                .inner;
+            if header.clicked() {
+                state.toggle(ui);
+                state.store(ui.ctx());
+            }
+            state.show_body_unindented(ui, |ui| {
+                let lines: Vec<String> = board
+                    .log
+                    .iter()
+                    .map(|(at, logged)| log_line(board, *at, logged, tr))
+                    .collect();
+                if style::small(ui, &tr.get("log-copy"), false).clicked() {
+                    ui.ctx().copy_text(lines.join("\n"));
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("log-lines")
+                    .max_height(200.0)
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        a11y::list(ui, &title, |ui| {
+                            for line in &lines {
+                                ui.label(egui::RichText::new(line).monospace().color(p.body));
+                            }
+                        });
+                    });
+            });
+        });
+}
+
+/// `text` on one line in `rect`, cut short with an ellipsis if it does not fit.
+fn paint_line(
+    ui: &egui::Ui,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+    rect: egui::Rect,
+) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+    let galley = ui.painter().layout_job(job);
+    let at = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, color);
+}
+
+fn state_id(state: ItemState) -> &'static str {
+    match state {
+        ItemState::Queued => "state-queued",
+        ItemState::Analyzed | ItemState::ReadyForRender(_) => "state-analyzed",
+        ItemState::NeedsReview => "state-needs-review",
+        ItemState::Rendering(_) => "state-rendering",
+        ItemState::Verified(_) => "state-verified",
+        ItemState::Published(_) => "state-published",
+        ItemState::Failed => "state-failed",
+        ItemState::Cancelled => "state-cancelled",
+    }
+}
