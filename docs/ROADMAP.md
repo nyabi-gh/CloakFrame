@@ -103,12 +103,12 @@ close it. Check the caller and the full scope before recording a change of state
   ([M6_UX](M6_UX.md), decision 2026-10-27).
 - **Remaining low-severity review items.** Most items under "낮음" in
   [M0_M6_REVIEW](M0_M6_REVIEW.md) and row 11 of [M0_M5_REVIEW](M0_M5_REVIEW.md) were closed in
-  `be3d0f5`, `ec5a003`, `92267f2` and `5615ea0` (including CLI options and the EXIF fuzz
-  target). Still open: macOS Dock Quit outside Cmd+Q, WebP ICCP preallocation (`image-webp`),
-  reading source bytes before acquiring a memory permit, 90°-rotated 4:2:2 JPEG chroma axis,
-  cancel during `sync_all`, `process_ordered` head-of-line blocking, CoreML cache directory
-  fallback, single-frame WebM without duration, custom-image overlay memory estimate, and
-  out-of-bounds manual photo regions.
+  `be3d0f5`, `ec5a003`, `92267f2`, `5615ea0` and `f6b4eb3` (including CLI options, the EXIF fuzz
+  target, and explicit `SessionLock` unlock on drop). Still open: macOS Dock Quit outside Cmd+Q,
+  WebP ICCP preallocation (`image-webp`), reading source bytes before acquiring a memory permit,
+  90°-rotated 4:2:2 JPEG chroma axis, cancel during `sync_all`, `process_ordered` head-of-line
+  blocking, CoreML cache directory fallback, single-frame WebM without duration, custom-image
+  overlay memory estimate, and out-of-bounds manual photo regions.
 - **Release documents.** Rewrite the README for CloakFrame 2 and write the CHANGELOG from
   [CHANGES_FROM_1.12.md](CHANGES_FROM_1.12.md), with the note that 1.x users install 2
   as a new app.

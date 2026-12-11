@@ -225,6 +225,10 @@ THIRD_PARTY_NOTICES에 FFmpeg 절을 넣었다: 번들 방식과 GPL-2.0-or-late
 
 설치돼 있던 preview.1이 실제 feed로 preview.3를 받았고([기록](M7_RELEASE.md#세-번째-릴리스2026-11-08-영상)), 업데이트된 앱이 번들 ffmpeg로 같은 1080p 영상을 기본 설정(H.264 고품질, GPU 켬, 블러·타원)으로 8초 만에 저장했다. 출력은 하드웨어 인코드(x264 SEI 없음), 120프레임, AAC, 원본 색 태그였고, "자세히"에 소프트웨어로 다시 인코드했다는 줄이 없었다.
 
+## Windows CI `test-ffmpeg` 503 해소(2026-12-11, `8533622`)
+
+2026-12-11 main push CI(`48763968151`, `48767540044`, `48770584229`, `48772680187`)에서 `Test (windows-2025)`가 매번 `Downloading https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.0.2-essentials_build.zip failed: HTTP Error 503: Service Unavailable`로 실패했다(`7a7fe11`에서 넣은 URL 출력으로 위 11월 503의 원인이 `www.gyan.dev`였음이 확인됨). `manifests/native.toml`의 Windows `test-ffmpeg` URL을 SHA-256이 바이트 단위로 같은 GyanD 공식 GitHub 릴리스(`https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip`)로 바꿨다.
+
 ## 남은 것
 
 - 고정 릴리스를 내는 절차는 [RELEASING](RELEASING.md#ffmpeg-builds)에 있다.

@@ -244,14 +244,21 @@
 - [x] **앱 엣지 케이스·i18n·매니페스트(`ec5a003`)**: 렌더 중 검토 이탈 시 취소·완료 대기 후 락 해제, 편집기 키 반복 차단, 타임라인 스크롤바 폭 보정, `Draft::change` 제스처 정리, 사진 타일 캐시 LRU, Linux 단축키 가드 및 `app_id`/아이콘/창 크기 검증, Windows `ShellExecuteW`, 미사용 키 제거 및 3개 국어 용어 정리, `manifests/rust.toml` 동기화.
 - [x] **CLI 기능 동등성·파서 견고성(`92267f2`)**: `--method`, `--mosaic-strength`, `--sensitivity`, `--remove-audio`, `--` 구분자, 서브커맨드별 인자 검증, Unix `SIGHUP` `errno` 보존, 파이프 안전 출력, `CONTRIBUTING.md` 갱신.
 - [x] **엔진·코어 하드닝 및 EXIF fuzz 타깃(`5615ea0`)**: `SessionLock` 경로 동일성 검증 및 `.cloakframe-tmp-*.json` 정리, 폴더별 `NameRule` 충돌 판정(D10), `publish.rs` `NotFound` 무시, `Preview::seconds`/`decode::source_frame` 범위 방어, 트랙 요약 이진 검색, `PostProcessor::ended` 정리, YuNet `i64` NMS, `resize.rs` 버퍼 재사용, `beside_a_digest` 패닉 취소 가드, EXIF 패딩 크기 보정 및 `fuzz/fuzz_targets/exif_reader.rs` CI 연동.
-- [x] **CI 복구**: `serde 1.0.230`, `serde_json 1.0.157`, `url 2.5.9`, `pin-project-lite 0.2.19` 갱신 및 `zip 8.6.0` 신규 권고 4건 사유 기록(`deny.toml`), Windows `test-ffmpeg` URL을 동일 SHA-256의 GitHub 릴리스(`GyanD/codexffmpeg`)로 전환(503 해소).
+- [x] **CI 복구 (`8533622`, `f6b4eb3`)**:
+  - `serde 1.0.230`, `serde_json 1.0.157`, `url 2.5.9`, `pin-project-lite 0.2.19` 갱신 및 `zip 8.6.0` 신규 권고 4건 사유 기록(`deny.toml`).
+  - Windows `test-ffmpeg` URL을 동일 SHA-256의 GitHub 릴리스(`GyanD/codexffmpeg`)로 전환(503 해소).
+  - `SessionLock::drop`에서 명시적 `File::unlock()` 호출 추가(Unix에서 FFmpeg `fork`→`execve` 중 복제된 fd로 인해 `flock`이 잠시 남아 `InUse`가 발생하던 경합 해소).
 
 ### 2단계: M7 완료 (배포 체계 완성)
 1. macOS Developer ID 서명·공증 DMG + Sparkle 2.9.4 통합.
-2. Windows 10 1903 VM 및 실제 Linux 데스크톱(Wayland, `with_app_id`/`with_icon` 포함) 검증.
+2. Windows 10 1903 VM 및 실제 Linux 데스크톱(Wayland) 검증.
 3. 릴리스 워크플로에 SBOM·`manifests/native.toml` 첨부, 정식 릴리스 경로 정비, 모델 미러 구축.
 
 ### 3단계: M8 품질·기능·문서 완성 (2.0.0 Stable)
-1. 영상 감지 위험 2건(`M0_M5_REVIEW` #7, #10) 개선 및 1.12.1 대비 품질·속도 벤치마크.
-2. `CustomImage` 영상/앱 통합, CLI 옵션(`--method`, `--mosaic-strength`, `--sensitivity`, `--remove-audio`) 및 플래그 검증 추가, EXIF fuzz 타깃 추가.
-3. `app.rs`/`editor.rs` 모듈 분할, i18n 용어 통일·미사용 키 정리·`ja.ftl` 검수, `manifests/rust.toml` 및 `README`/`CHANGELOG`/설계 문서 일괄 현행화.
+1. **다음 세션 1순위 — 영상 감지·추적 위험 2건 개선** (`M0_M5_REVIEW` #7 영상 타일 성긴 보기 확인 기준 정합화, #10 움직이는 대상 재연결 창 검토·개선) 및 1.12.1 대비 품질·속도 벤치마크.
+2. `CustomImage` 영상/앱 통합 (설계 선행 → 영상 파이프라인·세션/설정·앱 UI).
+3. `app.rs`(3,500줄+)·`editor.rs`(2,400줄+) 모듈 분할, `ja.ftl` 원어민 검수(346키), `README.md`·`CHANGELOG.md` 2.0 정식 릴리스 전환.
+
+### 다음 세션 시작 가이드
+- **먼저 확인할 것**: `gh run list --limit 5`로 최신 `CI` 및 `Benchmark` 워크플로가 3개 OS 모두 통과했는지 확인.
+- **권장 시작 작업**: `docs/ROADMAP.md`의 `Video detection before the comparison` (`crates/cloakframe-engine/src/detect/tiles.rs`, `video/analysis.rs`, `crates/cloakframe-core/src/tracking/tracker.rs`)부터 착수.

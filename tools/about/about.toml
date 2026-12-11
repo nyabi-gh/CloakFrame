@@ -1,5 +1,5 @@
 # cargo-about: the licenses of the Rust crates linked into the app, for the notices a package
-# carries (tools/package/macos_preview.sh). The accepted licenses are deny.toml's allow list.
+# carries (tools/package/{macos_preview.sh,windows.ps1,linux.sh}). The accepted licenses are deny.toml's allow list.
 accepted = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
