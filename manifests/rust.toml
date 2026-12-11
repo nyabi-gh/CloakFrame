@@ -150,13 +150,13 @@ features = ["termination"]
 evidence = "docs/M4_PROCESS.md"
 
 [crates.serde]
-version = "=1.0.229"
+version = "=1.0.230"
 features = ["derive"]
 # core가 쓰는 유일한 외부 crate. 세션 형식은 crates/cloakframe-core/tests/serde_forms.rs가 고정한다.
 evidence = "crates/cloakframe-engine/src/session.rs"
 
 [crates.serde_json]
-version = "=1.0.154"
+version = "=1.0.157"
 evidence = "crates/cloakframe-engine/src/session.rs"
 
 [crates.sha2]
@@ -224,7 +224,7 @@ version = "=1.2.161"
 default-features = false
 features = ["public-utils"]
 # Windows·Linux 설치본의 설치·업데이트·제거 hook. vpk 도구도 같은 1.2.161(tools/package/windows.ps1).
-# zip 8의 extract() 권고 4건과 derivative는 deny.toml 예외로 두고 zip 9를 쓰는 안정판에서 올린다.
+# zip 8의 권고 8건과 derivative는 deny.toml 예외로 두고 zip 9를 쓰는 안정판에서 올린다.
 targets = ["windows", "linux"]
 evidence = "docs/M7_WINDOWS.md"
 

@@ -54,5 +54,9 @@ ignore = [
     { id = "RUSTSEC-2026-0368", reason = "zip extract() follows symlinks; neither Velopack SDK nor the GPU pack calls extract()" },
     { id = "RUSTSEC-2026-0369", reason = "zip extract() sets permissions through symlinks; neither Velopack SDK nor the GPU pack calls extract()" },
     { id = "RUSTSEC-2026-0429", reason = "zip extract() sizes a symlink target from the declared size; neither Velopack SDK nor the GPU pack calls extract()" },
+    { id = "RUSTSEC-2026-0545", reason = "zip AES authentication check; neither Velopack SDK nor the GPU pack uses AES-encrypted entries or enables aes-crypto" },
+    { id = "RUSTSEC-2026-0546", reason = "zip extract() symlink traversal; neither Velopack SDK nor the GPU pack calls extract()" },
+    { id = "RUSTSEC-2026-0547", reason = "zip legacy Shrink/Reduce/Implode preallocation; both Velopack SDK and the GPU pack verify pinned SHA-256 before opening archives" },
+    { id = "RUSTSEC-2026-0548", reason = "ZipStreamReader local-header mismatch; neither Velopack SDK nor the GPU pack uses ZipStreamReader" },
     { id = "RUSTSEC-2024-0388", reason = "derivative is unmaintained; a proc-macro of Velopack 1.2, gone in 1.3" },
 ]
