@@ -382,7 +382,7 @@ impl AppState {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
-        if !dropped.is_empty() && self.screen() == Screen::Main {
+        if !dropped.is_empty() && self.screen() == Screen::Main && !self.any_modal_open() {
             self.add_inputs(dropped, &ctx);
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -408,6 +408,10 @@ impl AppState {
             }
         }
         for command in std::mem::take(&mut self.commands) {
+            // Native menus bypass egui. An earlier command in this batch may have opened a modal.
+            if self.any_modal_open() {
+                break;
+            }
             self.run(command, &ctx);
         }
         if !self.sessions_read {
@@ -438,7 +442,6 @@ impl AppState {
         self.quit_dialog(&ctx);
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     fn any_modal_open(&self) -> bool {
         self.about_open
             || self.dialog_open

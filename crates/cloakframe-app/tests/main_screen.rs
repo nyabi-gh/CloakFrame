@@ -140,6 +140,35 @@ fn every_language_draws_the_main_screen() {
 }
 
 #[test]
+fn settings_blocks_native_commands_and_drops_until_closed() {
+    let dir = Dir::new("modal-drop");
+    let mut harness = harness(Language::En, Settings::default());
+    harness.run_traced();
+    harness.state_mut().command(Command::Settings);
+    harness.state_mut().command(Command::About);
+    harness.run_traced();
+    assert!(harness.state().dialog_open);
+    assert!(!harness.state().about_open);
+
+    harness
+        .state_mut()
+        .command(Command::Language(Some(Language::Ko)));
+    let files = [dir.file("private.jpg")];
+    drop_files(&mut harness, &files);
+    assert_eq!(harness.state().settings.language, Some(Language::En));
+    assert!(harness.state().found.is_none());
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_traced();
+    assert!(!harness.state().dialog_open);
+    drop_files(&mut harness, &files);
+    assert_eq!(harness.state().found.as_ref().unwrap().files.len(), 1);
+    harness.state_mut().command(Command::About);
+    harness.run_traced();
+    assert!(harness.state().about_open);
+}
+
+#[test]
 fn dropped_files_are_scanned_and_counted() {
     let dir = Dir::new("drop");
     let files = [
