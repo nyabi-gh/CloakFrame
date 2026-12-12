@@ -42,7 +42,12 @@ publishes the update feed.
 
 4. The workflow signs the update packages and drafts the pre-release with the zip, the
    installer, the AppImage and the corresponding source of their FFmpeg, under the name it has on its
-   FFmpeg pre-release. Neither step waits for an approval (decision 2026-11-01).
+   FFmpeg pre-release. The draft also includes the tagged `manifests/native.toml` and one
+   CycloneDX 1.5 JSON inventory per platform. Each covers the app's locked normal and build
+   dependencies with release features, bundled native inputs and codecs compiled from source.
+   Native hashes refer to the original downloads. The inventory excludes optional downloads,
+   packaging tools and the planned Sparkle integration. To reproduce it after a Windows build,
+   run `python -I tools/package/sbom.py windows-x64 target` from the repository root.
 5. Download the packages from the draft, open them as the notes describe, and publish the draft.
 6. Publishing starts [publish-feed.yml](../.github/workflows/publish-feed.yml). It takes the
    signed packages from the tag's release run, uploads the release's FFmpeg source, the packages

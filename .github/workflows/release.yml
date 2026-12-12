@@ -79,10 +79,15 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: tools/package/macos_preview.sh "$VERSION" target/release/cloakframe "$ORT" "$FFMPEG" "$RUNNER_TEMP/dist"
 
+      - name: Inventory the macOS build
+        run: python3 -I tools/package/sbom.py macos-arm64 "$RUNNER_TEMP/dist"
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: macos
-          path: ${{ runner.temp }}/dist/*.zip
+          path: |
+            ${{ runner.temp }}/dist/*.zip
+            ${{ runner.temp }}/dist/*.cdx.json
           if-no-files-found: error
 
   windows:
@@ -134,6 +139,8 @@ jobs:
           $from = "$env:RUNNER_TEMP/windows"
           New-Item -ItemType Directory "$env:RUNNER_TEMP/installer", "$env:RUNNER_TEMP/feed" | Out-Null
           Copy-Item "$from/CloakFrameApp-win-Setup.exe" "$env:RUNNER_TEMP/installer/CloakFrame-$env:VERSION-Windows-x64-Setup.exe"
+          python -I tools/package/sbom.py windows-x64 "$env:RUNNER_TEMP/installer"
+          if ($LASTEXITCODE -ne 0) { throw "Windows SBOM generation failed" }
           Copy-Item "$from/releases.win.json", "$from/CloakFrameApp-$env:VERSION-full.nupkg" "$env:RUNNER_TEMP/feed"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -201,6 +208,7 @@ jobs:
           from=$RUNNER_TEMP/linux
           mkdir "$RUNNER_TEMP/package" "$RUNNER_TEMP/feed"
           cp "$from/CloakFrameApp.AppImage" "$RUNNER_TEMP/package/CloakFrame-$VERSION-Linux-x86_64.AppImage"
+          python3 -I tools/package/sbom.py linux-x86_64 "$RUNNER_TEMP/package"
           cp "$from/releases.linux.json" "$from/CloakFrameApp-$VERSION-linux-full.nupkg" "$RUNNER_TEMP/feed"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -287,6 +295,18 @@ jobs:
           archive=$(python3 -I tools/fetch_native.py --archive ffmpeg-corresponding-source linux-x86_64 "$RUNNER_TEMP/native")
           name=${archive##*/}
           cp "$archive" "$RUNNER_TEMP/dist/${name#*-}"
+
+      - name: Check inventories and include the pinned native manifest
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          test -s "$RUNNER_TEMP/dist/CloakFrame-Preview-$VERSION-macOS-arm64.zip"
+          test -s "$RUNNER_TEMP/dist/CloakFrame-$VERSION-Windows-x64-Setup.exe"
+          test -s "$RUNNER_TEMP/dist/CloakFrame-$VERSION-Linux-x86_64.AppImage"
+          for platform in macos-arm64 windows-x64 linux-x86_64; do
+            test -s "$RUNNER_TEMP/dist/CloakFrame-$VERSION-$platform.cdx.json"
+          done
+          cp manifests/native.toml "$RUNNER_TEMP/dist/"
 
       - name: Draft
         env:

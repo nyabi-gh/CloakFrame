@@ -56,7 +56,8 @@ close it. Check the caller and the full scope before recording a change of state
   ([record](M7_FFMPEG.md#실기기-하드웨어-인코드2026-11-08-m7-hw-encode)). Left to the driver
   (decision 2026-11-08): a DirectML session on an NVIDIA GPU crashes when
   `CUDA_VISIBLE_DEVICES` hides it, reproduced without CloakFrame.
-- **Notices and terms.** An SBOM and the native manifest with each release. The Microsoft
+- **Notices and terms.** Verify the three platform SBOMs and the tagged native manifest
+  on the next published release ([workflow](../.github/workflows/release.yml)). The Microsoft
   license terms for the Windows ML runtime are in THIRD_PARTY_NOTICES, which the package
   and the About window carry; the installer shows no consent page (decision 2026-11-01,
   plan 10.1).
