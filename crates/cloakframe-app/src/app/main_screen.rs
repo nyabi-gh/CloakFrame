@@ -191,9 +191,20 @@ impl AppState {
         let tr = self.tr.clone();
         let p = *Palette::of(ui);
         let whole = ui.max_rect();
-        let compact = ui.ctx().content_rect().height() < 680.;
-        let (top, footer) =
-            whole.split_top_bottom_at_y(whole.bottom() - if compact { 78. } else { 94. });
+        // The in-window menu on Linux takes space above the workspace. Fit the controls
+        // to the inspector itself so the review checkbox stays above the fixed footer.
+        let height = whole.height();
+        let compact = height < 590.;
+        let (range, margins, gaps) = if compact {
+            (460.0..=590., 3.0..=12., 3.0..=9.)
+        } else {
+            (590.0..=720., 7.0..=14., 5.0..=9.)
+        };
+        let margin = egui::remap_clamp(height, range.clone(), margins).round() as i8;
+        let gap = egui::remap_clamp(height, range, gaps).round();
+        let (padding, button_height) = if compact { (8., 36.) } else { (14., 40.) };
+        let footer_height = 2. * padding + 26. + button_height;
+        let (top, footer) = whole.split_top_bottom_at_y(whole.bottom() - footer_height);
         let mut sample = (0.0, 0.0);
         let scroll = region(ui, top, |ui| {
             egui::ScrollArea::vertical()
@@ -201,7 +212,7 @@ impl AppState {
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.;
-                    style::group(ui, |ui| {
+                    style::spaced_group(ui, margin, gap, |ui| {
                         style::group_title(ui, &tr.get("what"));
                         let available = ui.available_width() - ui.spacing().item_spacing.x;
                         let height = if compact { 34. } else { 42. };
@@ -230,7 +241,7 @@ impl AppState {
                             );
                         });
                     });
-                    style::group(ui, |ui| {
+                    style::spaced_group(ui, margin, gap, |ui| {
                         style::group_title(ui, &tr.get("how"));
                         let methods = [
                             (
@@ -263,9 +274,16 @@ impl AppState {
                         }
                         sample = self.sample_preview(ui);
                     });
-                    style::group(ui, |ui| {
-                        style::group_title(ui, &tr.get("output-group"));
-                        self.output_button(ui, &tr);
+                    style::spaced_group(ui, margin, gap, |ui| {
+                        let title = tr.get("output-group");
+                        if compact {
+                            style::field(ui, how_label_width(ui, &tr), &title, |ui| {
+                                self.output_button(ui, &tr);
+                            });
+                        } else {
+                            style::group_title(ui, &title);
+                            self.output_button(ui, &tr);
+                        }
                         ui.add(style::Check::new(
                             &mut self.settings.review,
                             tr.get("review-first"),
@@ -286,9 +304,8 @@ impl AppState {
             } else {
                 p.needs_review
             };
-            let inner = footer.shrink2(egui::vec2(20., if compact { 8. } else { 14. }));
-            let height = if compact { 36. } else { 40. };
-            let (message, button) = inner.split_top_bottom_at_y(inner.bottom() - height);
+            let inner = footer.shrink2(egui::vec2(20., padding));
+            let (message, button) = inner.split_top_bottom_at_y(inner.bottom() - button_height);
             region(ui, message, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add(

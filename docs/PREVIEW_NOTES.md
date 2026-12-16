@@ -25,6 +25,7 @@ Check every saved copy before sharing. For video, watch the entire file and list
   exports with warnings and exports without anonymization. Compare a single result with its
   original side by side. For videos the comparison covers the first frame only.
 - **Layout and reliability.** Dialogs share a centered layout. The minimum window is 860×580.
+  The mask preview adapts to the space below the menu, including the in-window Linux menu.
   Video tracking can reconnect moving subjects across larger gaps. Coarse-view checks on video
   tiles now use the photo thresholds. The reader limits oversized WebP profiles and early reads,
   rotated 4:2:2 JPEGs adjust their chroma axis and release builds disable crash dumps.

@@ -27,6 +27,8 @@ for the complete technical list of behavioral changes from 1.12.1.
 - **Desktop workspace.** Add files and folders, switch between the grid and list, compare an
   original sample with its mask, and open pending reviews from the toolbar. Audio and metadata
   notices lead to the relevant output settings. The Start button explains what is missing.
+  In short windows the sample and spacing adapt to the height below the menu so the output
+  folder and review checkbox stay visible above Start.
 - **Review tools.** Match numbered boxes to the list, zoom, preview masks and step through
   video frames. Use eight resize handles, `F6` to switch panes and `Cmd/Ctrl+Enter` to approve.
   The app asks before leaving unsaved edits or active renders.

@@ -365,13 +365,23 @@ pub fn field(
 
 /// One group of the settings panel, with the faint line under it.
 pub fn group<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let p = Palette::of(ui);
     let compact = ui.ctx().content_rect().height() < 680.;
+    let (margin, gap) = if compact { (7, 5.) } else { (14, 9.) };
+    spaced_group(ui, margin, gap, add)
+}
+
+pub(crate) fn spaced_group<R>(
+    ui: &mut egui::Ui,
+    margin: i8,
+    gap: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let p = Palette::of(ui);
     let inner = egui::Frame::NONE
-        .inner_margin(egui::Margin::symmetric(20, if compact { 7 } else { 14 }))
+        .inner_margin(egui::Margin::symmetric(20, margin))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = if compact { 5. } else { 9. };
+            ui.spacing_mut().item_spacing.y = gap;
             // Checkboxes and sliders take the line's height, not a button's.
             ui.spacing_mut().interact_size.y = 18.0;
             add(ui)

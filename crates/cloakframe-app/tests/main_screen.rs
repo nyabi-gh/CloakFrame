@@ -511,8 +511,8 @@ fn drawn_texts(harness: &Harness<'_, AppState>) -> Vec<(String, egui::Rect, egui
     texts
 }
 
-/// The settings panel is 300 points wide in every language: no text runs past its margins or
-/// into another text, with every row it can show. English and Japanese are longer than Korean.
+/// In every language, the settings panel keeps text inside the margins and out of
+/// neighboring controls, including longer English and Japanese labels.
 #[test]
 fn every_language_fits_the_settings_panel() {
     use cloakframe_app::style;
@@ -624,6 +624,43 @@ fn the_sample_photo_gives_way_to_the_output_folder() {
     harness.set_size(egui::vec2(1100.0, 760.0));
     harness.run_traced();
     assert_eq!(photo(&harness), tall);
+}
+
+#[test]
+fn resizing_keeps_the_review_checkbox_visible_and_clickable() {
+    for language in Language::ALL {
+        let mut h = harness(
+            language,
+            Settings {
+                method: Method::Mosaic,
+                ..Settings::default()
+            },
+        );
+        let tr = h.state().tr();
+        let review = tr.get("review-first");
+        let hint = tr.get("start-needs-files");
+        for height in [760., 720., 690., 680., 660., 610., 580., 760.] {
+            h.set_size(egui::vec2(860., height));
+            h.run_traced();
+            let texts = drawn_texts(&h);
+            let (_, _, clip) = texts.iter().find(|(t, _, _)| *t == review).unwrap();
+            let (_, footer, _) = texts.iter().find(|(t, _, _)| *t == hint).unwrap();
+            let checkbox = h.get_by_role_and_label(Role::CheckBox, &review);
+            let rect = checkbox.rect();
+            assert!(
+                clip.expand(0.5).contains_rect(rect) && rect.bottom() <= footer.top(),
+                "{language:?} at {height}: review {rect:?}, clip {clip:?}, hint {footer:?}"
+            );
+            let before = h.state().settings.review;
+            checkbox.click();
+            h.run_traced();
+            assert_ne!(
+                h.state().settings.review,
+                before,
+                "{language:?} at {height}"
+            );
+        }
+    }
 }
 
 /// The shape is chosen next to the method for fill, mosaic and blur, and runs take it.
