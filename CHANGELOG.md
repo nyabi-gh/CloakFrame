@@ -15,16 +15,25 @@ for the complete technical list of behavioral changes from 1.12.1.
 
 ### Highlights
 
+- **App icon.** A cream C with an orange redaction bar on black identifies CloakFrame in the
+  desktop launcher and the workspace toolbar.
 - **Small-face tile detection:** photos and videos now run overlapping 640 px tiles in addition to
   the whole view by default, finding small faces that 1.12.1 missed while filtering magnified
   texture false positives against coarser views.
 - **Saved post-run review sessions:** photos and videos waiting for review are stored in sessions
   (detections, track summaries, and decisions — never source pixels), so you can close the app and
-  resume reviewing later without re-analyzing.
-- **Redesigned desktop interface:** 3-pane layout with a live sample preview, centered Settings
-  dialog (General, Detection, Output, Detection models), 8-point resize handles, `Cmd/Ctrl+Enter`
-  approval, bidirectional `F6` pane switching, and confirmation guards before leaving unsaved edits
-  or active renders.
+  resume reviewing later without re-analyzing. Keep the original files in place. Unapproved
+  edits are temporary.
+- **Desktop workspace.** Add files and folders, switch between the grid and list, compare an
+  original sample with its mask, and open pending reviews from the toolbar. Audio and metadata
+  notices lead to the relevant output settings. The Start button explains what is missing.
+- **Review tools.** Match numbered boxes to the list, zoom, preview masks and step through
+  video frames. Use eight resize handles, `F6` to switch panes and `Cmd/Ctrl+Enter` to approve.
+  The app asks before leaving unsaved edits or active renders.
+- **Results.** Review updates the matching batch once a copy is saved, including when a name
+  conflict changes its destination. Filter mixed outcomes by **Check before sharing** to find
+  copies saved with warnings or exported without anonymization. Compare a single saved file
+  with the original side by side. Video comparison uses the first frame.
 - **Custom image masking everywhere:** mask photos and videos with your own PNG, JPEG, WebP, BMP,
   or TIFF image (with EXIF orientation, ICC conversion to sRGB, premultiplied downscaling, and
   live sample/editor previews).
@@ -35,9 +44,9 @@ for the complete technical list of behavioral changes from 1.12.1.
 
 ### Photos and masking
 
-- **Default masking method:** solid fill is now the default; blur always uses soft edges; mosaic
-  strength is now cell count along the short side (4–12, displayed 1–9 in the UI) so every setting
-  visibly changes large faces.
+- **Mask styles.** Solid fill is the default and blur always uses soft edges. Moving the mosaic
+  slider from 1 to 9 makes the blocks larger, from 12 cells to 4 across the shorter side.
+  The default is 5 (8 cells). The CLI accepts the cell count directly.
 - **Color management (D2):** preserves sRGB, Display P3, and Adobe RGB ICC profiles (embedding
   standard profiles and accurate EXIF `ColorSpace`), converts other profiles to sRGB, and reads
   BMP V5 embedded profiles.
@@ -50,6 +59,8 @@ for the complete technical list of behavioral changes from 1.12.1.
 
 ### Video and tracking
 
+- **Playback preview.** Switching to masked playback clears the original frame while the first
+  new frame loads. Late frames and stop signals from previous playback are ignored.
 - **Timeline and output verification (D1, P-3, P-4, P-5):** analyzes every frame of VFR videos
   without dropping frames, preserves source color matrix/range tags, duplicates edge rows/columns
   on odd dimensions instead of cropping, trims re-encoded audio accurately, and fully decodes

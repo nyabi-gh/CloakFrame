@@ -66,7 +66,7 @@ pub(crate) fn paint_handles(painter: &egui::Painter, rect: egui::Rect, p: &Palet
             box_rect,
             1.5,
             egui::Color32::WHITE,
-            egui::Stroke::new(1.5, p.text),
+            egui::Stroke::new(1.5, p.focus),
             egui::StrokeKind::Outside,
         );
     }
@@ -153,7 +153,6 @@ const MASK_FILL: egui::Color32 = egui::Color32::from_rgba_premultiplied(0x26, 0x
 /// Keeps a white frame visible on a light picture.
 const FRAME_SHADOW: egui::Color32 = egui::Color32::from_black_alpha(0x80);
 
-/// A box as the design draws it; a selected box gets a ring in the text colour.
 pub(crate) fn paint_mark(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -165,7 +164,7 @@ pub(crate) fn paint_mark(
         painter.rect_filled(rect, 0.0, MASK_FILL);
     }
     let ring = if selected {
-        egui::Stroke::new(2.0, p.text)
+        egui::Stroke::new(2.5, p.primary)
     } else if mark == Mark::Uncertain {
         egui::Stroke::NONE
     } else {
@@ -193,11 +192,40 @@ pub(crate) fn paint_mark(
 pub(crate) fn uncertain_tag(painter: &egui::Painter, rect: egui::Rect, text: &str, p: &Palette) {
     let galley = painter.layout_no_wrap(
         text.to_owned(),
-        egui::FontId::proportional(11.0),
-        egui::Color32::WHITE,
+        egui::FontId::proportional(12.0),
+        p.on_primary,
     );
     let size = galley.size() + egui::vec2(10.0, 2.0);
     let tag = egui::Rect::from_min_size(rect.left_top() - egui::vec2(0.0, size.y + 2.0), size);
     painter.rect_filled(tag, 3, p.uncertain);
-    painter.galley(tag.min + egui::vec2(5.0, 1.0), galley, egui::Color32::WHITE);
+    painter.galley(tag.min + egui::vec2(5.0, 1.0), galley, p.on_primary);
+}
+
+pub(crate) fn selection_number(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    index: usize,
+    p: &Palette,
+) {
+    let clip = painter.clip_rect();
+    if !clip.intersects(rect) {
+        return;
+    }
+    let galley = painter.layout_no_wrap(
+        (index + 1).to_string(),
+        crate::style::medium(12.),
+        p.on_primary,
+    );
+    let size = galley.size() + egui::vec2(12., 3.);
+    let y = if rect.top() - size.y - 4. < clip.top() {
+        rect.top() + 4.
+    } else {
+        rect.top() - size.y - 3.
+    };
+    let pos = egui::pos2(rect.left(), y)
+        .min(clip.max - size)
+        .max(clip.min);
+    let tag = egui::Rect::from_min_size(pos, size);
+    painter.rect_filled(tag, 5, p.primary);
+    painter.galley(tag.center() - galley.size() * 0.5, galley, p.on_primary);
 }

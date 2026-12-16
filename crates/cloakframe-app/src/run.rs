@@ -25,7 +25,9 @@ use cloakframe_engine::model_files::{ModelStore, model_file};
 use cloakframe_engine::photo::mask::load_overlay;
 use cloakframe_engine::photo::metadata::MetadataPolicy;
 use cloakframe_engine::photo::process::{PhotoProcessor, PhotoSettings};
-use cloakframe_engine::run::{Failure as ItemFailure, ItemProcessor, Note, RunReport, start_under};
+use cloakframe_engine::run::{
+    Failure as ItemFailure, ItemOutcome, ItemProcessor, Note, RunReport, start_under,
+};
 use cloakframe_engine::scan::ScannedFile;
 use cloakframe_engine::session::{SessionId, SessionStore};
 use cloakframe_engine::startup::{self, StartError, StartNote};
@@ -553,6 +555,8 @@ pub struct Board {
     /// When the run ended, for the result's title.
     pub ended: Option<SystemTime>,
     pub output: PathBuf,
+    // The output policy must stay with this run if Settings changes while it is open.
+    pub(crate) advanced: Advanced,
     pub items: Vec<(ItemId, PathBuf)>,
     pub states: BTreeMap<ItemId, ItemState>,
     pub progress: Option<ProgressBoard>,
@@ -563,6 +567,8 @@ pub struct Board {
     pub log: Vec<(Duration, Logged)>,
     pub notes: Vec<RunNote>,
     pub finished: Option<Finished>,
+    outcome_indices: BTreeMap<ItemId, usize>,
+    reviewable: BTreeSet<ItemId>,
     pub failure: Option<Failure>,
     pace: Pace,
     /// The bar never moves back when an estimate turns out too small.
@@ -570,11 +576,12 @@ pub struct Board {
 }
 
 impl Board {
-    pub fn new(started: Instant, output: PathBuf) -> Self {
+    pub fn new(started: Instant, output: PathBuf, advanced: Advanced) -> Self {
         Self {
             started,
             ended: None,
             output,
+            advanced,
             items: Vec::new(),
             states: BTreeMap::new(),
             progress: None,
@@ -584,6 +591,8 @@ impl Board {
             log: Vec::new(),
             notes: Vec::new(),
             finished: None,
+            outcome_indices: BTreeMap::new(),
+            reviewable: BTreeSet::new(),
             failure: None,
             pace: Pace::new(started),
             shown: 0.0,
@@ -617,7 +626,12 @@ impl Board {
                 self.notes.push(note);
             }
             Message::Finished(finished) => {
-                for outcome in &finished.report.items {
+                for (index, outcome) in finished.report.items.iter().enumerate() {
+                    self.outcome_indices.insert(outcome.item, index);
+                    self.states.insert(outcome.item, outcome.state);
+                    if outcome.state == ItemState::NeedsReview && finished.session.is_some() {
+                        self.reviewable.insert(outcome.item);
+                    }
                     if let Some(failure) = &outcome.failure {
                         self.log
                             .push((at, Logged::Failed(outcome.item, failure.clone())));
@@ -628,6 +642,9 @@ impl Board {
                     }
                 }
                 for problem in &finished.problems {
+                    if let RunNote::LeftOut { item, .. } = problem {
+                        self.reviewable.remove(item);
+                    }
                     self.log.push((at, Logged::Note(problem.clone())));
                 }
                 self.cancelling.clear();
@@ -638,6 +655,74 @@ impl Board {
                 self.failure = Some(failure);
                 self.ended = Some(SystemTime::now());
             }
+        }
+    }
+
+    pub(crate) fn outcome(&self, item: ItemId) -> Option<&ItemOutcome> {
+        self.finished
+            .as_ref()?
+            .report
+            .items
+            .get(*self.outcome_indices.get(&item)?)
+    }
+
+    pub(crate) fn can_review(&self, item: ItemId) -> bool {
+        self.reviewable.contains(&item)
+    }
+
+    pub(crate) fn only_reviewable(&self) -> Option<ItemId> {
+        if self.reviewable.len() == 1 {
+            self.reviewable.first().copied()
+        } else {
+            None
+        }
+    }
+
+    /// Until publication the destination may belong to somebody else's file.
+    pub(crate) fn saved_path(&self, item: ItemId) -> Option<&Path> {
+        let outcome = self.outcome(item)?;
+        matches!(outcome.state, ItemState::Published(_)).then_some(&outcome.destination)
+    }
+
+    pub(crate) fn forget_session(&mut self, session: &SessionId) {
+        if let Some(finished) = &mut self.finished
+            && finished.session.as_ref() == Some(session)
+        {
+            finished.session = None;
+            self.reviewable.clear();
+        }
+    }
+
+    pub(crate) fn record_review(&mut self, session: &SessionId, outcome: ItemOutcome) {
+        let Some(finished) = &mut self.finished else {
+            return;
+        };
+        if finished.session.as_ref() != Some(session)
+            || !matches!(outcome.state, ItemState::Published(_))
+            || !self.reviewable.contains(&outcome.item)
+        {
+            return;
+        }
+        let Some(entry) = self
+            .outcome_indices
+            .get(&outcome.item)
+            .and_then(|&index| finished.report.items.get_mut(index))
+            .filter(|entry| entry.input == outcome.input)
+        else {
+            return;
+        };
+        let at = self.started.elapsed();
+        self.reviewable.remove(&outcome.item);
+        self.states.insert(outcome.item, outcome.state);
+        self.log
+            .push((at, Logged::State(outcome.item, outcome.state)));
+        for note in &outcome.notes {
+            self.log
+                .push((at, Logged::ItemNote(outcome.item, note.clone())));
+        }
+        *entry = outcome;
+        if self.reviewable.is_empty() {
+            finished.session = None;
         }
     }
 
@@ -673,10 +758,15 @@ impl Board {
     }
 
     pub fn name(&self, item: ItemId) -> String {
-        self.items
-            .iter()
-            .find(|(id, _)| *id == item)
-            .and_then(|(_, path)| path.file_name())
+        self.outcome(item)
+            .map(|o| &o.input)
+            .or_else(|| {
+                self.items
+                    .iter()
+                    .find(|(id, _)| *id == item)
+                    .map(|(_, path)| path)
+            })
+            .and_then(|path| path.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default()
     }
@@ -686,13 +776,74 @@ impl Board {
 mod tests {
     use super::*;
 
+    #[test]
+    fn results_follow_only_their_own_stored_reviews_and_published_items() {
+        use cloakframe_core::item::PublishBasis;
+        use cloakframe_engine::batch::LeftOut;
+        let id = SessionId::generate();
+        let outcome = |n, state| ItemOutcome {
+            item: ItemId(n),
+            input: PathBuf::from(format!("input/{n}.png")),
+            destination: PathBuf::from(format!("output/{n}.png")),
+            state,
+            analysis: Default::default(),
+            failure: None,
+            notes: Vec::new(),
+        };
+        let mut board = Board::new(Instant::now(), PathBuf::from("output"), Advanced::default());
+        board.take(Message::Finished(Finished {
+            session: Some(id.clone()),
+            report: RunReport {
+                items: (1..=3)
+                    .map(|i| outcome(i, ItemState::NeedsReview))
+                    .collect(),
+            },
+            problems: vec![RunNote::LeftOut {
+                item: ItemId(3),
+                why: LeftOut::SourceChanged,
+            }],
+        }));
+        let saved = ItemState::Published(PublishBasis::Reviewed);
+        assert!(board.can_review(ItemId(1)));
+        assert!(!board.can_review(ItemId(3)));
+        assert_eq!(board.only_reviewable(), None);
+        assert_eq!(board.saved_path(ItemId(1)), None);
+        board.record_review(&SessionId::generate(), outcome(1, saved));
+        board.record_review(&id, outcome(1, ItemState::Failed));
+        board.record_review(&id, outcome(3, saved));
+        assert_eq!(
+            board.outcome(ItemId(1)).unwrap().state,
+            ItemState::NeedsReview
+        );
+        assert_eq!(
+            board.outcome(ItemId(3)).unwrap().state,
+            ItemState::NeedsReview
+        );
+        let mut renamed = outcome(1, saved);
+        renamed.destination = PathBuf::from("output/renamed.png");
+        board.record_review(&id, renamed.clone());
+        assert_eq!(board.outcome(ItemId(1)), Some(&renamed));
+        assert_eq!(
+            board.saved_path(ItemId(1)),
+            Some(renamed.destination.as_path())
+        );
+        assert_eq!(board.only_reviewable(), Some(ItemId(2)));
+        assert!(!board.can_review(ItemId(1)));
+        assert!(board.can_review(ItemId(2)));
+        assert_eq!(board.finished.as_ref().unwrap().session, Some(id.clone()));
+        board.record_review(&id, outcome(2, saved));
+        assert_eq!(board.finished.as_ref().unwrap().session, None);
+        assert_eq!(board.only_reviewable(), None);
+        assert_eq!(board.finished.as_ref().unwrap().report.completed(), 2);
+    }
+
     /// Cancelling one item cancels its token only, and the row shows it as cancelling until the
     /// engine says the item stopped.
     #[test]
     fn an_item_is_cancelled_alone_until_the_engine_stops_it() {
         let run = CancelToken::new();
         let (a, b) = (run.child(), run.child());
-        let mut board = Board::new(Instant::now(), PathBuf::new());
+        let mut board = Board::new(Instant::now(), PathBuf::new(), Advanced::default());
         board.take(Message::Started {
             items: vec![
                 (ItemId(0), PathBuf::from("a.jpg")),

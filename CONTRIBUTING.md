@@ -12,9 +12,11 @@ Open a GitHub issue and include:
 - CloakFrame version and operating system
 - Whether the input was an image or video and which detector was selected
 - Relevant output from **Details** or the log, with private paths or filenames removed
+- For layout issues, include the window size, display scale, language, theme and the step
+  that opened the screen. For review issues, say whether you resumed a saved review.
 
-Do not attach private photos or videos unless you have explicitly decided they
-are safe to share. A small synthetic sample is preferred for reproductions.
+Use a small synthetic or public sample. Check screenshots for original thumbnails,
+file names, output paths and other pending reviews before posting.
 Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
 ## Build and test
@@ -122,8 +124,54 @@ A packaged app finds ONNX Runtime and FFmpeg next to its executable. A debug
 build also takes them from `CLOAKFRAME_ORT_LIBRARY`, `CLOAKFRAME_FFMPEG` and
 `CLOAKFRAME_FFPROBE`, so with the variables above it runs as is. It keeps its
 settings in `settings.toml` and its review sessions and models in the same app
-data folder the command-line tool uses; the Detection models tab of its
-Settings downloads the models. The fonts it bundles are cut by `tools/fonts/subset.sh`.
+data folder the command-line tool uses. Install missing models from **New Task** or
+**Settings → Detection models**. The fonts it bundles are cut by `tools/fonts/subset.sh`.
+
+### Desktop UI and screenshots
+
+Set up the test assets, runtime and video tools above. Run the interaction tests first.
+The optional rendering tests also need a working graphics device and a writable output directory.
+
+```bash
+cargo test --locked --all-features -p cloakframe-app --test main_screen
+mkdir -p target/ui-check
+CLOAKFRAME_SNAPSHOT_DIR="$PWD/target/ui-check" \
+  cargo test --release --locked --all-features -p cloakframe-app --test screens \
+  -- --ignored --test-threads=1
+```
+
+Check the [interaction tests](crates/cloakframe-app/tests/main_screen.rs) and
+[rendered screens](crates/cloakframe-app/tests/screens.rs) at 860×580, 1100×760 and 1280×800.
+Inspect focus, disabled actions, text clipping and scrolling in English, Korean and Japanese,
+in light and dark themes. Verify the saved file after approval. Test native dialogs, window
+scaling and keyboard focus in the packaged app as a separate step.
+
+The guides use captures of the app with the public NASA astronaut sample from
+[the test assets](tools/fetch_test_assets.py). The video fixture pans and zooms over that photo.
+When the layout changes, review these captures before copying them into `docs/images/`.
+
+| Capture | Documentation file |
+| --- | --- |
+| `01-main-light-en.png` | [workspace-en.png](docs/images/workspace-en.png) |
+| `video-editor.png` | [video-editor-ko.png](docs/images/video-editor-ko.png) |
+| `compare-860.png` | [compare-ko.png](docs/images/compare-ko.png) |
+
+### App icon
+
+Edit [the SVG](assets/icons/cloakframe.svg) and regenerate the desktop assets on macOS.
+The helper uses Node, a local SVG renderer and Apple's `iconutil`. Normal builds use the
+committed PNG, ICO and ICNS files directly.
+
+```bash
+npm install --prefix target/icon-tools --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+NODE_PATH=target/icon-tools/node_modules node tools/icons/make.cjs
+```
+
+Inspect the 16 and 32 px versions as well as the largest one. The ICO has nine sizes
+from 16 to 256 px. The ICNS has five sizes in standard and Retina resolutions. Check that
+both 512 px PNGs match and that the packaged icon agrees with the workspace header.
+
+### Benchmarks and additional tests
 
 Changes to detection also run the detection benchmark: 610 Open Images photos
 (Open Images' own copies, about 160 MB) fetched by hash, scored against their
@@ -205,7 +253,10 @@ measurements; see their records in `docs/M0_*.md`.
 
 3. When a change makes the app behave differently from 1.12.1, add a line to
    `docs/CHANGES_FROM_1.12.md` (1.12.1 behavior, new behavior, reason).
-4. Update [README.md](README.md) when user instructions change.
+4. Keep the [English guide](README.md), [Korean guide](docs/USAGE.ko.md),
+   [changelog](CHANGELOG.md#unreleased) and [preview notes](docs/PREVIEW_NOTES.md) in sync
+   with changes to the workflow. Add new guides to the [documentation index](docs/README.md).
+   Update all three translations when adding or renaming a control.
 
 ## Safety and compatibility
 

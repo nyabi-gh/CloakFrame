@@ -1,21 +1,21 @@
-//! The window's look (docs/M6_UX.md, visual system): one set of colours for light and one for
-//! dark, sizes, and the few widgets egui does not draw this way. Hierarchy comes from size,
-//! weight and grey alone; the one primary action of a screen is the only filled button.
+//! Shared metrics, semantic colours and accessible controls for the desktop workspace.
+
+pub mod icon;
 
 use eframe::egui::{self, Color32, CornerRadius, FontId, Stroke, TextStyle, Theme};
 
 use crate::fonts;
 
-pub const TOOLBAR_HEIGHT: f32 = 52.0;
-pub const SIDEBAR_WIDTH: f32 = 220.0;
-pub const INSPECTOR_WIDTH: f32 = 300.0;
-pub const BUTTON_HEIGHT: f32 = 28.0;
-pub const SMALL_BUTTON_HEIGHT: f32 = 24.0;
-pub const BUTTON_RADIUS: u8 = 6;
-pub const THUMBNAIL_RADIUS: u8 = 4;
-pub const DIALOG_RADIUS: u8 = 10;
+pub const TOOLBAR_HEIGHT: f32 = 64.0;
+pub const SIDEBAR_WIDTH: f32 = 216.0;
+pub const INSPECTOR_WIDTH: f32 = 344.0;
+pub const BUTTON_HEIGHT: f32 = 32.0;
+pub const SMALL_BUTTON_HEIGHT: f32 = 26.0;
+pub const BUTTON_RADIUS: u8 = 8;
+pub const THUMBNAIL_RADIUS: u8 = 8;
+pub const DIALOG_RADIUS: u8 = 14;
 /// The narrowest a cell of a thumbnail grid gets before a column is dropped.
-pub const GRID_MIN_CELL: f32 = 120.0;
+pub const GRID_MIN_CELL: f32 = 146.0;
 
 /// The colours of one theme, by role.
 #[derive(Debug, Clone, Copy)]
@@ -39,9 +39,14 @@ pub struct Palette {
     pub uncertain: Color32,
     pub saved: Color32,
     pub failed: Color32,
-    /// The primary button's text, on `text`.
+    pub primary: Color32,
+    pub primary_hover: Color32,
+    pub accent: Color32,
+    pub focus: Color32,
+    pub track: Color32,
+    pub manual: Color32,
     pub on_primary: Color32,
-    /// A destructive confirmation button's text, on `failed`.
+    pub danger: Color32,
     pub on_danger: Color32,
 }
 
@@ -51,43 +56,57 @@ const fn rgb(hex: u32) -> Color32 {
 
 pub const LIGHT: Palette = Palette {
     window: rgb(0xFFFFFF),
-    sidebar: rgb(0xF4F4F5),
-    empty: rgb(0xFAFAFA),
-    canvas: rgb(0xEDEDEF),
-    separator: rgb(0xE4E4E7),
-    faint_line: rgb(0xF0F0F1),
-    border: rgb(0xD4D4D8),
-    text: rgb(0x18181B),
-    body: rgb(0x3F3F46),
-    secondary: rgb(0x63636B),
-    disabled: rgb(0x8E8E96),
-    selected: rgb(0xE4E4E7),
-    needs_review: rgb(0xC2410C),
-    uncertain: rgb(0xEA580C),
-    saved: rgb(0x15803D),
-    failed: rgb(0xB91C1C),
-    on_primary: rgb(0xFFFFFF),
+    sidebar: rgb(0xF0F2F6),
+    empty: rgb(0xF7F8FA),
+    canvas: rgb(0xE2E6EC),
+    separator: rgb(0xDFE3EA),
+    faint_line: rgb(0xE9EBF0),
+    border: rgb(0xCDD3DD),
+    text: rgb(0x161E32),
+    body: rgb(0x364155),
+    secondary: rgb(0x606B7F),
+    disabled: rgb(0x8791A4),
+    selected: rgb(0xFFF1E9),
+    needs_review: rgb(0xA34807),
+    uncertain: rgb(0xFFA838),
+    saved: rgb(0x127557),
+    failed: rgb(0xB72938),
+    primary: rgb(0xFF713D),
+    primary_hover: rgb(0xFF8555),
+    accent: rgb(0xB64013),
+    focus: rgb(0xE45622),
+    track: rgb(0x446997),
+    manual: rgb(0x107967),
+    on_primary: rgb(0x16192A),
+    danger: rgb(0xB72938),
     on_danger: rgb(0xFFFFFF),
 };
 
 pub const DARK: Palette = Palette {
-    window: rgb(0x1F1F22),
-    sidebar: rgb(0x19191C),
-    empty: rgb(0x1B1B1E),
-    canvas: rgb(0x111113),
-    separator: rgb(0x2E2E33),
-    faint_line: rgb(0x28282C),
-    border: rgb(0x3A3A40),
-    text: rgb(0xF4F4F5),
-    body: rgb(0xD4D4D8),
-    secondary: rgb(0xA1A1AA),
-    disabled: rgb(0x71717A),
-    selected: rgb(0x2E2E33),
-    needs_review: rgb(0xFB923C),
-    uncertain: rgb(0xFB923C),
-    saved: rgb(0x4ADE80),
-    failed: rgb(0xEF4444),
-    on_primary: rgb(0x18181B),
+    window: rgb(0x1E232E),
+    sidebar: rgb(0x161A23),
+    empty: rgb(0x181C25),
+    canvas: rgb(0x0E1118),
+    separator: rgb(0x353B49),
+    faint_line: rgb(0x2C3341),
+    border: rgb(0x485161),
+    text: rgb(0xF4F6FA),
+    body: rgb(0xD7DCE6),
+    secondary: rgb(0xABB5C6),
+    disabled: rgb(0x7C8699),
+    selected: rgb(0x412D29),
+    needs_review: rgb(0xFFB267),
+    uncertain: rgb(0xFFAE48),
+    saved: rgb(0x68D8B0),
+    failed: rgb(0xFF9299),
+    primary: rgb(0xFF8051),
+    primary_hover: rgb(0xFF956F),
+    accent: rgb(0xFF9669),
+    focus: rgb(0xFF8551),
+    track: rgb(0x8EB6EE),
+    manual: rgb(0x69CFB5),
+    on_primary: rgb(0x191B27),
+    danger: rgb(0xBA2D3C),
     on_danger: rgb(0xFFFFFF),
 };
 
@@ -132,13 +151,13 @@ fn visuals(theme: Theme, p: &Palette) -> egui::Visuals {
     v.widgets.hovered = widget(p.sidebar, p.border);
     // Keyboard focus draws with these too, so the outline stands out.
     v.widgets.active = egui::style::WidgetVisuals {
-        bg_stroke: Stroke::new(1.5, p.text),
-        ..widget(p.selected, p.text)
+        bg_stroke: Stroke::new(1.5, p.focus),
+        ..widget(p.selected, p.focus)
     };
     v.widgets.open = widget(p.sidebar, p.border);
     v.selection.bg_fill = p.selected;
     v.selection.stroke = Stroke::new(1.0, p.text);
-    v.hyperlink_color = p.text;
+    v.hyperlink_color = p.accent;
     v.panel_fill = p.window;
     v.window_fill = p.window;
     v.window_stroke = Stroke::new(1.0, p.border);
@@ -162,9 +181,9 @@ pub fn install(ctx: &egui::Context) {
         let proportional = |size| FontId::proportional(size);
         style.text_styles = [
             (TextStyle::Small, proportional(12.0)),
-            (TextStyle::Body, proportional(13.0)),
-            (TextStyle::Button, proportional(13.0)),
-            (TextStyle::Heading, FontId::new(14.0, fonts::medium())),
+            (TextStyle::Body, proportional(14.0)),
+            (TextStyle::Button, proportional(14.0)),
+            (TextStyle::Heading, FontId::new(17.0, fonts::medium())),
             (TextStyle::Monospace, FontId::monospace(12.0)),
         ]
         .into();
@@ -172,6 +191,8 @@ pub fn install(ctx: &egui::Context) {
         spacing.item_spacing = egui::vec2(8.0, 6.0);
         spacing.button_padding = egui::vec2(12.0, 4.0);
         spacing.interact_size.y = BUTTON_HEIGHT;
+        spacing.icon_width = 16.0;
+        spacing.icon_spacing = 7.0;
     });
 }
 
@@ -245,15 +266,17 @@ impl egui::Widget for Check<'_> {
             let painter = ui.painter();
             painter.rect(frame, radius, fill, stroke, egui::StrokeKind::Inside);
             if checked {
-                let tick =
-                    egui::Rect::from_center_size(frame.center(), egui::Vec2::splat(inner_size));
+                let tick = egui::Rect::from_center_size(
+                    frame.center(),
+                    egui::vec2(inner_size, inner_size * 0.72),
+                );
                 painter.line(
                     vec![
                         egui::pos2(tick.left(), tick.center().y),
-                        egui::pos2(tick.center().x, tick.bottom()),
+                        egui::pos2(tick.left() + tick.width() * 0.38, tick.bottom()),
                         egui::pos2(tick.right(), tick.top()),
                     ],
-                    Stroke::new(visuals.fg_stroke.width, p.on_primary),
+                    Stroke::new(1.8, p.window),
                 );
             }
             let text_pos = egui::pos2(frame.right() + gap, rect.center().y - galley.size().y / 2.0);
@@ -283,7 +306,7 @@ pub fn text_width(ui: &egui::Ui, text: &str) -> f32 {
 /// The width of a button with `text`, for laying out a row before drawing it.
 pub fn button_width(ui: &egui::Ui, text: &str, primary: bool) -> f32 {
     let text = if primary {
-        egui::WidgetText::from(egui::RichText::new(text).font(medium(13.0)))
+        egui::WidgetText::from(egui::RichText::new(text).font(medium(14.0)))
     } else {
         egui::WidgetText::from(text)
     };
@@ -307,7 +330,7 @@ pub fn medium(size: f32) -> FontId {
 /// and Medium, so it stands above the grey row labels under it.
 pub fn group_title(ui: &mut egui::Ui, text: &str) {
     let p = Palette::of(ui);
-    ui.label(egui::RichText::new(text).font(medium(13.0)).color(p.text));
+    ui.label(egui::RichText::new(text).font(medium(15.0)).color(p.text));
 }
 
 /// A row with its name in a column `label_width` wide and its controls beside it, so the
@@ -343,18 +366,19 @@ pub fn field(
 /// One group of the settings panel, with the faint line under it.
 pub fn group<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let p = Palette::of(ui);
+    let compact = ui.ctx().content_rect().height() < 680.;
     let inner = egui::Frame::NONE
-        .inner_margin(egui::Margin::symmetric(20, 16))
+        .inner_margin(egui::Margin::symmetric(20, if compact { 7 } else { 14 }))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.spacing_mut().item_spacing.y = if compact { 5. } else { 9. };
             // Checkboxes and sliders take the line's height, not a button's.
             ui.spacing_mut().interact_size.y = 18.0;
             add(ui)
         });
     let rect = inner.response.rect;
     ui.painter().hline(
-        rect.x_range(),
+        rect.x_range().shrink(20.0),
         rect.bottom(),
         Stroke::new(1.0, p.faint_line),
     );
@@ -367,8 +391,7 @@ fn sized(button: egui::Button<'_>) -> egui::Button<'_> {
         .corner_radius(BUTTON_RADIUS)
 }
 
-/// The screen's one main action: filled with the text colour. When it cannot be pressed it keeps
-/// its colours at 40% opacity, so it still reads as the screen's main action.
+/// The main action of a screen.
 pub fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
     primary_sized(ui, text, enabled, egui::vec2(0.0, BUTTON_HEIGHT))
 }
@@ -380,24 +403,70 @@ pub fn primary_sized(
     enabled: bool,
     size: egui::Vec2,
 ) -> egui::Response {
+    action(ui, text, enabled, size, None, true)
+}
+
+pub type Icon = fn(&egui::Painter, egui::Rect, Color32);
+
+/// The icon and caption share one hit area, focus stop and accessible name.
+pub fn action(
+    ui: &mut egui::Ui,
+    text: &str,
+    enabled: bool,
+    size: egui::Vec2,
+    icon: Option<Icon>,
+    primary: bool,
+) -> egui::Response {
     let p = Palette::of(ui);
-    let button = egui::Button::new(
-        egui::RichText::new(text)
-            .font(medium(13.0))
-            .color(p.on_primary),
-    )
-    .min_size(size)
-    .corner_radius(BUTTON_RADIUS)
-    .fill(p.text)
-    .stroke(Stroke::new(1.0, p.text));
-    let response = ui
-        .scope(|ui| {
-            ui.visuals_mut().disabled_alpha = 0.4;
-            ui.add_enabled(enabled, button)
+    let font = medium(14.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let content = galley.size().x + if icon.is_some() { 25.0 } else { 0.0 };
+    let size = size.max(egui::vec2(
+        content + 2.0 * ui.spacing().button_padding.x,
+        BUTTON_HEIGHT,
+    ));
+    let (rect, response) = ui
+        .add_enabled_ui(enabled, |ui| {
+            ui.allocate_exact_size(size, egui::Sense::click())
         })
         .inner;
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), text));
+    let hovered = response.hovered();
+    let (fill, stroke, fg) = if !response.enabled() {
+        (p.sidebar, Stroke::NONE, p.secondary)
+    } else if primary {
+        (
+            if hovered { p.primary_hover } else { p.primary },
+            Stroke::NONE,
+            p.on_primary,
+        )
+    } else {
+        (
+            if hovered { p.sidebar } else { p.window },
+            Stroke::new(1.0, if hovered { p.secondary } else { p.border }),
+            p.text,
+        )
+    };
+    let painter = ui.painter();
+    painter.rect(rect, BUTTON_RADIUS, fill, stroke, egui::StrokeKind::Inside);
+    let mut pos = rect.center() - egui::vec2(content, galley.size().y) / 2.0;
+    if let Some(draw) = icon {
+        draw(
+            painter,
+            egui::Rect::from_center_size(
+                egui::pos2(pos.x + 9.0, rect.center().y),
+                egui::Vec2::splat(18.0),
+            ),
+            fg,
+        );
+        pos.x += 25.0;
+    }
+    painter.galley(pos, galley, fg);
     focus_ring(ui, &response);
-    if enabled {
+    if response.enabled() {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         response
@@ -414,8 +483,8 @@ pub fn danger(ui: &mut egui::Ui, text: &str) -> egui::Response {
     )
     .min_size(egui::vec2(0.0, BUTTON_HEIGHT))
     .corner_radius(BUTTON_RADIUS)
-    .fill(p.failed)
-    .stroke(Stroke::new(1.0, p.failed));
+    .fill(p.danger)
+    .stroke(Stroke::new(1.0, p.danger));
     let response = ui.add(button);
     focus_ring(ui, &response);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -492,9 +561,9 @@ pub fn icon_button(
     );
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if response.hovered() {
-        ui.painter().rect_filled(rect, 4, p.selected);
+        ui.painter().rect_filled(rect, BUTTON_RADIUS, p.sidebar);
     }
-    draw(ui.painter(), rect.shrink(6.0), p.secondary);
+    draw(ui.painter(), rect.shrink(5.0), p.secondary);
     focus_ring(ui, &response);
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -519,7 +588,7 @@ pub fn toolbar_icon(
         ui.allocate_exact_size(egui::vec2(BUTTON_HEIGHT, BUTTON_HEIGHT), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     if enabled && response.hovered() {
-        ui.painter().rect_filled(rect, BUTTON_RADIUS, p.selected);
+        ui.painter().rect_filled(rect, BUTTON_RADIUS, p.sidebar);
     }
     let color = if enabled { p.body } else { p.disabled };
     draw(ui.painter(), rect.shrink(6.0), color);
@@ -547,6 +616,12 @@ pub fn cover(size: egui::Vec2, frame: egui::Vec2) -> egui::Rect {
             egui::pos2(1.0, (1.0 + shown) / 2.0),
         )
     }
+}
+
+/// Full-frame views should keep the edges visible, even for a narrow portrait.
+pub fn contain(size: egui::Vec2, area: egui::Rect) -> egui::Rect {
+    let scale = (area.width() / size.x).min(area.height() / size.y);
+    egui::Rect::from_center_size(area.center(), size * scale)
 }
 
 /// Text that reads as a link and acts as a button.
@@ -660,7 +735,7 @@ pub fn slider(
             spacing.slider_width = width;
             spacing.interact_size.y = HEIGHT;
             spacing.slider_rail_height = 0.0;
-            let handle = Stroke::new(2.0, p.text);
+            let handle = Stroke::new(2.0, p.focus);
             let widgets = &mut ui.visuals_mut().widgets;
             for (state, expansion) in [
                 (&mut widgets.inactive, 0.0),
@@ -690,7 +765,7 @@ pub fn slider(
         rail,
         egui::Shape::Vec(vec![
             egui::Shape::rect_filled(track, RAIL / 2.0, p.separator),
-            egui::Shape::rect_filled(filled, RAIL / 2.0, p.text),
+            egui::Shape::rect_filled(filled, RAIL / 2.0, p.focus),
         ]),
     );
     focus_ring(ui, &response);
@@ -755,7 +830,7 @@ pub fn sidebar_item(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A thin monochrome progress bar matching the run list, replacing egui's thicker default bar.
+/// A thin progress bar aligned with a row of actions.
 pub fn progress_bar(ui: &mut egui::Ui, fraction: f32, width: f32) {
     const HEIGHT: f32 = 4.0;
     let p = Palette::of(ui);
@@ -769,7 +844,7 @@ pub fn progress_bar(ui: &mut egui::Ui, fraction: f32, width: f32) {
             rail.max.y,
         ),
     );
-    ui.painter().rect_filled(done, HEIGHT / 2.0, p.text);
+    ui.painter().rect_filled(done, HEIGHT / 2.0, p.focus);
 }
 
 /// A subtle keycap badge for keyboard shortcuts.
@@ -791,7 +866,7 @@ pub fn dialog_backdrop(ctx: &egui::Context) -> Color32 {
     if ctx.theme() == Theme::Dark {
         Color32::from_black_alpha(128)
     } else {
-        Color32::from_rgba_unmultiplied(24, 24, 27, 71)
+        Color32::from_rgba_unmultiplied(14, 23, 43, 88)
     }
 }
 
@@ -844,7 +919,7 @@ pub fn confirm_modal(
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 10.0;
-                    ui.label(egui::RichText::new(title).font(medium(15.0)).color(p.text));
+                    ui.label(egui::RichText::new(title).font(medium(18.0)).color(p.text));
                     ui.add(egui::Label::new(egui::RichText::new(body).color(p.body)).wrap());
                 });
             let line = Stroke::new(1.0, p.faint_line);
@@ -897,174 +972,175 @@ pub fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
         ui.painter().rect_stroke(
             response.rect.expand(2.0),
             BUTTON_RADIUS + 2,
-            Stroke::new(1.5, p.text),
+            Stroke::new(1.5, p.focus),
             egui::StrokeKind::Outside,
         );
     }
 }
 
-/// Icons drawn with the painter, so no icon font or image crate is needed. Each fills the square
-/// `rect` in `color`.
-pub mod icon {
-    use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, vec2};
-
-    fn at(rect: Rect, x: f32, y: f32) -> Pos2 {
-        rect.min + vec2(x * rect.width(), y * rect.height())
-    }
-
-    fn arrow(painter: &Painter, rect: Rect, color: Color32, mirror: bool) {
-        let x = |x: f32| if mirror { 1.0 - x } else { x };
-        let stroke = Stroke::new(1.5, color);
-        let arc: Vec<Pos2> = (0..=12)
-            .map(|i| {
-                let t = std::f32::consts::PI * (i as f32 / 12.0);
-                at(rect, x(0.55 + 0.3 * t.sin()), 0.55 - 0.25 * t.cos())
-            })
-            .collect();
-        painter.add(Shape::line(arc, stroke));
-        painter.line_segment([at(rect, x(0.55), 0.3), at(rect, x(0.2), 0.3)], stroke);
-        painter.add(Shape::line(
-            vec![
-                at(rect, x(0.35), 0.15),
-                at(rect, x(0.2), 0.3),
-                at(rect, x(0.35), 0.45),
-            ],
-            stroke,
-        ));
-    }
-
-    pub fn undo(painter: &Painter, rect: Rect, color: Color32) {
-        arrow(painter, rect, color, false);
-    }
-
-    pub fn redo(painter: &Painter, rect: Rect, color: Color32) {
-        arrow(painter, rect, color, true);
-    }
-
-    fn chevron(painter: &Painter, rect: Rect, color: Color32, mirror: bool) {
-        let x = |x: f32| if mirror { 1.0 - x } else { x };
-        painter.add(Shape::line(
-            vec![
-                at(rect, x(0.62), 0.25),
-                at(rect, x(0.38), 0.5),
-                at(rect, x(0.62), 0.75),
-            ],
-            Stroke::new(1.5, color),
-        ));
-    }
-
-    pub fn previous(painter: &Painter, rect: Rect, color: Color32) {
-        chevron(painter, rect, color, false);
-    }
-
-    pub fn next(painter: &Painter, rect: Rect, color: Color32) {
-        chevron(painter, rect, color, true);
-    }
-
-    pub fn chevron_down(painter: &Painter, rect: Rect, color: Color32) {
-        painter.add(Shape::line(
-            vec![
-                at(rect, 0.25, 0.38),
-                at(rect, 0.5, 0.64),
-                at(rect, 0.75, 0.38),
-            ],
-            Stroke::new(1.5, color),
-        ));
-    }
-
-    pub fn folder(painter: &Painter, rect: Rect, color: Color32) {
-        let stroke = Stroke::new(1.4, color);
-        painter.add(Shape::closed_line(
-            vec![
-                at(rect, 0.12, 0.24),
-                at(rect, 0.42, 0.24),
-                at(rect, 0.52, 0.34),
-                at(rect, 0.88, 0.34),
-                at(rect, 0.88, 0.78),
-                at(rect, 0.12, 0.78),
-            ],
-            stroke,
-        ));
-    }
-
-    /// Two overlapping picture frames for the empty drop area.
-    pub fn drop_media(painter: &Painter, rect: Rect, color: Color32) {
-        let stroke = Stroke::new(1.5, color);
-        let frame = Rect::from_min_max(at(rect, 0.14, 0.2), at(rect, 0.86, 0.8));
-        painter.rect_stroke(frame, 4.0, stroke, eframe::egui::StrokeKind::Middle);
-        painter.circle_stroke(at(rect, 0.34, 0.4), rect.width() * 0.065, stroke);
-        painter.add(Shape::line(
-            vec![
-                at(rect, 0.2, 0.74),
-                at(rect, 0.44, 0.5),
-                at(rect, 0.6, 0.64),
-                at(rect, 0.7, 0.54),
-                at(rect, 0.82, 0.74),
-            ],
-            stroke,
-        ));
-    }
-
-    pub fn play(painter: &Painter, rect: Rect, color: Color32) {
-        painter.add(Shape::convex_polygon(
-            vec![at(rect, 0.3, 0.2), at(rect, 0.8, 0.5), at(rect, 0.3, 0.8)],
-            color,
-            Stroke::NONE,
-        ));
-    }
-
-    pub fn stop(painter: &Painter, rect: Rect, color: Color32) {
-        painter.rect_filled(
-            Rect::from_min_max(at(rect, 0.25, 0.25), at(rect, 0.75, 0.75)),
-            1.0,
-            color,
+pub fn icon_toggle(ui: &mut egui::Ui, label: &str, selected: bool, draw: Icon) -> egui::Response {
+    let p = Palette::of(ui);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::Vec2::splat(BUTTON_HEIGHT), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
+    });
+    if selected || response.hovered() {
+        ui.painter().rect(
+            rect,
+            BUTTON_RADIUS,
+            if selected { p.window } else { p.sidebar },
+            if selected {
+                Stroke::new(1., p.border)
+            } else {
+                Stroke::NONE
+            },
+            egui::StrokeKind::Inside,
         );
     }
+    draw(
+        ui.painter(),
+        rect.shrink(7.),
+        if selected { p.accent } else { p.secondary },
+    );
+    focus_ring(ui, &response);
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
+}
 
-    pub fn close(painter: &Painter, rect: Rect, color: Color32) {
-        let stroke = Stroke::new(1.5, color);
-        painter.line_segment([at(rect, 0.25, 0.25), at(rect, 0.75, 0.75)], stroke);
-        painter.line_segment([at(rect, 0.75, 0.25), at(rect, 0.25, 0.75)], stroke);
+pub fn text_line(
+    ui: &egui::Ui,
+    text: &str,
+    pos: egui::Pos2,
+    width: f32,
+    font: FontId,
+    color: Color32,
+) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.));
+    ui.painter()
+        .galley(pos, ui.painter().layout_job(job), color);
+}
+
+pub fn target(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: &str,
+    size: egui::Vec2,
+    draw: Icon,
+) -> egui::Response {
+    let p = Palette::of(ui);
+    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
     }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *value, label)
+    });
+    choice_surface(ui, &response, *value);
+    let fg = if *value { p.accent } else { p.body };
+    let center = rect.center().y;
+    draw(
+        ui.painter(),
+        egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 19., center),
+            egui::Vec2::splat(18.),
+        ),
+        fg,
+    );
+    let text = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(13.), p.text);
+    ui.painter().galley(
+        egui::pos2(rect.left() + 35., center - text.size().y / 2.),
+        text,
+        p.text,
+    );
+    let mark = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 18., center),
+        egui::Vec2::splat(15.),
+    );
+    if *value {
+        ui.painter().rect_filled(mark, 4, p.text);
+        icon::check(ui.painter(), mark.shrink(1.), p.window);
+    } else {
+        ui.painter().rect_stroke(
+            mark,
+            4,
+            Stroke::new(1., p.disabled),
+            egui::StrokeKind::Inside,
+        );
+    }
+    focus_ring(ui, &response);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
 
-    /// A gear.
-    pub fn settings(painter: &Painter, rect: Rect, color: Color32) {
-        let stroke = Stroke::new(1.5, color);
-        let center = rect.center();
-        let radius = rect.width() / 2.0;
-        painter.circle_stroke(center, radius * 0.28, stroke);
-        painter.circle_stroke(center, radius * 0.62, stroke);
-        for i in 0..8 {
-            let angle = std::f32::consts::TAU * i as f32 / 8.0;
-            let out = vec2(angle.cos(), angle.sin());
-            painter.line_segment(
-                [center + out * radius * 0.62, center + out * radius],
-                stroke,
+pub(crate) fn choice_surface(ui: &egui::Ui, response: &egui::Response, active: bool) {
+    let p = Palette::of(ui);
+    let (fill, border) = if active {
+        (p.selected, p.focus)
+    } else if response.hovered() {
+        (p.empty, p.secondary)
+    } else {
+        (p.window, p.border)
+    };
+    ui.painter().rect(
+        response.rect,
+        BUTTON_RADIUS,
+        fill,
+        Stroke::new(1., border),
+        egui::StrokeKind::Inside,
+    );
+}
+
+pub fn icon_choices<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    parts: &[(T, String, Icon)],
+) -> bool {
+    let p = Palette::of(ui);
+    let before = *value;
+    let width = ui.available_width();
+    let gap = 6.;
+    let cell = (width + gap) / parts.len() as f32 - gap;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (choice, label, draw) in parts {
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(cell, 56.), egui::Sense::click());
+            if response.clicked() {
+                *value = *choice;
+            }
+            let active = *choice == *value;
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), active, label)
+            });
+            choice_surface(ui, &response, active);
+            let color = if active { p.accent } else { p.body };
+            draw(
+                ui.painter(),
+                egui::Rect::from_center_size(
+                    egui::pos2(rect.center().x, rect.top() + 17.),
+                    egui::Vec2::splat(21.),
+                ),
+                color,
             );
+            ui.painter().text(
+                egui::pos2(rect.center().x, rect.bottom() - 16.),
+                egui::Align2::CENTER_CENTER,
+                label,
+                if active {
+                    medium(13.)
+                } else {
+                    FontId::proportional(13.)
+                },
+                color,
+            );
+            focus_ring(ui, &response);
+            response.on_hover_cursor(egui::CursorIcon::PointingHand);
         }
-    }
-
-    /// A bin.
-    pub fn discard(painter: &Painter, rect: Rect, color: Color32) {
-        let stroke = Stroke::new(1.5, color);
-        painter.line_segment([at(rect, 0.2, 0.28), at(rect, 0.8, 0.28)], stroke);
-        painter.add(Shape::line(
-            vec![
-                at(rect, 0.4, 0.28),
-                at(rect, 0.4, 0.16),
-                at(rect, 0.6, 0.16),
-                at(rect, 0.6, 0.28),
-            ],
-            stroke,
-        ));
-        painter.add(Shape::closed_line(
-            vec![
-                at(rect, 0.28, 0.28),
-                at(rect, 0.32, 0.85),
-                at(rect, 0.68, 0.85),
-                at(rect, 0.72, 0.28),
-            ],
-            stroke,
-        ));
-    }
+    });
+    before != *value
 }

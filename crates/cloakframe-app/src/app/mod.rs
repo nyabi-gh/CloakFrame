@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::identity::SourceStamp;
-use cloakframe_engine::scan::{MediaKind, ScanRequest, ScanResult, scan};
+use cloakframe_engine::scan::{ScanRequest, ScanResult, scan};
 use cloakframe_engine::session::{SessionError, SessionId};
 use eframe::egui;
 use fluent_bundle::FluentValue;
@@ -14,7 +14,6 @@ use fluent_bundle::FluentValue;
 use cloakframe_core::item::ItemId;
 use cloakframe_core::mask::Overlay;
 
-use crate::a11y;
 use crate::editor::{ReviewScreen, ScreenAct};
 use crate::fonts;
 use crate::gpu_pack::GpuPackRow;
@@ -30,11 +29,13 @@ use crate::thumbnails::Thumbnails;
 use crate::tools::Tools;
 use crate::updates::Updates;
 
+mod inputs;
 mod main_screen;
+mod navigation;
+mod result_preview;
 mod run_screen;
 mod settings_dialog;
 
-use main_screen::result_title;
 use run_screen::PROGRESS_REDRAW;
 pub use run_screen::log_line;
 
@@ -148,7 +149,11 @@ pub struct AppState {
     pub settings_tab: SettingsTab,
     /// How much of the run is done, drawn as a line under the toolbar.
     progress_line: Option<f32>,
-    /// The app's icon at the head of the sidebar, made on first use.
+    /// Automatic until the user explicitly opens or closes the saved reviews.
+    reviews_visible: Option<bool>,
+    list_view: bool,
+    result_filter: run_screen::ResultFilter,
+    compare_original: bool,
     icon: Option<egui::TextureHandle>,
 }
 
@@ -195,6 +200,10 @@ impl AppState {
             dialog_open: false,
             settings_tab: SettingsTab::default(),
             progress_line: None,
+            reviews_visible: None,
+            list_view: false,
+            result_filter: Default::default(),
+            compare_original: false,
             icon: None,
         };
         app.sync_custom_image();
@@ -356,7 +365,13 @@ impl AppState {
         }
         self.take_run_messages();
         if let Some(screen) = &mut self.review {
-            screen.review.take();
+            let review = &mut screen.review;
+            review.take();
+            for outcome in review.published.drain(..) {
+                if let Some(board) = &mut self.board {
+                    board.record_review(&review.id, outcome);
+                }
+            }
         }
         if matches!(self.leaving, Some(LeavingReview::Waiting(_))) {
             self.commands.clear();
@@ -375,6 +390,13 @@ impl AppState {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.sessions.take();
+        if let Some(screen) = &self.review
+            && screen.review.is_done()
+        {
+            self.sessions
+                .list
+                .retain(|saved| saved.id != screen.review.id);
+        }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -461,387 +483,6 @@ impl AppState {
             Screen::Run
         } else {
             Screen::Main
-        }
-    }
-
-    /// The toolbar, the sidebar, the middle and the settings panel. They are laid out by hand
-    /// rather than as egui panels so that Tab goes through them as they read: egui moves focus in
-    /// the order widgets are made, and side panels have to be made before the middle.
-    fn window(&mut self, ui: &mut egui::Ui) {
-        let p = *Palette::of(ui);
-        let whole = ui.max_rect();
-        let screen = self.screen();
-        let sidebar = self.sidebar_shown();
-        let settings = screen == Screen::Main;
-        let below_bar = whole.top() + style::TOOLBAR_HEIGHT;
-        let sidebar_right = whole.left() + if sidebar { style::SIDEBAR_WIDTH } else { 0.0 };
-        let settings_left = whole.right()
-            - if settings {
-                style::INSPECTOR_WIDTH
-            } else {
-                0.0
-            };
-        let bar = egui::Rect::from_x_y_ranges(whole.x_range(), whole.top()..=below_bar);
-        let side =
-            egui::Rect::from_x_y_ranges(whole.left()..=sidebar_right, below_bar..=whole.bottom());
-        let middle =
-            egui::Rect::from_x_y_ranges(sidebar_right..=settings_left, below_bar..=whole.bottom());
-        let panel =
-            egui::Rect::from_x_y_ranges(settings_left..=whole.right(), below_bar..=whole.bottom());
-
-        let painter = ui.painter();
-        painter.rect_filled(whole, 0.0, p.window);
-        if sidebar {
-            let column = egui::Rect::from_x_y_ranges(whole.left()..=sidebar_right, whole.y_range());
-            painter.rect_filled(column, 0.0, p.sidebar);
-        }
-        let empty =
-            screen == Screen::Main && self.found.as_ref().is_none_or(|f| f.files.is_empty());
-        if empty {
-            painter.rect_filled(middle, 0.0, p.empty);
-        }
-
-        if sidebar {
-            let head = egui::Rect::from_x_y_ranges(whole.left()..=sidebar_right, bar.y_range());
-            self.sidebar_head(ui, head);
-        }
-        region(ui, bar, |ui| {
-            self.toolbar(ui, if sidebar { sidebar_right } else { whole.left() })
-        });
-        if sidebar {
-            region(ui, side, |ui| self.sidebar(ui));
-        }
-        region(ui, middle, |ui| {
-            let in_editor = self.review.as_ref().is_some_and(ReviewScreen::in_editor);
-            if !in_editor {
-                let working = self.working();
-                self.updates.bar(ui, &self.tr, working);
-                self.notices_band(ui);
-            }
-            match screen {
-                Screen::Main => self.main_middle(ui),
-                Screen::Run => self.run_view(ui),
-                Screen::Review => self.review_view(ui),
-            }
-        });
-        if settings {
-            region(ui, panel, |ui| self.settings_panel(ui));
-        }
-
-        let painter = ui.painter();
-        let line = egui::Stroke::new(1.0, p.separator);
-        painter.hline(whole.x_range(), below_bar - 0.5, line);
-        if sidebar {
-            painter.vline(sidebar_right - 0.5, whole.y_range(), line);
-        }
-        if settings {
-            painter.vline(settings_left + 0.5, below_bar..=whole.bottom(), line);
-        }
-        if let (Screen::Run, Some(fraction)) = (screen, self.progress_line) {
-            let left = if sidebar { sidebar_right } else { whole.left() };
-            let done = egui::Rect::from_x_y_ranges(
-                left..=left + (whole.right() - left) * fraction,
-                below_bar - 2.0..=below_bar,
-            );
-            painter.rect_filled(done, 0.0, p.text);
-        }
-
-        // A click can open or close a review after the toolbar and the columns were laid out for
-        // the screen before it. Redoing the pass keeps any frame from mixing the two, and has what
-        // the new screen asks of its threads asked in the frame that made the change.
-        if self.screen() != screen || self.sidebar_shown() != sidebar {
-            ui.ctx()
-                .request_discard("the screen changed while it was laid out");
-        }
-    }
-
-    /// The app's icon and name above the sidebar, in the toolbar's height.
-    fn sidebar_head(&mut self, ui: &egui::Ui, head: egui::Rect) {
-        const ICON: f32 = 20.0;
-        let p = Palette::of(ui);
-        let icon = self.icon.get_or_insert_with(|| {
-            // The 512 px icon is scaled down here: egui samples textures without mipmaps, so
-            // drawing it at 20 px would alias.
-            let image = image::load_from_memory_with_format(APP_ICON, image::ImageFormat::Png)
-                .expect("the bundled icon decodes")
-                .resize_exact(64, 64, image::imageops::FilterType::Lanczos3)
-                .into_rgba8();
-            let pixels = egui::ColorImage::from_rgba_unmultiplied([64, 64], image.as_raw());
-            ui.ctx()
-                .load_texture("app-icon", pixels, egui::TextureOptions::LINEAR)
-        });
-        let left = head.left() + 18.0;
-        let picture = egui::Rect::from_min_size(
-            egui::pos2(left, head.center().y - ICON / 2.0),
-            egui::vec2(ICON, ICON),
-        );
-        egui::Image::new((icon.id(), picture.size())).paint_at(ui, picture);
-        ui.painter().text(
-            egui::pos2(picture.right() + 8.0, head.center().y),
-            egui::Align2::LEFT_CENTER,
-            "CloakFrame",
-            style::medium(13.0),
-            p.text,
-        );
-    }
-
-    fn sidebar_shown(&self) -> bool {
-        !self.review.as_ref().is_some_and(ReviewScreen::in_editor)
-    }
-
-    /// The screen's title, what it holds, and its actions at the right.
-    fn toolbar(&mut self, ui: &mut egui::Ui, title_left: f32) {
-        let p = *Palette::of(ui);
-        let tr = Rc::clone(&self.tr);
-        if let Some(screen) = &mut self.review {
-            let act = screen.toolbar(ui, ui.max_rect(), title_left, &tr);
-            self.screen_act(act);
-            return;
-        }
-        let (title, detail) = match self.screen() {
-            Screen::Main => {
-                let detail = self
-                    .found
-                    .as_ref()
-                    .filter(|f| !f.files.is_empty())
-                    .map(|found| {
-                        let count = |kind| found.files.iter().filter(|f| f.kind == kind).count();
-                        tr.with(
-                            "found-counts",
-                            &[
-                                ("photos", FluentValue::from(count(MediaKind::Image))),
-                                ("videos", FluentValue::from(count(MediaKind::Video))),
-                            ],
-                        )
-                    });
-                (tr.get("new-task"), detail)
-            }
-            Screen::Run => self.run_heading(),
-            Screen::Review => unreachable!("the review draws its own toolbar"),
-        };
-        let rect = ui.max_rect();
-        let actions_width = match self.screen() {
-            Screen::Main => self.main_actions_width(ui),
-            Screen::Run => self.run_actions_width(ui),
-            Screen::Review => 0.0,
-        };
-        let title_right = if actions_width > 0.0 {
-            (rect.right() - 14.0 - actions_width - 12.0).max(title_left + 20.0)
-        } else {
-            rect.right() - 20.0
-        };
-        let title_rect =
-            egui::Rect::from_x_y_ranges(title_left + 20.0..=title_right, rect.y_range());
-        let scanning_with_files = self.screen() == Screen::Main
-            && self.scanning.is_some()
-            && self.found.as_ref().is_some_and(|f| !f.files.is_empty());
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(title_rect)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            |ui| {
-                ui.set_clip_rect(title_rect.intersect(ui.clip_rect()));
-                ui.label(
-                    egui::RichText::new(&title)
-                        .font(style::medium(14.0))
-                        .color(p.text),
-                );
-                if let Some(detail) = &detail {
-                    ui.add_space(6.0);
-                    let label = ui.add(
-                        egui::Label::new(egui::RichText::new(detail).color(p.secondary)).truncate(),
-                    );
-                    label.on_hover_text(detail);
-                }
-                if scanning_with_files {
-                    ui.add_space(6.0);
-                    ui.spinner();
-                }
-            },
-        );
-        match self.screen() {
-            Screen::Main => self.main_actions(ui, rect),
-            Screen::Run => self.run_actions(ui, rect),
-            Screen::Review => {}
-        }
-    }
-
-    /// The sidebar's list above, and the way to the settings at its foot.
-    fn sidebar(&mut self, ui: &mut egui::Ui) {
-        const FOOT: f32 = 46.0;
-        let whole = ui.max_rect();
-        let (list, foot) = whole.split_top_bottom_at_y(whole.bottom() - FOOT);
-        region(ui, list, |ui| self.sidebar_list(ui));
-        region(ui, foot, |ui| {
-            let label = self.tr.get("settings-title");
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    let item = style::sidebar_item(ui, false, &label, 30.0, |ui, p| {
-                        let (icon, _) =
-                            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                        style::icon::settings(ui.painter(), icon, p.body);
-                        ui.label(egui::RichText::new(&label).color(p.body));
-                    });
-                    if item.clicked() {
-                        self.command(Command::Settings);
-                    }
-                });
-        });
-    }
-
-    /// The new task or the run, then the reviews earlier runs left (plan 6, M6 scope ②).
-    fn sidebar_list(&mut self, ui: &mut egui::Ui) {
-        let p = *Palette::of(ui);
-        let tr = &self.tr;
-        let mut act = None;
-        egui::ScrollArea::vertical()
-            .id_salt("sidebar-sessions")
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                egui::Frame::NONE
-                    .inner_margin(egui::Margin::symmetric(10, 8))
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        let label = match &self.board {
-                            Some(board) if board.is_over() => {
-                                tr.get(result_title(board, &self.sessions, self.review.as_ref()))
-                            }
-                            Some(_) => tr.get("running"),
-                            None => tr.get("new-task"),
-                        };
-                        let count = match &self.board {
-                            Some(board) => Some(board.items.len()),
-                            None => self.found.as_ref().map(|f| f.files.len()),
-                        }
-                        .filter(|&n| n > 0);
-                        let selected = self.review.is_none();
-                        let item = style::sidebar_item(ui, selected, &label, 30.0, |ui, p| {
-                            ui.label(sidebar_text(&label, selected, p));
-                            if let Some(count) = count {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(
-                                            egui::RichText::new(count.to_string())
-                                                .size(12.0)
-                                                .color(p.secondary),
-                                        );
-                                    },
-                                );
-                            }
-                        });
-                        if item.clicked() && self.review.is_some() {
-                            act = Some(SidebarAct::Close);
-                        }
-                        if let Some(e) = &self.sessions.error {
-                            ui.label(egui::RichText::new(e).size(12.0).color(p.needs_review));
-                        }
-                        if self.sessions.list.is_empty() {
-                            return;
-                        }
-                        let title = tr.get("sessions-title");
-                        ui.add_space(14.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(8.0);
-                            ui.label(
-                                egui::RichText::new(&title)
-                                    .font(style::medium(11.0))
-                                    .color(p.secondary),
-                            );
-                        });
-                        ui.add_space(4.0);
-                        let now = SystemTime::now();
-                        let open_id = self.review.as_ref().map(|r| r.review.id.clone());
-                        a11y::list(ui, &title, |ui| {
-                            for saved in &self.sessions.list {
-                                let row = SessionRow::of(saved, now, tr);
-                                let selected = open_id.as_ref() == Some(&saved.id);
-                                let response = a11y::item(ui, &row.described, |ui| {
-                                    style::sidebar_item(
-                                        ui,
-                                        selected,
-                                        &row.described,
-                                        40.0,
-                                        |ui, p| {
-                                            let count_text = row.count.map(|c| c.to_string());
-                                            let count_width = count_text
-                                                .as_deref()
-                                                .map_or(0.0, |t| style::text_width(ui, t) + 8.0);
-                                            let name_width =
-                                                (ui.available_width() - count_width).max(24.0);
-                                            ui.allocate_ui_with_layout(
-                                                egui::vec2(name_width, ui.available_height()),
-                                                egui::Layout::top_down(egui::Align::Min),
-                                                |ui| {
-                                                    ui.spacing_mut().item_spacing.y = 0.0;
-                                                    ui.add(
-                                                        egui::Label::new(sidebar_text(
-                                                            &row.name, selected, p,
-                                                        ))
-                                                        .truncate(),
-                                                    );
-                                                    if let Some(age) = &row.age {
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                egui::RichText::new(age)
-                                                                    .size(11.0)
-                                                                    .color(p.secondary),
-                                                            )
-                                                            .truncate(),
-                                                        );
-                                                    }
-                                                },
-                                            );
-                                            if let Some(count) = count_text {
-                                                ui.with_layout(
-                                                    egui::Layout::right_to_left(
-                                                        egui::Align::Center,
-                                                    ),
-                                                    |ui| {
-                                                        ui.label(
-                                                            egui::RichText::new(count)
-                                                                .size(12.0)
-                                                                .color(p.secondary),
-                                                        );
-                                                    },
-                                                );
-                                            }
-                                        },
-                                    )
-                                });
-                                let response = response.on_hover_text(&row.detail);
-                                if response.clicked() && row.readable && !selected {
-                                    act = Some(SidebarAct::Open(saved.id.clone()));
-                                }
-                                response.context_menu(|ui| {
-                                    if ui.button(tr.get("session-discard")).clicked() {
-                                        act = Some(SidebarAct::Discard(saved.id.clone()));
-                                    }
-                                });
-                            }
-                        });
-                    });
-            });
-        match act {
-            None => {}
-            Some(SidebarAct::Close) => {
-                if self.review_needs_confirm() {
-                    self.leaving = Some(LeavingReview::Asking(LeaveReview::Close));
-                } else {
-                    self.review = None;
-                    self.sessions_read = false;
-                }
-            }
-            Some(SidebarAct::Open(id)) => {
-                if self.review_needs_confirm() {
-                    self.leaving = Some(LeavingReview::Asking(LeaveReview::Open(id)));
-                } else {
-                    let ctx = ui.ctx().clone();
-                    self.open_review(id, None, &ctx);
-                }
-            }
-            Some(SidebarAct::Discard(id)) => self.discarding = Some(id),
         }
     }
 
@@ -1103,6 +744,16 @@ impl AppState {
 
     fn screen_act(&mut self, act: Option<ScreenAct>) {
         match act {
+            Some(ScreenAct::Done) => {
+                if self
+                    .review
+                    .as_ref()
+                    .is_some_and(|screen| screen.review.is_done())
+                {
+                    self.review = None;
+                    self.sessions_read = false;
+                }
+            }
             Some(ScreenAct::Discard) => {
                 self.discarding = self.review.as_ref().map(|s| s.review.id.clone());
             }
@@ -1137,7 +788,12 @@ impl AppState {
                     self.sessions_read = false;
                 }
                 match self.sessions.discard(&id) {
-                    Ok(()) => self.sessions_read = false,
+                    Ok(()) => {
+                        self.sessions_read = false;
+                        if let Some(board) = &mut self.board {
+                            board.forget_session(&id);
+                        }
+                    }
                     Err(e) => self.notices.push(e.to_string()),
                 }
                 self.discarding = None;
@@ -1153,12 +809,6 @@ enum Screen {
     Main,
     Run,
     Review,
-}
-
-enum SidebarAct {
-    Close,
-    Open(SessionId),
-    Discard(SessionId),
 }
 
 #[derive(Clone)]
@@ -1185,13 +835,16 @@ struct SessionRow {
 }
 
 impl SessionRow {
-    fn of(saved: &Saved, now: SystemTime, tr: &Translator) -> Self {
+    fn of(saved: &Saved, active: Option<&Review>, now: SystemTime, tr: &Translator) -> Self {
         let age = saved
             .created
             .map(|created| crate::clock::when(created, now, tr));
         match &saved.content {
             Ok(loaded) => {
                 let output = &loaded.session.output;
+                let count = active.map_or(loaded.session.items.len(), |review| {
+                    review.session.items.len()
+                });
                 let name = output.file_name().map_or_else(
                     || output.display().to_string(),
                     |n| n.to_string_lossy().into_owned(),
@@ -1199,7 +852,7 @@ impl SessionRow {
                 let mut detail = vec![tr.with(
                     "session-row",
                     &[
-                        ("items", FluentValue::from(loaded.session.items.len())),
+                        ("items", FluentValue::from(count)),
                         ("output", FluentValue::from(output.display().to_string())),
                     ],
                 )];
@@ -1215,7 +868,7 @@ impl SessionRow {
                     .collect();
                 Self {
                     described: described.join(&tr.get("list-separator")),
-                    count: Some(loaded.session.items.len()),
+                    count: Some(count),
                     readable: true,
                     name,
                     age,
@@ -1255,18 +908,54 @@ fn path_button(
         ),
         None => tr.get(choose),
     };
-    let mut button = egui::Button::new(shown)
-        .min_size(egui::vec2(ui.available_width(), style::BUTTON_HEIGHT))
-        .corner_radius(style::BUTTON_RADIUS)
-        .truncate();
-    if path.is_some() {
-        button =
-            button.right_text(egui::RichText::new(tr.get(change)).color(Palette::of(ui).secondary));
-    }
-    let response = ui
-        .add(button)
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let p = Palette::of(ui);
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), style::BUTTON_HEIGHT),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &shown));
+    let border = if response.hovered() {
+        p.secondary
+    } else {
+        p.border
+    };
+    ui.painter().rect(
+        rect,
+        style::BUTTON_RADIUS,
+        p.window,
+        egui::Stroke::new(1., border),
+        egui::StrokeKind::Inside,
+    );
+    let icon = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 19., rect.center().y),
+        egui::Vec2::splat(18.),
+    );
+    let draw = if choose == "choose-folder" {
+        style::icon::folder as style::Icon
+    } else {
+        style::icon::drop_media
+    };
+    draw(ui.painter(), icon, p.secondary);
+    let right = if path.is_some() {
+        ui.painter()
+            .text(
+                egui::pos2(rect.right() - 11., rect.center().y),
+                egui::Align2::RIGHT_CENTER,
+                tr.get(change),
+                egui::FontId::proportional(13.),
+                p.accent,
+            )
+            .left()
+            - 10.
+    } else {
+        rect.right() - 10.
+    };
+    let font = egui::FontId::proportional(14.);
+    let height = ui.fonts_mut(|f| f.row_height(&font));
+    let start = egui::pos2(icon.right() + 6., rect.center().y - height / 2.);
+    style::text_line(ui, &shown, start, right - start.x, font, p.body);
     style::focus_ring(ui, &response);
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     match path {
         Some(path) => response.on_hover_text(path.display().to_string()),
         None => response,
@@ -1297,9 +986,9 @@ fn region<R>(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui
 
 /// The chosen sidebar entry is in the heavier face.
 fn sidebar_text(text: &str, selected: bool, p: &Palette) -> egui::RichText {
-    let text = egui::RichText::new(text).color(p.text);
+    let text = egui::RichText::new(text).color(if selected { p.accent } else { p.body });
     if selected {
-        text.font(style::medium(13.0))
+        text.font(style::medium(14.0))
     } else {
         text
     }
@@ -1459,7 +1148,11 @@ mod tests {
         let mut state = AppState::new(Settings::default(), None, Vec::new());
         let (send, recv) = std::sync::mpsc::channel();
         state.running = Some(run::Running::from_receiver(recv));
-        state.board = Some(Board::new(std::time::Instant::now(), PathBuf::from("out")));
+        state.board = Some(Board::new(
+            std::time::Instant::now(),
+            PathBuf::from("out"),
+            Default::default(),
+        ));
         state.quit = Quit::AfterRun;
         state.take_run_messages();
         assert!(
@@ -1487,7 +1180,11 @@ mod tests {
     #[test]
     fn a_queued_item_with_progress_is_analyzing() {
         let tr = Translator::new(Language::En);
-        let mut board = Board::new(std::time::Instant::now(), PathBuf::from("out"));
+        let mut board = Board::new(
+            std::time::Instant::now(),
+            PathBuf::from("out"),
+            Default::default(),
+        );
         let (started, waiting) = (ItemId(1), ItemId(2));
         board.take(run::Message::Started {
             items: vec![
@@ -1501,7 +1198,7 @@ mod tests {
             (started, Progress { done: 3, total: 10 }),
             (waiting, Progress { done: 0, total: 10 }),
         ]);
-        let row = |item, input| RunRow::of(&board, item, Path::new(input), &progress, false, &tr);
+        let row = |item, input| RunRow::of(&board, item, Path::new(input), &progress, &tr);
 
         let analyzing = row(started, "clip.mp4");
         assert_eq!(analyzing.state, "Analyzing");
@@ -1519,7 +1216,11 @@ mod tests {
         let mut state = AppState::new(Settings::default(), None, Vec::new());
         let (_send, recv) = std::sync::mpsc::channel();
         state.running = Some(run::Running::from_receiver(recv));
-        let mut board = Board::new(std::time::Instant::now(), PathBuf::from("out"));
+        let mut board = Board::new(
+            std::time::Instant::now(),
+            PathBuf::from("out"),
+            Default::default(),
+        );
         board.take(run::Message::Started {
             items: vec![(ItemId(0), PathBuf::from("clip.mp4"))],
             progress: Default::default(),
@@ -1538,7 +1239,11 @@ mod tests {
     #[test]
     fn only_the_rows_on_screen_ask_for_thumbnails() {
         let mut state = AppState::new(Settings::default(), None, Vec::new());
-        let mut board = Board::new(std::time::Instant::now(), PathBuf::from("out"));
+        let mut board = Board::new(
+            std::time::Instant::now(),
+            PathBuf::from("out"),
+            Default::default(),
+        );
         board.take(run::Message::Started {
             items: (0..300)
                 .map(|i| (ItemId(i), PathBuf::from(format!("missing-{i}.jpg"))))

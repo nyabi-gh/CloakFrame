@@ -36,7 +36,11 @@ pub fn window(ctx: &egui::Context, state: &mut AppState) {
                 .inner_margin(egui::Margin::symmetric(24, 12))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(&title).font(style::medium(14.0)));
+                        ui.label(
+                            egui::RichText::new(&title)
+                                .font(style::medium(19.0))
+                                .color(p.text),
+                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let close = tr.get("close");
                             if style::icon_button(ui, &close, style::icon::close).clicked() {

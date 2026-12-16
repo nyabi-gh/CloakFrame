@@ -14,8 +14,9 @@ use cloakframe_engine::photo::decode::thumbnail;
 use cloakframe_engine::scan::MediaKind;
 use eframe::egui;
 
-/// Pixels along the longer side: enough for a 128-point cell at twice the pixel density.
+/// Only a single input can fill the workspace. Keep batch textures small.
 const SIDE: u32 = 256;
+const PREVIEW_SIDE: u32 = 1024;
 /// Kept when not on screen; more stay while the screen shows more.
 const KEPT: usize = 200;
 
@@ -29,6 +30,7 @@ type Made = (PathBuf, Option<Picture>, Option<f64>);
 pub type VideoTools = (PathBuf, PathBuf);
 
 pub struct Thumbnails {
+    pub(crate) single: bool,
     requests: mpsc::Sender<(PathBuf, MediaKind)>,
     made: mpsc::Receiver<Made>,
     cancel: CancelToken,
@@ -43,6 +45,15 @@ pub struct Thumbnails {
 
 impl Thumbnails {
     pub fn new(ctx: &egui::Context, video: Option<VideoTools>) -> std::io::Result<Self> {
+        Self::for_inputs(ctx, video, false)
+    }
+
+    pub(crate) fn for_inputs(
+        ctx: &egui::Context,
+        video: Option<VideoTools>,
+        single: bool,
+    ) -> std::io::Result<Self> {
+        let side = if single { PREVIEW_SIDE } else { SIDE };
         let (requests, incoming) = mpsc::channel::<(PathBuf, MediaKind)>();
         let (send, made) = mpsc::channel();
         let cancel = CancelToken::new();
@@ -56,10 +67,10 @@ impl Thumbnails {
                         return;
                     }
                     let (picture, seconds) = match kind {
-                        MediaKind::Image => (thumbnail(&path, SIDE, &budget, &token).ok(), None),
+                        MediaKind::Image => (thumbnail(&path, side, &budget, &token).ok(), None),
                         MediaKind::Video => video
                             .as_ref()
-                            .and_then(|tools| first_frame(tools, &path, &token))
+                            .and_then(|tools| first_frame(tools, &path, side, &token))
                             .map_or((None, None), |(picture, seconds)| (Some(picture), seconds)),
                     };
                     if send.send((path, picture, seconds)).is_err() {
@@ -69,6 +80,7 @@ impl Thumbnails {
                 }
             })?;
         Ok(Self {
+            single,
             requests,
             made,
             cancel,
@@ -98,7 +110,8 @@ impl Thumbnails {
         if let Some(seconds) = seconds {
             self.seconds.insert(path.clone(), seconds);
         }
-        while self.textures.len() > KEPT {
+        let limit = if self.single { 2 } else { KEPT };
+        while self.textures.len() > limit {
             // What the last pass asked for is still on screen.
             let Some(old) = self
                 .textures
@@ -162,10 +175,11 @@ impl Thumbnails {
 fn first_frame(
     (ffmpeg, ffprobe): &VideoTools,
     path: &Path,
+    side: u32,
     cancel: &CancelToken,
 ) -> Option<(Picture, Option<f64>)> {
     let opened = source::open(ffprobe, path, cancel).ok()?;
-    let size = frame_size(&opened.spec, Some(SIDE));
+    let size = frame_size(&opened.spec, Some(side));
     let frame = source_frame(ffmpeg, path, &opened.spec, &opened.frames, 0, size, cancel).ok()?;
     let rgba = frame
         .data

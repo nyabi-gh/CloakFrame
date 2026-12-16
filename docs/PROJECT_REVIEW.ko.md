@@ -1,9 +1,14 @@
 # CloakFrame 2 프로젝트 종합 분석 및 검토 보고서
 
+> 2026-12-16 갱신. `62f6116` 이후 작업 화면과 검토 흐름은 [최신 UI 분석](UI_UX_REDESIGN.ko.md)과
+> [사용 안내](USAGE.ko.md)에 정리했습니다. 4~8장의 코드 링크는 최초 점검 당시의 줄을 가리킵니다.
+> 현재 코드는 [작업 화면](../crates/cloakframe-app/src/app)과 [검토 편집기](../crates/cloakframe-app/src/editor)로 나뉩니다.
+> 출시 전 확인할 항목은 [로드맵](ROADMAP.md)을 기준으로 합니다.
+
 - **작성일**: 2026-12-11
 - **최초 분석 기준**: `main` 브랜치 `b9c8ca8` (워크스페이스 버전 `2.0.0-preview.4`)
-- **최종 현행화 기준**: `main` 브랜치 `74fbdef` (후속 회귀 수정·하드닝·영상 감지/추적·`CustomImage` 통합·UI 모듈 분할·2.0 문서 개정 전수 반영)
-- **검증 결과**:
+- **이전 후속 점검 기준**: `main` 브랜치 `74fbdef` (후속 회귀 수정·하드닝·영상 감지/추적·`CustomImage` 통합·UI 모듈 분할·2.0 문서 개정 전수 반영)
+- **당시 검증 결과**:
   - `cargo fmt --check`: 통과
   - `cargo clippy --workspace --all-targets -- -D warnings`: 경고 0건 통과 (`--all-features`는 로컬 Windows 환경에 `nasm`이 없어 `turbojpeg-sys`의 `require-simd` 빌드 단계에서 중단)
   - `cargo test --workspace --locked`: 외부 시험 자산·FFmpeg·ORT·FAT32 환경변수(`CLOAKFRAME_*`)를 요구하는 시험을 제외한 단위·통합·UI 시험 전수 통과 (`cloakframe-core` 113개, `cloakframe-engine` 단위·파이프라인 270+개, `cloakframe-app` 단위 64개·UI 37개 등)
@@ -25,7 +30,7 @@
 
 ## 2. 현재 진행 상황
 
-[재작성 계획](RUST_PORT_PLAN.md) 기준 **M0~M6 완료**, **M7 상당 부분 완료(~75%)**, **M8 로컬 개발·하드닝·문서 완료(외부 실기기 비교·원어민 검수 대기)** 상태입니다.
+[재작성 계획](RUST_PORT_PLAN.md)의 M0~M6을 완료했습니다. M7의 배포 경로와 M8의 실기기·접근성·번역 검증이 남았습니다.
 
 | 마일스톤 | 상태 | 핵심 달성 내역 |
 | --- | --- | --- |
@@ -35,9 +40,9 @@
 | **M3** 모델·GPU·타일 | 완료 | YOLO5Face-n/YuNet/YOLOv9-t, CoreML/DML/CPU 폴백, HTTPS allowlist 다운로드, 타일 피라미드 및 오탐 억제 |
 | **M4** 영상 시간축·인코딩 | 완료 | `TimelineSpec`, VFR→CFR 매핑, D1 색 태그, P-3/P-4/P-5 검증, HW→SW 인코더 폴백, ffprobe fuzz |
 | **M5** 영상 감지·추적·검토 | 완료 | 스트리밍 양방향 추적(영상 길이와 무관한 RAM), 장면 전환(P-6), 세션 레코드, gap 해결 규칙, 저해상도 미리보기 |
-| **M6** 데스크톱 앱(GUI) | 완료 | 3단 데스크톱 UX, 사진 타일/영상 타임라인 편집기, 설정/모델/업데이트 UI, CoreML `batch=1` 최적화 |
-| **M7** 패키징·업데이트 | **진행 중 (~75%)** | Windows Velopack 설치본, Linux AppImage, 소스 빌드 FFmpeg `9.0.2-1`, Ed25519 서명 피드(`2.0.0-preview.1`~`preview.4` 배포 완료), Linux CUDA GPU 팩 구현 |
-| **M8** 검증·안정화 | **로컬 작업 완료** | UI/UX 전면 개편(`b9c8ca8`), 회귀·안전성 핫픽스(`be3d0f5`~`5615ea0`), 영상 감지·추적 위험 2건 해소(`4192e04`, `cd23513`), `CustomImage` 전 경로 통합(`a57be23`, `9b76ab1`), 남은 저위험 9건 해소(`707010d`, `16e23fb`), UI 모듈 분할(`79741ba`), 2.0 릴리스 문서 개정(`74fbdef`) 완료 |
+| **M6** 데스크톱 앱(GUI) | 완료 | 파일 작업 공간과 접이식 검토함, 오른쪽 설정 패널, 사진·영상 편집기, 검토 후 저장 결과와 사본 비교, CoreML `batch=1` 최적화 |
+| **M7** 패키징·업데이트 | **진행 중** | Windows Velopack 설치본, Linux AppImage, 소스 빌드 FFmpeg `9.0.2-1`, Ed25519 서명 피드(`2.0.0-preview.1`~`preview.4` 배포 완료), Linux CUDA GPU 팩 구현 |
+| **M8** 검증·안정화 | **검증 중** | UI/UX 전면 개편(`b9c8ca8`), 회귀·안전성 핫픽스(`be3d0f5`~`5615ea0`), 영상 감지·추적 위험 2건 해소(`4192e04`, `cd23513`), `CustomImage` 전 경로 통합(`a57be23`, `9b76ab1`), 남은 저위험 9건 해소(`707010d`, `16e23fb`), UI 모듈 분할(`79741ba`), 2.0 릴리스 문서 개정(`74fbdef`) 완료 |
 
 ---
 
@@ -48,7 +53,7 @@
 2. **실기기 및 최소 OS 검증**:
    - 깨끗한 **Windows 10 1903 VM**에서의 설치·오프라인 실행·업데이트·제거 확인.
    - **실제 Linux 데스크톱(Wayland/X11)** 및 구형 NVIDIA GPU에서의 AppImage 실행·업데이트·CUDA GPU 팩 검증.
-3. **릴리스 산출물 보강**: [`.github/workflows/release.yml`](../.github/workflows/release.yml)의 정식 릴리스 분기(현재 `--prerelease` 고정), **SBOM 및 `manifests/native.toml` 첨부**.
+3. **릴리스 산출물 검증**. [릴리스 워크플로](../.github/workflows/release.yml)는 `62f6116` 기준으로 플랫폼별 CycloneDX 1.5 목록 세 개와 태그의 `manifests/native.toml`을 초안에 첨부합니다. 다음 태그의 [배포 절차](RELEASING.md)에서 파일과 버전을 확인해야 합니다. 정식 릴리스 경로는 별도 과제입니다.
 4. **모델 미러 구축**: 현재 모든 모델이 GitHub 단일 URL에 의존([`crates/cloakframe-engine/src/model_files/mod.rs:50-92`](../crates/cloakframe-engine/src/model_files/mod.rs))하여 GitHub 504 장애 시 앱에서 모델을 받을 수 없습니다.
 5. **법률 검토**: Linux CUDA GPU 팩의 NVIDIA 약관 동의 흐름 및 AppImage 런타임 정적 링크 `libfuse`(LGPL) 고지 적정성 확인.
 
@@ -71,13 +76,13 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
 ### A. 높음 — 즉시 수정 권장 (모두 완료: `be3d0f5`)
 
 #### 1. [회귀 · 개인정보 위험] `Cmd/Ctrl+Enter` 승인 단축키가 차단 상태에서 얼굴/트랙 마스킹을 해제함
-- **위치**: [`crates/cloakframe-app/src/editor.rs:1972-1987`](../crates/cloakframe-app/src/editor.rs), [`crates/cloakframe-app/src/video_editor.rs:656-671`](../crates/cloakframe-app/src/video_editor.rs)
+- **위치**: [`crates/cloakframe-app/src/editor.rs:1972-1987`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/editor.rs#L1972-L1987), [`crates/cloakframe-app/src/video_editor.rs:656-671`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/video_editor.rs#L656-L671)
 - **원인**: `egui::Key::Enter if m.command && open && can_approve && draft.unresolved() == 0` 조건이 거짓일 때(미해결 문제가 남아 있거나 항목 진입 후 0.5초 승인 대기 중), 바로 아래 `egui::Key::Enter if open` 분기로 **폴스루(fall-through)** 됩니다.
 - **영향**: 사용자가 승인하려고 `Cmd/Ctrl+Enter`를 눌렀는데 승인이 막혀 있으면, 선택된 얼굴 또는 추적 대상의 마스킹이 **예기치 않게 해제(`draft.toggle` / `draft.toggle_track`)** 됩니다.
 - **수정 방향**: `m.command`가 참인 `Enter`를 별도 분기로 완전히 흡수하거나, 일반 `Enter` 분기에 `!m.command` 조건을 추가해야 합니다.
 
 #### 2. [회귀 · 기능 고장] `F6` 패널 전환 단축키가 인스펙터에서 캔버스로 복귀하지 못함
-- **위치**: [`crates/cloakframe-app/src/editor.rs:661-671, 1077-1079, 1968-1971`](../crates/cloakframe-app/src/editor.rs), [`crates/cloakframe-app/src/video_editor.rs:256-262, 652-655`](../crates/cloakframe-app/src/video_editor.rs)
+- **위치**: [`crates/cloakframe-app/src/editor.rs:661-671`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/editor.rs#L661-L671), [`1077-1079`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/editor.rs#L1077-L1079), [`1968-1971`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/editor.rs#L1968-L1971), [`crates/cloakframe-app/src/video_editor.rs:256-262`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/video_editor.rs#L256-L262), [`652-655`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/video_editor.rs#L652-L655)
 - **원인**:
   - `inspector()`가 매 프레임 끝에 `if focus_footer { editor.focus_inspector = false; }`로 플래그를 즉시 초기화합니다(`editor.rs:1077`).
   - 이어지는 `editor.rs:661`에서 `key_pressed(F6)`을 검사할 때 `editor.focus_inspector`는 항상 `false`이므로, 인스펙터에 포커스가 있을 때 `F6`을 눌러도 `if editor.focus_inspector` 분기에 들어가지 못하고 `else`만 실행되어 캔버스로 돌아오지 못합니다.
@@ -85,17 +90,17 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
 - **수정 방향**: 현재 포커스 위치(캔버스 vs 인스펙터)를 실제 포커스 상태(`canvas_focused`)로 판별해 전환하고, `video_editor`도 `focus_inspector`를 존중하도록 통일해야 합니다.
 
 #### 3. [회귀 · UI 깨짐] 상단 알림 배너(`notices_band`) 닫기 버튼이 긴 알림에서 화면 밖으로 밀림
-- **위치**: [`crates/cloakframe-app/src/app.rs:921-929`](../crates/cloakframe-app/src/app.rs)
+- **위치**: [`crates/cloakframe-app/src/app.rs:921-929`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/app.rs#L921-L929)
 - **원인**: `ui.horizontal` 안에서 `Label::wrap()`이 닫기 버튼 폭을 남기지 않고 `available_width()` 전체를 차지한 뒤, 그 오른쪽에 `right_to_left`로 닫기 아이콘 버튼을 배치합니다. 경로가 포함된 오류 알림(`shell-failed`, `settings.toml` 저장 오류 등)에서 닫기 버튼이 클리핑되어 보이지 않거나 클릭할 수 없게 됩니다.
 - **수정 방향**: 닫기 버튼을 먼저 `right_to_left`로 배치하거나, 라벨에 `available_width() - close_width`로 명시적 폭을 지정해야 합니다.
 
 #### 4. [보안/프라이버시 · 계획 미이행] 릴리스 빌드 크래시 덤프 차단 미구현
-- **위치**: [`crates/cloakframe-app/src/main.rs:227-249`](../crates/cloakframe-app/src/main.rs), [`crates/cloakframe-engine/src/bin/cloakframe-cli.rs:1087`](../crates/cloakframe-engine/src/bin/cloakframe-cli.rs)
+- **위치**: [`crates/cloakframe-app/src/main.rs:227-249`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/main.rs#L227-L249), [`crates/cloakframe-engine/src/bin/cloakframe-cli.rs:1087`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-engine/src/bin/cloakframe-cli.rs#L1087)
 - **원인**: 계획 5장("릴리스 빌드 크래시 덤프 차단") 및 1.12.0의 프라이버시 원칙과 달리, Unix `RLIMIT_CORE = 0`, Linux `PR_SET_DUMPABLE = 0`, Windows `SetErrorMode` / `WerSetFlags` 호출이 코드베이스 어디에도 구현되어 있지 않습니다.
 - **영향**: 릴리스 앱·CLI가 비정상 종료할 경우 OS 크래시 덤프에 복호화된 원본 사진·영상 픽셀 메모리가 기록될 수 있습니다.
 
 #### 5. [잠재적 메모리 안전성 · Windows] 메뉴 교체 실패 또는 종료 시 `accelerators::TABLE`에 해제된 `HACCEL` 잔존
-- **위치**: [`crates/cloakframe-app/src/main.rs:50-55, 64-75, 94-106, 219`](../crates/cloakframe-app/src/main.rs)
+- **위치**: [`crates/cloakframe-app/src/main.rs:50-55`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/main.rs#L50-L55), [`64-75`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/main.rs#L64-L75), [`94-106`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/main.rs#L94-L106), [`219`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/main.rs#L219)
 - **원인**: `follow_view_choices()`에서 이전 메뉴를 제거·드롭한 뒤 `attach_menu`가 실패하거나, `on_exit()`으로 `App`이 드롭될 때 전역 `accelerators::TABLE`을 `0`으로 초기화하지 않습니다. `with_msg_hook`가 종료 도중 메시지를 받으면 해제된 `HACCEL`로 `TranslateAcceleratorW`를 호출할 위험이 있습니다.
 
 ---
@@ -164,16 +169,16 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
 ## 6. UI/UX, 접근성 및 다국어(i18n) 검토
 
 ### UI/UX 개선점
-1. **모자이크 강도 수치 불일치**: UI는 `1..=9`(오른쪽=더 강함)로 표시하지만 `settings.toml`과 향후 CLI는 셀 수 `4..=12`(작을수록 강함)를 사용합니다([`crates/cloakframe-app/src/app.rs:1622-1632`](../crates/cloakframe-app/src/app.rs)). 설정·CLI 문서화 및 단위 통일 검토가 필요합니다.
-2. **영상 타임라인 스크롤바 겹침**: [`crates/cloakframe-app/src/video_editor.rs:985-995`](../crates/cloakframe-app/src/video_editor.rs)에서 `ScrollArea::vertical` 내부를 `lanes_view.width()` 전체 폭으로 할당해, 트랙이 많아 세로 스크롤바가 나타날 때 타임라인 우측 끝 구간이 스크롤바와 겹칠 수 있습니다.
-3. **비메인 화면에서의 메뉴 항목 활성 상태**: `Screen::Run` / `Screen::Review` 상태에서도 `파일 추가` / `폴더 추가` 메뉴가 활성 상태로 남아 클릭 시 조용히 무시됩니다([`crates/cloakframe-app/src/app.rs:1041-1054`](../crates/cloakframe-app/src/app.rs)).
-4. **정보 창(`About`) 크레이트 고지**: 패키지는 `RUST_CRATE_NOTICES.txt`를 동봉하지만, 앱 내 정보 창([`crates/cloakframe-app/src/about.rs:9-10`](../crates/cloakframe-app/src/about.rs))은 `THIRD_PARTY_NOTICES.txt`와 `OFL.txt`만 표시합니다.
+1. **모자이크 강도 수치 불일치**: UI는 `1..=9`(오른쪽=더 강함)로 표시하지만 `settings.toml`과 향후 CLI는 셀 수 `4..=12`(작을수록 강함)를 사용합니다([`crates/cloakframe-app/src/app.rs:1622-1632`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/app.rs#L1622-L1632)). 설정·CLI 문서화 및 단위 통일 검토가 필요합니다.
+2. **영상 타임라인 스크롤바 겹침**: [`crates/cloakframe-app/src/video_editor.rs:985-995`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/video_editor.rs#L985-L995)에서 `ScrollArea::vertical` 내부를 `lanes_view.width()` 전체 폭으로 할당해, 트랙이 많아 세로 스크롤바가 나타날 때 타임라인 우측 끝 구간이 스크롤바와 겹칠 수 있습니다.
+3. **비메인 화면에서의 메뉴 항목 활성 상태**: `Screen::Run` / `Screen::Review` 상태에서도 `파일 추가` / `폴더 추가` 메뉴가 활성 상태로 남아 클릭 시 조용히 무시됩니다([`crates/cloakframe-app/src/app.rs:1041-1054`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/app.rs#L1041-L1054)).
+4. **정보 창(`About`) 크레이트 고지**: 패키지는 `RUST_CRATE_NOTICES.txt`를 동봉하지만, 앱 내 정보 창([`crates/cloakframe-app/src/about.rs:9-10`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/about.rs#L9-L10))은 `THIRD_PARTY_NOTICES.txt`와 `OFL.txt`만 표시합니다.
 5. **Linux 데스크톱 통합**: `main.rs`가 `ViewportBuilder`에 `.with_app_id(...)`와 `.with_icon(...)`을 지정하지 않아 Wayland/X11 작업 표시줄 아이콘 그룹핑(`StartupWMClass=CloakFrameApp`)이 어긋날 수 있습니다.
 
 ### 다국어(i18n) 점검 (`en.ftl`, `ko.ftl`, `ja.ftl`)
 - **구조 정합성**: 3개 언어 모두 정확히 **402개 키**, 누락·중복·플레이스홀더 불일치 **0건**.
 - **미사용 키 4개**: `found-summary`, `no-output-folder`, `session-open`, `sample-title` (3개 언어 공통 제거 가능).
-- **포맷 표기 누락 (`drop-formats`)**: 3개 언어 모두 `MP4, MOV, WebM`만 표기하고 실제 지원하는 **`M4V`**가 누락됨([`scan.rs:11`](../crates/cloakframe-engine/src/scan.rs)).
+- **포맷 표기 누락 (`drop-formats`)**: 3개 언어 모두 `MP4, MOV, WebM`만 표기하고 실제 지원하는 **`M4V`**가 누락됨([`scan.rs:11`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-engine/src/scan.rs#L11)).
 - **`ko.ftl` 용어 불일치**:
   - `동영상`(18곳) vs `영상`(11곳 잔존: `ko.ftl:90-94, 210-212, 304, 308, 317, 332, 334`).
   - 출력 폴더 3종 혼용: `저장 위치` / `저장 폴더` / `출력 폴더`.
@@ -199,8 +204,8 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
    - `crates/cloakframe-app/src/video_editor.rs`: 1,231줄
    - `app.rs`와 `editor.rs`는 화면/컴포넌트 단위로 서브모듈화하면 변경 영향과 회귀 위험을 크게 낮출 수 있습니다.
 2. **성능 병목**:
-   - **UI 프레임당 O(N²) 진행률 계산**([`crates/cloakframe-app/src/progress.rs:40-63`](../crates/cloakframe-app/src/progress.rs)): `average` 클로저가 `items` 루프 안에서 호출되어 대량 배치 시 매 프레임 수백만 회 이상 순회합니다. 루프 전 종류별 평균을 1회만 계산하면 O(N)으로 개선됩니다.
-   - **실행 화면 행 검색**([`crates/cloakframe-app/src/app.rs:2240-2243`](../crates/cloakframe-app/src/app.rs)): 보이는 행마다 `found.files.iter().find(...)` 선형 탐색.
+   - **UI 프레임당 O(N²) 진행률 계산**([`crates/cloakframe-app/src/progress.rs:40-63`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/progress.rs#L40-L63)): `average` 클로저가 `items` 루프 안에서 호출되어 대량 배치 시 매 프레임 수백만 회 이상 순회합니다. 루프 전 종류별 평균을 1회만 계산하면 O(N)으로 개선됩니다.
+   - **실행 화면 행 검색**([`crates/cloakframe-app/src/app.rs:2240-2243`](https://github.com/nyabi-gh/CloakFrame/blob/b9c8ca8d88fb6a15f9d3befa5c9a6673b16a1197/crates/cloakframe-app/src/app.rs#L2240-L2243)): 보이는 행마다 `found.files.iter().find(...)` 선형 탐색.
    - **엔진 내부**: `video/tracking.rs:180-285`의 정방향 `ByteTracker` 3회 순회 및 O(T²) 요약 조회(`:251-254`), `ordered.rs:72-75`의 head-of-line 블로킹(느린 영상 뒤의 사진들이 유휴 대기), `detect/resize.rs:145`의 행별 `Vec<i32>` 반복 할당, `tracking/stream.rs:323-325`의 `PostProcessor::ended` 누적.
 3. **`unsafe` 감사**:
    - `cloakframe-core` 0건, `cloakframe-engine` Win32/Unix/FFI 9개 영역은 모두 안전성 주석과 경계 검사가 적절하며 건전합니다(`cloakframe-cli.rs` `SIGHUP` 핸들러의 `errno` 보존만 보완).
@@ -262,7 +267,7 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
 ### 2단계: M7 완료 (배포 체계 완성)
 1. macOS Developer ID 서명·공증 DMG + Sparkle 2.9.4 통합.
 2. Windows 10 1903 VM 및 실제 Linux 데스크톱(Wayland) 검증.
-3. 릴리스 워크플로에 SBOM·`manifests/native.toml` 첨부, 정식 릴리스 경로 정비, 모델 미러 구축.
+3. 다음 배포본의 SBOM과 `manifests/native.toml` 검증, 정식 릴리스 경로 정비, 모델 미러 구축.
 
 ### 3단계: M8 품질·기능·문서 완성 (2.0.0 Stable)
 1. **다음 1순위 — 1.12.1 대비 감지 품질·속도 비교** 및 장시간 실행·Windows DirectML(NVIDIA/Intel/AMD) 실기기 검증.
@@ -270,4 +275,4 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
 
 ### 다음 세션 시작 가이드
 - **먼저 확인할 것**: `gh run list --limit 5`로 최신 `CI` 및 `Benchmark` 워크플로 통과 여부 확인.
-- **권장 시작 작업**: M7 외부 배포 과제(macOS Developer ID 서명·Sparkle, 릴리스 워크플로 SBOM/`manifests/native.toml`·정식 릴리스 경로, 모델 미러) 또는 실기기 검증(1.12.1 비교, Windows 10 1903 VM, Linux 데스크톱).
+- **권장 시작 작업**: M7 외부 배포 과제(macOS Developer ID 서명·Sparkle, 배포 파일 검증·정식 릴리스 경로, 모델 미러) 또는 실기기 검증(1.12.1 비교, Windows 10 1903 VM, Linux 데스크톱).

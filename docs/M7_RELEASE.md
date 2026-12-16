@@ -1,5 +1,7 @@
 # M7: 릴리스 workflow(macOS preview·Windows)
 
+> macOS와 Windows 패키지를 처음 연결한 시점의 기록이다. Linux AppImage와 플랫폼별 SBOM이 추가된 현재 절차는 [배포 안내](RELEASING.md)에 있다.
+
 작성 2026-10-30, 브랜치 `m7-release-windows`(main `a3e4c5f` 위). [ROADMAP](ROADMAP.md) M7 "Installers"·"Updates"의 릴리스 job 부분이다. 절차는 [RELEASING](RELEASING.md#preview)에 있다.
 
 ## 결정(2026-10-30, 메인테이너가 추천대로)

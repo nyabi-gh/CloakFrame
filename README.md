@@ -14,24 +14,32 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-6366f1?style=flat-square" alt="License"></a>
 </p>
 
+[한국어 사용 안내](docs/USAGE.ko.md) · [Documentation](docs/README.md) ·
+[Preview notes](docs/PREVIEW_NOTES.md) · [Changelog](CHANGELOG.md#unreleased)
+
+![New Task workspace with a drop area, mask controls and a sample photo before and after masking](docs/images/workspace-en.png)
+
+This guide shows the development version on `main`. The example uses both detectors and
+**Mosaic**. A new setup starts with **Faces** and **Fill** selected.
+
 ## Download
 
-Download CloakFrame 2 from the [releases page](https://github.com/nyabi-gh/CloakFrame/releases):
-the installer for Windows, the archive/DMG for macOS, or the `.AppImage` for Linux.
+Choose a **CloakFrame 2 preview** on the [releases page](https://github.com/nyabi-gh/CloakFrame/releases).
+The stable release badge may point to 1.x. Published previews may have an earlier layout.
 
 | Platform | Requires |
 | --- | --- |
-| **Windows** | Windows 10 version 1903 or later, 64-bit (x64) |
-| **macOS** | macOS 15 or later, Apple silicon |
-| **Linux** | x86_64 with glibc 2.39 or later, such as Ubuntu 24.04, Debian 13, Fedora 43, or Arch |
+| **Windows** | Windows 10 version 1903 or later, 64-bit (x64). Run the Setup installer. |
+| **macOS** | macOS 15 or later, Apple silicon. Extract the ZIP and move **CloakFrame Preview** to Applications. |
+| **Linux** | x86_64 with glibc 2.39 or later, such as Ubuntu 24.04, Debian 13, Fedora 43, or Arch. Download the AppImage. |
 
 On Linux, make the AppImage executable first:
 `chmod +x CloakFrame-*-Linux-x86_64.AppImage`. On systems without FUSE, run it with
 `APPIMAGE_EXTRACT_AND_RUN=1`.
 
-CloakFrame checks for signed updates and installs them only after you agree (automatic updates
-are active on Windows and Linux; see [docs/PREVIEW_NOTES.md](docs/PREVIEW_NOTES.md) for current
-preview packaging details).
+Windows and Linux check for signed updates and install them only after you agree.
+The macOS preview is ad-hoc signed, has no notarization and requires a manual download for
+each update. See [preview installation notes](docs/PREVIEW_NOTES.md).
 
 > [!NOTE]
 > **Coming from CloakFrame 1.x:** CloakFrame 1.x does not update to 2 — install CloakFrame 2 as
@@ -42,18 +50,30 @@ preview packaging details).
 
 ## How it works
 
-1. **Drop** photos, videos, or whole folders into the window (or click **Add…**).
-2. **Choose** what to hide — faces, license plates, or both — and how: solid fill (default),
-   mosaic, blur with soft edges, or an image of your own. Adjust the shape (rectangle or ellipse
-   for fill, mosaic, and blur) and coverage (narrow, standard, or wide) with a live preview.
-3. **Start.** CloakFrame saves anonymized copies to the output folder. Your originals are never
-   modified.
+1. **Add files.** Drop photos, videos, or folders into the window, or use **Choose Files…** or
+   **Choose Folder…**. Use **Add…** to extend a batch. Switch between the grid and list to check
+   names and remove individual files. Select an audio or photo metadata notice to change what
+   the copies will keep.
+2. **Choose what to hide.** Select faces, license plates, or both. Choose solid fill (the
+   default), mosaic, soft-edged blur, or your own image. The two sample pictures show how
+   shape, coverage, and strength affect the mask. If a model is missing, read its terms and
+   download it from the workspace.
+3. **Check the output folder and press Start.** With **Review before saving** on by default,
+   CloakFrame analyzes the inputs and saves **Reviews** for later. Keep the originals in place.
+   With review off, it saves copies automatically when there are no unresolved problems.
+   Your originals stay intact.
+4. **Review and save.** **Start Review** opens the editor for a single pending file or a queue
+   for a batch. Match numbered areas to the list, exclude false detections, and draw missed
+   areas or video tracks. Zoom in, step through video frames, and toggle **Preview** or hold
+   `Space` for photos and `M` for videos. **Mask during playback** controls what you see while
+   the video is playing. Use **Approve and Save** or `Cmd/Ctrl+Enter` to save.
+5. **Check the saved files.** In a mixed batch, use **Check before sharing** to find copies
+   saved with warnings or exported without anonymization. For a single saved file, turn on
+   **Compare with original** to see both versions side by side. Video comparison shows only
+   the first frame. Open the saved video and play it to the end, including the audio.
 
-**Review before saving** is on by default. Items waiting for review are saved in a session so you
-can inspect photos and videos at your own pace — even after closing and reopening the app —
-exclude false detections, add missed boxes or manual video tracks, preview masks (`Space` for
-photos, `M` for videos), and approve (`Cmd/Ctrl+Enter`). A headless CLI (`cloakframe-cli`) is also
-included for batch runs and scripted review; see [CONTRIBUTING.md](CONTRIBUTING.md).
+The headless CLI (`cloakframe-cli`) supports batch runs and scripted review.
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 > [!IMPORTANT]
 > Automatic detection is not perfect. Check the results before you share them. Items with
@@ -61,26 +81,28 @@ included for batch runs and scripted review; see [CONTRIBUTING.md](CONTRIBUTING.
 
 ## Privacy
 
-- **Nothing is uploaded.** Photos and videos are processed locally on your computer only.
+- **Local processing.** CloakFrame processes your media on this computer and does not upload it.
+  Saved reviews contain file paths, detections and decisions. Choose a private output folder
+  if you want to keep results out of shared or synced locations.
 - **Metadata is removed.** Saved photos carry no location, camera, or other embedded metadata
-  unless you enable **Keep camera metadata** in Settings (which keeps only an allowlist of camera,
-  lens, orientation, exposure, and capture time). Location (GPS) requires a separate opt-in, and
-  serial numbers, owner/author names, thumbnails, XMP, and IPTC data are never kept. Videos strip
-  container metadata, chapters, subtitles, and GPS tracks.
+  unless you enable **Preserve selected EXIF metadata** in Settings → Output. This keeps only
+  selected camera, lens, orientation, exposure, and capture time tags. Location (GPS) requires a
+  separate opt-in. CloakFrame discards serial numbers, owner and author names, thumbnails, XMP,
+  and IPTC data. It removes container metadata, chapters, subtitles, and GPS tracks from videos.
 - **Originals are never copied verbatim.** Even exporting an item without anonymization re-encodes
-  it under the same metadata policy and marks it explicitly. Outputs are written to hidden temporary
+  it under the same metadata policy and marks it explicitly. Outputs are written to temporary
   files in the destination folder and never overwrite existing files.
 - **Crash dumps are disabled** in release builds so unprocessed pixels are not written to disk on a
   crash.
 - **Audio is kept unless you remove it.** Voices and other sounds in a video are not anonymized.
-  Turn on **Remove audio from videos** in Settings to save videos without sound; when a run keeps
-  audio, the result says so.
+  Turn on **Remove audio from videos** in Settings → Output to save videos without sound.
+  The input list, review queue, and results indicate when the settings retain audio.
 - **Four kinds of network requests, nothing else:**
   1. Downloading a pinned detection model from GitHub after you accept its terms.
   2. On Linux x86_64, optionally downloading the NVIDIA CUDA GPU pack from GitHub/PyPI after you
      accept NVIDIA's terms.
-  3. Checking the update feed at startup (you can turn this off in the Help menu).
-  4. Downloading a signed update package after you approve it.
+  3. Checking the update feed on Windows and Linux (disable startup checks in Settings → General).
+  4. Downloading an update package on those platforms after you approve it.
 
 ## Supported files
 
@@ -100,9 +122,13 @@ back to software encoding otherwise. The app is available in English, Korean, an
 
 ## FAQ
 
-**Nothing was detected.** Try increasing **Sensitivity** or switching the face model in Settings,
-and make sure **Faces** or **License plates** is checked. You can always add missed areas or video
-tracks by hand in review.
+**Nothing was detected.** An automatic run can still save a copy with no areas hidden. Check
+the selected detectors, try increasing **Sensitivity** in Settings → Detection and start a new
+task with **Review before saving** enabled. Draw any missed areas or video tracks by hand.
+
+**Can I finish a review later?** Open **Reviews** and select a saved session. A session keeps
+the analysis and completed decisions. Leaving the editor can discard unapproved edits.
+If the session could not be saved or the source file changed, start a new task.
 
 **A video will not start.** HDR and 10-bit videos are not supported. Videos with rare legacy audio
 codecs (such as QDesign or QCELP) can still be processed by turning on **Remove audio from videos**

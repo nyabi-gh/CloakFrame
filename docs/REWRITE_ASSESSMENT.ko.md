@@ -1,5 +1,7 @@
 # CloakFrame 코드베이스 분석 보고서
 
+> 1.12.1 분석 기록이다. Rust 재작성 후의 구조와 진행 상황은 [CloakFrame 2 검토 보고서](PROJECT_REVIEW.ko.md)와 [문서 목록](README.md)에서 확인할 수 있다.
+
 - 대상: `main` @ `a42dec2` (v1.12.1), 2026-10-16 기준
 - 범위: `src/`, `include/`, `tests/`, `cmake/`, `tools/`, CI·릴리스 워크플로와 스크립트, README·CHANGELOG·CONTRIBUTING·SECURITY·ROADMAP·RELEASING
 - 제외: `docs/RUST_PORT_PLAN.md`와 그 부속 기록인 `docs/M0_ORT_SPIKE.md`는 지시에 따라 읽지 않았습니다. 이 보고서의 결론은 포팅 플랜과 독립적이므로, 겹치거나 어긋나는 부분은 직접 대조해 주세요.

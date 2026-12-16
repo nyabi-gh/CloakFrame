@@ -25,6 +25,13 @@ handled incorrectly, reproduce it with a synthetic sample and describe the
 property of the original that mattered — resolution, codec, rotation, frame
 rate, or the position of the region that was missed.
 
+For an unexpected disclosure, say whether you saw it in the sample preview, the review
+editor or the saved file. Include the export choice, audio and metadata settings, and
+the affected frame or time range when relevant. The comparison view can show the original
+alongside the saved copy and displays only the first frame of a video. Verify the saved
+file separately. Remove private paths, thumbnails and file names from screenshots and logs.
+Review session files can contain source paths and detection data.
+
 ## What counts as a vulnerability
 
 CloakFrame masks faces and licence plates in photos and video, entirely on the

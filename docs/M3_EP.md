@@ -45,6 +45,6 @@ CoreML 세션의 첫 실행은 캐시와 관계없이 약 30–60 ms 더 걸린�
 | `detect_fixtures.rs` `coreml_caches_compiled_models_per_runtime_build_and_model`(macOS) | 캐시 폴더 구조, initializer를 바꾼 그래프는 캐시하지 않음 |
 | `detect_fixtures.rs` `yolo5face_runs_as_one_coreml_partition`(macOS, M6) | YOLO5Face-n은 batch를 고정한 폴더 이름(`-batch1`)에 CoreML 조각 하나로 캐시됨 |
 | `photo_pipeline.rs` `a_photo_analyzed_again_on_the_cpu_says_so` | note, 정상 게시 |
-| `cli_photo.rs` `the_models_run_where_the_gpu_setting_says` | `--gpu on|off`, 실행 위치 출력, macOS CoreML 캐시가 앱 캐시 폴더에 생김, 실행 위치가 review를 막지 않음 |
+| `cli_photo.rs` `the_models_run_where_the_gpu_setting_says` | `--gpu on`과 `--gpu off`, 실행 위치 출력, macOS CoreML 캐시가 앱 캐시 폴더에 생김, 실행 위치가 review를 막지 않음 |
 
 변형 확인: CoreML의 `MLProgram`을 빼면 accelerator fixture 시험이, 번호판을 CoreML에 두면 단위·fixture·CLI 시험이 실패한다.

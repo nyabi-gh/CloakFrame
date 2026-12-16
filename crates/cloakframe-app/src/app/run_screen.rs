@@ -20,7 +20,6 @@ use crate::style::{self, Palette};
 use crate::summary;
 use crate::wording;
 
-use super::main_screen::result_title;
 use super::{AppState, Command, Quit};
 
 impl AppState {
@@ -92,9 +91,15 @@ impl AppState {
     /// The run's items as they are worked on, then what became of each (plan 6, M6 scope ③).
     pub(super) fn run_view(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        self.run_header(ui);
+        if self.board.is_none() {
+            return;
+        }
         self.open_thumbnails(&ctx);
         let Self {
             board: Some(board),
+            result_filter,
+            compare_original,
             thumbnails,
             tr,
             ..
@@ -102,7 +107,7 @@ impl AppState {
         else {
             return;
         };
-        let mut act = run_summary(ui, board, tr);
+        let mut act = run_summary(ui, board, tr, result_filter);
         let details = egui::Id::unique("run-details");
         // The details' height as the last frame drew them, folded or not.
         let details_height = details.with("height");
@@ -115,24 +120,29 @@ impl AppState {
             .map(|p| p.snapshot())
             .unwrap_or_default();
         let session = board.finished.as_ref().and_then(|f| f.session.clone());
+        let height = (ui.available_height() - reserve).max(ROW_HEIGHT);
         egui::ScrollArea::vertical()
-            .id_salt("run-items")
+            .id_salt(("run-items", board.started, *result_filter))
             .auto_shrink([false, false])
-            .max_height((ui.available_height() - reserve).max(ROW_HEIGHT))
+            .max_height(height)
             .show(ui, |ui| {
                 a11y::list(ui, &tr.get("run-list"), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     for (item, input) in &board.items {
-                        let row = RunRow::of(board, *item, input, &progress, session.is_some(), tr);
+                        if !result_filter.includes(board.states.get(item).copied()) {
+                            continue;
+                        }
+                        let row = RunRow::of(board, *item, input, &progress, tr);
                         let next = egui::Rect::from_min_size(
                             ui.cursor().min,
                             egui::vec2(ui.available_width(), ROW_HEIGHT),
                         );
                         let thumbnail = if ui.is_rect_visible(next) {
-                            let kind = MediaKind::of(input).unwrap_or(MediaKind::Image);
+                            let path = board.saved_path(*item).unwrap_or(input);
+                            let kind = MediaKind::of(path).unwrap_or(MediaKind::Image);
                             thumbnails
                                 .as_mut()
-                                .and_then(|t| t.get(input, kind).flatten())
+                                .and_then(|t| t.get(path, kind).flatten())
                         } else {
                             None
                         };
@@ -152,6 +162,10 @@ impl AppState {
                         }
                     }
                 });
+                if let Some(thumbnails) = thumbnails {
+                    let room = height - ROW_HEIGHT - ui.spacing().item_spacing.y;
+                    super::result_preview::show(ui, board, thumbnails, compare_original, tr, room);
+                }
             });
         let list_bottom = ui.min_rect().bottom();
         run_details(ui, board, tr, details);
@@ -176,11 +190,53 @@ impl AppState {
                     board.cancel_item(item);
                 }
             }
-            Act::NewRun => self.board = None,
+            Act::NewRun => {
+                self.board = None;
+                self.result_filter = ResultFilter::All;
+                self.compare_original = false;
+            }
             Act::Models => self.command(Command::Models),
             Act::Show(path, open) => self.show(&path, open),
             Act::Review(id, item) => self.open_review(id, item, ctx),
         }
+    }
+
+    fn run_header(&mut self, ui: &mut egui::Ui) {
+        let p = *Palette::of(ui);
+        let (title, detail) = self.run_heading();
+        let (bar, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 76.), egui::Sense::hover());
+        let actions = self.run_actions_width(ui);
+        let left = bar.left() + 24.;
+        let right = bar.right() - actions - 40.;
+        let title_rect = egui::Rect::from_x_y_ranges(left..=right, bar.y_range().shrink(10.));
+        super::region(ui, title_rect, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.;
+            ui.label(
+                egui::RichText::new(title)
+                    .font(style::medium(21.))
+                    .color(p.text),
+            );
+            if let Some(detail) = detail {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(&detail).size(13.).color(p.secondary))
+                        .truncate(),
+                )
+                .on_hover_text(detail);
+            }
+        });
+        if let Some(fraction) = self.progress_line {
+            let rail = egui::Rect::from_x_y_ranges(
+                bar.x_range().shrink(24.),
+                bar.bottom() - 5.0..=bar.bottom(),
+            );
+            ui.painter().rect_filled(rail, 3, p.sidebar);
+            let progress = rail
+                .split_left_right_at_x(rail.left() + rail.width() * fraction.clamp(0., 1.))
+                .0;
+            ui.painter().rect_filled(progress, 3, p.focus);
+        }
+        self.run_actions(ui, bar);
     }
 
     /// The run's title with how far it is, or once it is over, when it ended and where it saved.
@@ -207,10 +263,21 @@ impl AppState {
                     ],
                 )
             });
-            return (
-                tr.get(result_title(board, &self.sessions, self.review.as_ref())),
-                detail,
-            );
+            let key = if let Some(finished) = &board.finished {
+                if finished.session.is_some() {
+                    "result-title-review"
+                } else if finished.report.items.iter().any(|o| matches!(o.state, ItemState::Failed | ItemState::NeedsReview)
+                    || matches!(o.state, ItemState::Published(basis) if !basis.counts_as_normal_completion())) {
+                    "result-title-attention"
+                } else if finished.report.items.iter().any(|o| o.state == ItemState::Cancelled) {
+                    "result-title-stopped"
+                } else {
+                    "result-title"
+                }
+            } else {
+                "result-failed"
+            };
+            return (tr.get(key), detail);
         }
         if board.progress.is_none() {
             return (tr.get("running"), None);
@@ -238,7 +305,7 @@ impl AppState {
                     (
                         tr.get("review-all"),
                         ToolbarButton::Primary,
-                        Act::Review(session, None),
+                        Act::Review(session, board.only_reviewable()),
                     ),
                 ],
                 None => vec![(tr.get("new-task"), ToolbarButton::Primary, Act::NewRun)],
@@ -277,7 +344,7 @@ impl AppState {
             return;
         }
         let width = self.run_actions_width(ui);
-        let right = bar.right() - 14.0;
+        let right = bar.right() - 24.0;
         let mut act = Act::None;
         ui.scope_builder(
             egui::UiBuilder::new()
@@ -356,7 +423,7 @@ pub fn log_line(board: &Board, at: Duration, logged: &Logged, tr: &Translator) -
 }
 
 /// The run's log, folded away under the list (plan 6).
-const ROW_HEIGHT: f32 = 52.0;
+const ROW_HEIGHT: f32 = 66.0;
 /// The engine updates a run's progress without a message that would draw the window again.
 pub(super) const PROGRESS_REDRAW: Duration = Duration::from_millis(250);
 
@@ -412,7 +479,6 @@ impl RunRow {
         item: ItemId,
         input: &Path,
         progress: &BTreeMap<ItemId, Progress>,
-        has_session: bool,
         tr: &Translator,
     ) -> Self {
         let state = board
@@ -421,10 +487,7 @@ impl RunRow {
             .copied()
             .unwrap_or(ItemState::Queued);
         let cancelling = board.cancelling.contains(&item);
-        let outcome = board
-            .finished
-            .as_ref()
-            .and_then(|f| f.report.items.iter().find(|o| o.item == item));
+        let outcome = board.outcome(item);
         let working = !state.is_terminal() && state != ItemState::NeedsReview && !board.is_over();
         // The engine has no state for an item it is analyzing: it stays queued until analyzed.
         let analyzing = state == ItemState::Queued
@@ -433,6 +496,9 @@ impl RunRow {
         let look = match state {
             ItemState::Queued if !board.is_over() && !analyzing => Look::Waiting,
             ItemState::NeedsReview => Look::NeedsReview,
+            ItemState::Published(basis) if !basis.counts_as_normal_completion() => {
+                Look::NeedsReview
+            }
             ItemState::Published(_) => Look::Saved,
             ItemState::Failed => Look::Failed,
             ItemState::Cancelled => Look::Stopped,
@@ -457,21 +523,30 @@ impl RunRow {
                     .map(|e| summary::problem(e, video, tr))
                     .collect();
             }
-            let masked = matches!(o.state, ItemState::Published(b)
-                    if b != PublishBasis::ExportedWithoutAnonymization)
-            .then(|| wording::masked(&o.analysis, tr));
+            // Manual edits may include exclusions and drawn regions. A raw detection
+            // count is only a mask count when the engine ran without review.
+            let detail = match o.state {
+                ItemState::NeedsReview if problems.is_empty() => {
+                    Some(wording::detected(&o.analysis, tr))
+                }
+                ItemState::Published(PublishBasis::AutomaticUnreviewed) => {
+                    Some(wording::masked(&o.analysis, tr))
+                }
+                ItemState::Published(PublishBasis::Reviewed) => Some(tr.get("state-reviewed")),
+                _ => None,
+            };
             // The count says what these notes would.
             let notes: Vec<String> = o
                 .notes
                 .iter()
                 .filter(|n| {
-                    masked.is_none() || !matches!(n, Note::Tracked { .. } | Note::NothingDetected)
+                    detail.is_none() || !matches!(n, Note::Tracked { .. } | Note::NothingDetected)
                 })
                 .map(|n| wording::note(n, tr))
                 .collect();
-            if let Some(masked) = masked {
-                short = short.or_else(|| Some(masked.clone()));
-                full.push(masked);
+            if let Some(detail) = detail {
+                short = short.or_else(|| Some(detail.clone()));
+                full.push(detail);
             }
             short = short
                 .or_else(|| problems.first().cloned())
@@ -504,7 +579,7 @@ impl RunRow {
                         plain: true,
                     });
                 }
-                ItemState::NeedsReview if has_session => buttons.push(RowButton {
+                ItemState::NeedsReview if board.can_review(item) => buttons.push(RowButton {
                     label: tr.get("item-review"),
                     act: RowAct::Review,
                     icon: false,
@@ -519,7 +594,10 @@ impl RunRow {
                 _ => {}
             }
         }
-        let name = board.name(item);
+        let name = input
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let state_text = tr.get(if cancelling {
             "state-cancelling"
         } else if analyzing {
@@ -572,63 +650,53 @@ fn run_row(
         egui::Stroke::new(1.0, p.faint_line),
     );
 
-    let gap = 14.0;
-    let inner_width = (rect.width() - 48.0).max(200.0);
-    // Keep columns aligned between running and finished states, shrinking gracefully on narrow
-    // windows so the right-side action buttons never clip off-screen.
-    let (state_width, detail_width, buttons_width) = if inner_width >= 740.0 {
-        (160.0, 200.0, 200.0)
+    let spacing = 4.0;
+    let widths: Vec<f32> = row
+        .buttons
+        .iter()
+        .map(|b| {
+            if b.icon {
+                style::SMALL_BUTTON_HEIGHT
+            } else {
+                style::small_width(ui, &b.label)
+            }
+        })
+        .collect();
+    let total = widths.iter().sum::<f32>() + spacing * widths.len().saturating_sub(1) as f32;
+    let inner = rect.shrink2(egui::vec2(24., 0.));
+    let (thumb, content) = inner.split_left_right_at_x(inner.left() + 60.);
+    let (info, buttons) = content.split_left_right_at_x(content.right() - total.max(190.));
+    let info = info.shrink2(egui::vec2(14., 0.));
+    let (name, state, detail) = if info.width() >= 540. {
+        let (name, rest) = info.split_left_right_at_x(info.left() + (info.width() - 180.) * 0.46);
+        let (state, detail) = rest.split_left_right_at_x(rest.left() + 180.);
+        (name.shrink2(egui::vec2(3., 0.)), state, detail)
     } else {
-        let scale = (inner_width / 740.0).clamp(0.55, 1.0);
-        (
-            (130.0 * scale).max(88.0),
-            (170.0 * scale).max(96.0),
-            (180.0 * scale).max(110.0),
-        )
+        let (name, detail) = info.split_top_bottom_at_y(info.center().y);
+        let (name, state) =
+            name.split_left_right_at_x(name.right() - (info.width() * 0.5).min(180.));
+        let name = name.translate(egui::vec2(0., 5.));
+        let state = state.translate(egui::vec2(0., 5.));
+        (name, state, detail.translate(egui::vec2(0., -5.)))
     };
-    let mut x = rect.left() + 24.0;
-    let mut column = |w: f32| {
-        let column = egui::Rect::from_x_y_ranges(x..=x + w, rect.y_range());
-        x += w + gap;
-        column
-    };
-    let thumb = column(48.0);
-    let name_width = (rect.right()
-        - 24.0
-        - (thumb.right() + gap)
-        - state_width
-        - detail_width
-        - buttons_width
-        - gap * 3.0)
-        .max(60.0);
-    let name = column(name_width);
-    let state = column(state_width);
-    let detail = column(detail_width);
-    let buttons_left = (detail.right() + gap).min(rect.right() - 24.0 - buttons_width);
-    let buttons = egui::Rect::from_x_y_ranges(buttons_left..=rect.right() - 24.0, rect.y_range());
-
-    let picture = egui::Rect::from_center_size(thumb.center(), egui::vec2(48.0, 36.0));
+    let picture = egui::Rect::from_center_size(thumb.center(), egui::vec2(60.0, 45.0));
     match thumbnail {
         Some(texture) => {
             egui::Image::new(texture)
                 .uv(style::cover(texture.size_vec2(), picture.size()))
-                .corner_radius(3)
+                .corner_radius(6)
                 .paint_at(ui, picture);
         }
         None => {
-            ui.painter().rect_filled(picture, 3, p.separator);
+            ui.painter().rect_filled(picture, 6, p.separator);
         }
     }
-    let font = if row.progress.is_some() {
-        style::medium(13.0)
-    } else {
-        egui::FontId::proportional(13.0)
-    };
+    let font = style::medium(14.);
     paint_line(ui, &row.name, font, p.text, name);
 
     let color = match row.look {
         Look::Waiting | Look::Stopped => p.secondary,
-        Look::Working => p.text,
+        Look::Working => p.accent,
         Look::NeedsReview => p.needs_review,
         Look::Saved => p.saved,
         Look::Failed => p.failed,
@@ -643,16 +711,11 @@ fn run_row(
     } else {
         ui.painter().circle_filled(mark.center(), 3.5, color);
     }
-    let words = if row.look == Look::Waiting {
-        p.secondary
-    } else {
-        p.text
-    };
     paint_line(
         ui,
         &row.state,
-        egui::FontId::proportional(13.0),
-        words,
+        style::medium(13.0),
+        color,
         egui::Rect::from_x_y_ranges(state.left() + 14.0..=state.right(), state.y_range()),
     );
 
@@ -666,7 +729,7 @@ fn run_row(
             rail.left()..=rail.left() + rail.width() * fraction.clamp(0.0, 1.0),
             rail.y_range(),
         );
-        ui.painter().rect_filled(done, 2, p.text);
+        ui.painter().rect_filled(done, 2, p.focus);
         ui.painter().text(
             egui::pos2(detail.right(), detail.center().y),
             egui::Align2::RIGHT_CENTER,
@@ -685,19 +748,6 @@ fn run_row(
     }
 
     let mut chosen = None;
-    let spacing = 4.0;
-    let widths: Vec<f32> = row
-        .buttons
-        .iter()
-        .map(|b| {
-            if b.icon {
-                style::SMALL_BUTTON_HEIGHT
-            } else {
-                style::small_width(ui, &b.label)
-            }
-        })
-        .collect();
-    let total = widths.iter().sum::<f32>() + spacing * widths.len().saturating_sub(1) as f32;
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(egui::Rect::from_x_y_ranges(
@@ -722,11 +772,15 @@ fn run_row(
         },
     );
     let name_overflow = style::text_width(ui, &row.name) > name.width();
-    if !row.full.is_empty() || name_overflow {
+    if !row.full.is_empty()
+        || name_overflow
+        || style::text_width(ui, &row.state) + 14. > state.width()
+    {
         let mut tip = Vec::new();
         if name_overflow {
             tip.push(row.name.clone());
         }
+        tip.push(row.state.clone());
         tip.extend(row.full.iter().cloned());
         response.on_hover_text(tip.join("\n"));
     }
@@ -737,65 +791,183 @@ fn run_row(
     })
 }
 
-/// What the run came to in a sentence, the notes on it, or why it could not start.
-fn run_summary(ui: &mut egui::Ui, board: &Board, tr: &Translator) -> Act {
-    let notes: Vec<String> = board
-        .notes
-        .iter()
-        .chain(board.finished.iter().flat_map(|f| f.problems.iter()))
-        .map(|note| wording::run_note(note, |item| board.name(item), tr))
-        .collect();
-    if !board.is_over() && notes.is_empty() {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum ResultFilter {
+    #[default]
+    All,
+    Pending,
+    Saved,
+    Flagged,
+    Failed,
+    Cancelled,
+}
+
+impl ResultFilter {
+    fn includes(self, state: Option<ItemState>) -> bool {
+        match self {
+            Self::All => true,
+            Self::Pending => state == Some(ItemState::NeedsReview),
+            Self::Saved => {
+                matches!(state, Some(ItemState::Published(basis)) if basis.counts_as_normal_completion())
+            }
+            Self::Flagged => {
+                matches!(state, Some(ItemState::Published(basis)) if !basis.counts_as_normal_completion())
+            }
+            Self::Failed => state == Some(ItemState::Failed),
+            Self::Cancelled => state == Some(ItemState::Cancelled),
+        }
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, summary: &summary::Summary, tr: &Translator) {
+        let counts = [
+            (Self::Pending, summary.review, "result-pending"),
+            (Self::Saved, summary.saved, "result-saved"),
+            (
+                Self::Flagged,
+                summary.with_warnings + summary.without_masking,
+                "result-flagged",
+            ),
+            (Self::Failed, summary.failed, "result-failed"),
+            (Self::Cancelled, summary.cancelled, "result-cancelled"),
+        ];
+        let total = counts.iter().map(|(_, count, _)| count).sum::<usize>();
+        let choices: Vec<_> = std::iter::once((Self::All, total, "result-all"))
+            .chain(counts)
+            .filter(|(_, count, _)| *count > 0)
+            .map(|(filter, count, key)| (filter, format!("{}  {count}", tr.get(key))))
+            .collect();
+        if choices.len() <= 2 || !choices.iter().any(|(filter, _)| self == filter) {
+            *self = Self::All;
+        }
+        if choices.len() > 2 {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.;
+                for (choice, label) in choices {
+                    let p = Palette::of(ui);
+                    let selected = *self == choice;
+                    let text = egui::RichText::new(&label)
+                        .font(style::medium(13.))
+                        .color(if selected { p.accent } else { p.secondary });
+                    let button = ui
+                        .add(
+                            egui::Button::selectable(selected, text)
+                                .min_size(egui::vec2(0., 30.))
+                                .corner_radius(style::BUTTON_RADIUS),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    style::focus_ring(ui, &button);
+                    if button.clicked() {
+                        *self = choice;
+                    }
+                }
+            });
+        }
+    }
+}
+
+fn run_summary(
+    ui: &mut egui::Ui,
+    board: &Board,
+    tr: &Translator,
+    filter: &mut ResultFilter,
+) -> Act {
+    if !board.is_over() && board.notes.is_empty() {
         return Act::None;
     }
     let p = *Palette::of(ui);
     let mut act = Act::None;
+    let summary = board.finished.as_ref().map(|finished| {
+        summary::summarize(finished.report.items.iter().map(|o| summary::Item {
+            state: o.state,
+            evidence: &o.analysis.evidence,
+            video: o.analysis.video.as_ref().map(|v| (v.frames, v.seconds)),
+        }))
+    });
     let shown = egui::Frame::NONE
         .inner_margin(egui::Margin {
             left: 24,
             right: 24,
-            top: 22,
-            bottom: 18,
+            top: 4,
+            bottom: 12,
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 6.0;
-            let headline = match (&board.finished, &board.failure) {
-                (Some(finished), _) => Some(summary::sentence(
-                    &summary::summarize(finished.report.items.iter().map(|o| summary::Item {
-                        state: o.state,
-                        evidence: &o.analysis.evidence,
-                        video: o.analysis.video.as_ref().map(|v| (v.frames, v.seconds)),
-                    })),
-                    tr,
-                )),
-                (None, Some(failure)) => Some(run_failure(failure, tr)),
-                (None, None) => None,
-            };
-            if let Some(headline) = headline {
-                ui.label(
-                    egui::RichText::new(headline)
-                        .font(style::medium(17.0))
-                        .color(p.text),
-                );
-            }
-            if board.finished.as_ref().is_some_and(|f| f.session.is_some()) {
-                ui.label(egui::RichText::new(tr.get("run-session-kept")).color(p.secondary));
-            }
-            for note in &notes {
-                ui.label(egui::RichText::new(note).color(p.secondary));
-            }
-            if matches!(board.failure, Some(Failure::MissingModel(_)))
-                && style::outlined(ui, tr.get("models-open")).clicked()
-            {
-                act = Act::Models;
+            ui.spacing_mut().item_spacing.y = 8.;
+            // Long lists of unreadable inputs should still leave room for the result rows.
+            let limit = (ui.available_height() * 0.30).clamp(84., 170.);
+            egui::ScrollArea::vertical()
+                .id_salt(("run-summary", board.started))
+                .max_height(limit)
+                .min_scrolled_height(32.)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    if let (Some(finished), Some(summary)) = (&board.finished, &summary) {
+                        ui.label(
+                            egui::RichText::new(summary::sentence(summary, tr))
+                                .font(style::medium(16.))
+                                .color(p.text),
+                        );
+                        if summary.with_warnings + summary.without_masking > 0 {
+                            ui.colored_label(p.needs_review, tr.get("result-unprotected"));
+                        }
+                        let media = finished
+                            .report
+                            .items
+                            .iter()
+                            .filter(|o| {
+                                matches!(o.state, ItemState::Published(_) | ItemState::NeedsReview)
+                            })
+                            .map(|o| {
+                                if o.analysis.video.is_some() {
+                                    MediaKind::Video
+                                } else {
+                                    MediaKind::Image
+                                }
+                            });
+                        if let Some(text) = wording::retention(board.advanced, media, tr) {
+                            ui.label(egui::RichText::new(text).size(13.).color(p.needs_review));
+                        }
+                        if finished.session.is_some() {
+                            ui.label(
+                                egui::RichText::new(tr.get("run-session-kept")).color(p.secondary),
+                            );
+                        } else if summary.review > 0 {
+                            ui.colored_label(p.needs_review, tr.get("result-not-kept"));
+                        }
+                    } else if let Some(failure) = &board.failure {
+                        ui.colored_label(p.failed, run_failure(failure, tr));
+                        if matches!(failure, Failure::MissingModel(_))
+                            && style::outlined(ui, tr.get("models-open")).clicked()
+                        {
+                            act = Act::Models;
+                        }
+                    }
+                    for note in board
+                        .notes
+                        .iter()
+                        .chain(board.finished.iter().flat_map(|f| &f.problems))
+                    {
+                        ui.label(
+                            egui::RichText::new(wording::run_note(
+                                note,
+                                |item| board.name(item),
+                                tr,
+                            ))
+                            .size(13.)
+                            .color(p.secondary),
+                        );
+                    }
+                });
+            if let Some(summary) = &summary {
+                filter.show(ui, summary, tr);
             }
         });
     let rect = shown.response.rect;
     ui.painter().hline(
         rect.x_range(),
         rect.bottom() - 0.5,
-        egui::Stroke::new(1.0, p.separator),
+        egui::Stroke::new(1., p.separator),
     );
     act
 }
@@ -867,7 +1039,7 @@ fn run_details(ui: &mut egui::Ui, board: &Board, tr: &Translator, id: egui::Id) 
                 }
                 egui::ScrollArea::vertical()
                     .id_salt("log-lines")
-                    .max_height(200.0)
+                    .max_height((ui.ctx().content_rect().height() * 0.18).clamp(80., 200.))
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
                         a11y::list(ui, &title, |ui| {
@@ -902,6 +1074,8 @@ fn state_id(state: ItemState) -> &'static str {
         ItemState::NeedsReview => "state-needs-review",
         ItemState::Rendering(_) => "state-rendering",
         ItemState::Verified(_) => "state-verified",
+        ItemState::Published(PublishBasis::ExportedWithoutAnonymization) => "state-plain",
+        ItemState::Published(PublishBasis::ExportedWithWarnings) => "state-warnings",
         ItemState::Published(_) => "state-published",
         ItemState::Failed => "state-failed",
         ItemState::Cancelled => "state-cancelled",

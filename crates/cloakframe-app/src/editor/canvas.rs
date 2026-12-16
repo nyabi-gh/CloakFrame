@@ -81,11 +81,12 @@ pub(super) fn canvas(
     });
     let fit = (rect.width() / size.x).min(rect.height() / size.y) * 0.95;
     let ppp = ui.ctx().pixels_per_point();
-    let max_scale = 8.0 / ppp;
+    let fit = fit.min(8.0 / ppp);
     let view = editor.view.get_or_insert(View {
         scale: fit,
         center: (size / 2.0).to_pos2(),
     });
+    editor.controls.apply(view, size, fit, ppp);
     // Keys go to the photo unless another widget took them, as one does when tabbed to.
     let unfocused = ui.memory(|m| m.focused().is_none());
     if !behind_modal(ui, &response)
@@ -120,7 +121,7 @@ pub(super) fn canvas(
     };
     let zoom_at = |v: &mut View, factor: f32, at: egui::Pos2| {
         let fixed = to_photo(v, at);
-        v.scale = (v.scale * factor).clamp(fit.min(1.0 / ppp) * 0.5, max_scale);
+        v.zoom(factor, fit, ppp);
         v.center = fixed - (at - rect.center()) / v.scale;
     };
 
@@ -175,7 +176,9 @@ pub(super) fn canvas(
         };
 
     // The preview hides the boxes, so a press during it cannot have been aimed at one.
-    let boxes_drawn = !editor.previewing;
+    let boxes_drawn = !editor.previewing
+        && !editor.controls.preview
+        && !(focused && ui.input(|i| i.key_down(egui::Key::Space)));
     if open
         && boxes_drawn
         && response.clicked_by(egui::PointerButton::Primary)
@@ -193,11 +196,9 @@ pub(super) fn canvas(
         && let Some(at) = ui.input(|i| i.pointer.press_origin())
     {
         let middle = ui.input(|i| i.pointer.middle_down() || i.pointer.secondary_down());
-        editor.drag = Some(if middle || !open {
+        editor.drag = Some(if middle || !open || !boxes_drawn {
             Drag::Panning
-        } else if boxes_drawn
-            && let Some((index, handle, original)) = selected_handle(view, at, draft)
-        {
+        } else if let Some((index, handle, original)) = selected_handle(view, at, draft) {
             draft.begin_gesture();
             Drag::Resizing {
                 index,
@@ -205,7 +206,7 @@ pub(super) fn canvas(
                 original,
             }
         } else {
-            match hit(view, at, draft).filter(|_| boxes_drawn) {
+            match hit(view, at, draft) {
                 Some(Pick::Added(i)) => {
                     draft.selected = Some(Pick::Added(i));
                     draft.begin_gesture();
@@ -295,6 +296,7 @@ pub(super) fn canvas(
 
     let mut act = CanvasAct::None;
     if focused {
+        let open = open && boxes_drawn;
         let events = ui.input(|i| i.events.clone());
         let step = |m: egui::Modifiers| if m.shift { 10.0 } else { 1.0 };
         for event in events {
@@ -308,6 +310,9 @@ pub(super) fn canvas(
                     ..
                 } => match key {
                     egui::Key::Escape if !repeat && editor.help => editor.help = false,
+                    egui::Key::Escape if !repeat && editor.controls.preview => {
+                        editor.controls.preview = false
+                    }
                     egui::Key::Escape if !repeat => draft.selected = None,
                     egui::Key::Enter
                         if !repeat
@@ -371,10 +376,9 @@ pub(super) fn canvas(
                 _ => {}
             }
         }
-        editor.previewing = ui.input(|i| i.key_down(egui::Key::Space));
-    } else {
-        editor.previewing = false;
     }
+    editor.previewing =
+        editor.controls.preview || (focused && ui.input(|i| i.key_down(egui::Key::Space)));
 
     let masked = if editor.previewing {
         let generation = match &editor.previewed {
@@ -401,13 +405,7 @@ pub(super) fn canvas(
     let view = *view;
     picture.paint(&painter, origin(&view), view.scale, masked);
     if editor.previewing {
-        painter.text(
-            rect.left_top() + egui::vec2(8.0, 8.0),
-            egui::Align2::LEFT_TOP,
-            tr.get("editor-preview"),
-            egui::FontId::proportional(14.0),
-            ui.visuals().strong_text_color(),
-        );
+        super::preview_badge(&painter, rect, tr);
         return (act, response.has_focus());
     }
     let p = *Palette::of(ui);
@@ -432,7 +430,11 @@ pub(super) fn canvas(
             Mark::Masked
         };
         let selected = draft.selected == Some(Pick::Detection(i));
-        paint_mark(&painter, to_screen(&view, d.bbox()), mark, selected, &p);
+        let screen = to_screen(&view, d.bbox());
+        paint_mark(&painter, screen, mark, selected, &p);
+        if selected {
+            super::selection_number(&painter, screen, i, &p);
+        }
     }
     for (i, area) in draft.doc.edits.added.iter().enumerate() {
         let selected = draft.selected == Some(Pick::Added(i));
@@ -481,30 +483,27 @@ fn cycle(draft: &Draft, detections: usize, forward: bool) -> Option<Pick> {
 }
 
 /// The line under the photo: what the pointer does, and the way to every shortcut.
-pub(super) fn hint(ui: &mut egui::Ui, tr: &Translator, help: &mut bool) {
+pub(super) fn hint(ui: &mut egui::Ui, tr: &Translator, help: &mut bool, preview: bool) {
     let p = *Palette::of(ui);
     ui.painter().hline(
         ui.max_rect().x_range(),
         ui.max_rect().top(),
         egui::Stroke::new(1.0, p.faint_line),
     );
-    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        let text = tr.get("editor-hint");
-        let shortcuts = tr.get("editor-shortcuts");
-        let width = style::text_width(ui, &text) * 12.0 / 13.0
-            + style::text_width(ui, &shortcuts) * 12.0 / 13.0
-            + 3.0 * ui.spacing().item_spacing.x;
-        ui.add_space(((ui.available_width() - width) / 2.0).max(20.0));
-        ui.label(egui::RichText::new(text).size(12.0).color(p.secondary));
-        ui.label(egui::RichText::new("·").size(12.0).color(p.secondary));
-        let link = ui
-            .add(
-                egui::Button::new(egui::RichText::new(shortcuts).size(12.0).color(p.secondary))
-                    .frame(false),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        style::focus_ring(ui, &link);
-        if link.clicked() {
+    let text = tr.get(if preview {
+        "editor-preview-help"
+    } else {
+        "editor-hint"
+    });
+    let shortcuts = tr.get("editor-shortcuts");
+    let body = ui.max_rect().shrink2(egui::vec2(16., 0.));
+    let (hint, help_button) =
+        body.split_left_right_at_x(body.right() - style::small_width(ui, &shortcuts));
+    super::row(ui, hint.shrink2(egui::vec2(4., 0.)), |ui| {
+        ui.add(egui::Label::new(egui::RichText::new(text).size(12.).color(p.secondary)).wrap());
+    });
+    super::row(ui, help_button, |ui| {
+        if style::small(ui, &shortcuts, false).clicked() {
             *help = !*help;
         }
     });

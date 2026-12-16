@@ -31,7 +31,12 @@ publishes the update feed.
 
 1. Set the workspace version in `Cargo.toml` to the preview version, such as
    `2.0.0-preview.1`. The macOS bundle versions take its numbers only (`2.0.0`).
-2. Check [PREVIEW_NOTES.md](PREVIEW_NOTES.md): it becomes the release description.
+2. Review [PREVIEW_NOTES.md](PREVIEW_NOTES.md) against the previous tag. It becomes the release
+   description. Keep its links absolute. Check the platform requirements, upgrade paths,
+   FFmpeg source filename and [unreleased changes](../CHANGELOG.md#unreleased).
+   Confirm that the [English](../README.md) and [Korean](USAGE.ko.md) guides show the build
+   being tagged. Update [the screenshots](../CONTRIBUTING.md#desktop-ui-and-screenshots)
+   when the controls change.
 3. Tag the commit on `main` and push the tag. The `release` environment deploys only from
    `v*` tags, so the tag comes before the workflow, which checks that it matches the version:
 
@@ -48,7 +53,12 @@ publishes the update feed.
    Native hashes refer to the original downloads. The inventory excludes optional downloads,
    packaging tools and the planned Sparkle integration. To reproduce it after a Windows build,
    run `python -I tools/package/sbom.py windows-x64 target` from the repository root.
-5. Download the packages from the draft, open them as the notes describe, and publish the draft.
+5. Before publishing, download the draft assets and compare `native.toml` with the tagged
+   file. Check the version and platform in each `CloakFrame-<version>-<platform>.cdx.json`
+   and confirm the corresponding FFmpeg source is present. Open each package as described
+   in the release notes. Verify the icon in the launcher and the workspace (ICNS for macOS,
+   ICO for Windows, 512 px PNG for Linux). Add a public sample, approve it and open the saved
+   copy. Resume a pending review after restarting. Publish the draft after these checks.
 6. Publishing starts [publish-feed.yml](../.github/workflows/publish-feed.yml). It takes the
    signed packages from the tag's release run, uploads the release's FFmpeg source, the packages
    and their `.sig` to the `updates` pre-release, and then `releases.win.json` and
@@ -56,8 +66,8 @@ publishes the update feed.
    ([M7_UPDATES](M7_UPDATES.md)). Every version goes to the one channel of its platform, `win`
    or `linux`, so an installed preview updates to the next one. If it fails, re-run it from the Actions tab.
 
-A pre-release never becomes the latest release, so the README download links keep
-pointing at 1.12.1 until 2.0 is stable.
+The README links to the full releases page for previews. The stable badge uses
+`/releases/latest` and continues to point to 1.x until a stable 2.x release is published.
 
 ## FFmpeg builds
 

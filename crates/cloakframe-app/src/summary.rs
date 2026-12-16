@@ -3,7 +3,7 @@
 
 use cloakframe_core::coverage::{CoverageEvidence, Problem};
 use cloakframe_core::detection::DetectionKind;
-use cloakframe_core::item::ItemState;
+use cloakframe_core::item::{ItemState, PublishBasis};
 use fluent_bundle::FluentValue;
 
 use crate::i18n::Translator;
@@ -19,6 +19,8 @@ pub struct Item<'a> {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Summary {
     pub saved: usize,
+    pub with_warnings: usize,
+    pub without_masking: usize,
     pub review: usize,
     pub failed: usize,
     pub cancelled: usize,
@@ -46,7 +48,13 @@ pub fn summarize<'a>(items: impl IntoIterator<Item = Item<'a>>) -> Summary {
     let mut summary = Summary::default();
     for item in items {
         match item.state {
-            ItemState::Published(_) => summary.saved += 1,
+            ItemState::Published(PublishBasis::ExportedWithWarnings) => summary.with_warnings += 1,
+            ItemState::Published(PublishBasis::ExportedWithoutAnonymization) => {
+                summary.without_masking += 1;
+            }
+            ItemState::Published(PublishBasis::AutomaticUnreviewed | PublishBasis::Reviewed) => {
+                summary.saved += 1;
+            }
             ItemState::NeedsReview => summary.review += 1,
             ItemState::Failed => summary.failed += 1,
             ItemState::Cancelled => summary.cancelled += 1,
@@ -100,6 +108,8 @@ pub fn sentence(summary: &Summary, tr: &Translator) -> String {
     let mut counts = Vec::new();
     for (n, id) in [
         (summary.saved, "summary-saved"),
+        (summary.with_warnings, "summary-warnings"),
+        (summary.without_masking, "summary-plain"),
         (summary.review, "summary-review"),
         (summary.failed, "summary-failed"),
         (summary.cancelled, "summary-cancelled"),
@@ -198,12 +208,35 @@ pub fn problem(e: &CoverageEvidence, video: Option<(u64, f64)>, tr: &Translator)
 
 #[cfg(test)]
 mod tests {
-    use cloakframe_core::detection::ModelId;
-    use cloakframe_core::geometry::Rect;
-    use cloakframe_core::item::PublishBasis;
-
     use super::*;
     use crate::i18n::Language;
+    use cloakframe_core::detection::ModelId;
+    use cloakframe_core::geometry::Rect;
+
+    #[test]
+    fn explicit_exports_are_separate_from_normal_saves() {
+        let counts = summarize(
+            [
+                PublishBasis::AutomaticUnreviewed,
+                PublishBasis::Reviewed,
+                PublishBasis::ExportedWithWarnings,
+                PublishBasis::ExportedWithoutAnonymization,
+            ]
+            .map(|basis| Item {
+                state: ItemState::Published(basis),
+                evidence: &[],
+                video: None,
+            }),
+        );
+        assert_eq!(
+            (counts.saved, counts.with_warnings, counts.without_masking),
+            (2, 1, 1)
+        );
+        assert_eq!(
+            sentence(&counts, &Translator::new(Language::En)),
+            "2 saved, 1 saved with warnings, 1 saved without masking"
+        );
+    }
 
     fn gap(kind: DetectionKind, first: u64, last: u64) -> CoverageEvidence {
         CoverageEvidence::unresolved(Problem::UnresolvedGap {

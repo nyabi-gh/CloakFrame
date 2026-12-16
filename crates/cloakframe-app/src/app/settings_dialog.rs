@@ -3,16 +3,16 @@ use fluent_bundle::FluentValue;
 
 use crate::i18n::{Language, Translator};
 use crate::settings::{FaceModel, Theme, VideoCodec, VideoQuality};
-use crate::style::{self, Palette};
+use crate::style::{self, Palette, icon};
 
 use super::{AppState, SettingsTab, region, sidebar_text};
 
-const DIALOG_WIDTH: f32 = 720.0;
-const DIALOG_MAX_HEIGHT: f32 = 620.0;
-const DIALOG_TABS_WIDTH: f32 = 164.0;
+const DIALOG_WIDTH: f32 = 776.0;
+const DIALOG_MAX_HEIGHT: f32 = 610.0;
+const DIALOG_TABS_WIDTH: f32 = 190.0;
 /// The least room left above and below the settings dialog.
-const DIALOG_MARGIN: f32 = 40.0;
-const DIALOG_FOOTER_HEIGHT: f32 = 56.0;
+const DIALOG_MARGIN: f32 = 24.0;
+const DIALOG_FOOTER_HEIGHT: f32 = 64.0;
 
 /// The words of the sensitivity slider's steps, least sensitive first.
 const SENSITIVITY_LEVELS: [&str; 5] = [
@@ -62,10 +62,14 @@ impl AppState {
                     node.set_label(label.as_str());
                 });
                 egui::Frame::NONE
-                    .inner_margin(egui::Margin::symmetric(24, 12))
+                    .inner_margin(egui::Margin::symmetric(24, 14))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(&label).font(style::medium(14.0)));
+                            ui.label(
+                                egui::RichText::new(&label)
+                                    .font(style::medium(19.0))
+                                    .color(p.text),
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -90,11 +94,13 @@ impl AppState {
                     rest.split_top_bottom_at_y(rest.bottom() - DIALOG_FOOTER_HEIGHT);
                 let tabs_width = DIALOG_TABS_WIDTH.min(middle.width() * 0.3);
                 let (tabs, pane) = middle.split_left_right_at_x(middle.left() + tabs_width);
-                ui.painter().rect_filled(tabs, 0.0, p.sidebar);
+                ui.painter().rect_filled(tabs, 0.0, p.empty);
                 ui.painter().vline(tabs.right(), tabs.y_range(), line);
                 region(ui, tabs, |ui| self.settings_tabs(ui, &tr));
                 region(ui, pane, |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
+                    let compact = pane.height() < 460.;
+                    ui.spacing_mut().item_spacing.y = if compact { 5. } else { 8. };
+                    ui.spacing_mut().interact_size.y = if compact { 23. } else { 28. };
                     egui::ScrollArea::vertical()
                         .id_salt(("settings", self.settings_tab))
                         .auto_shrink(false)
@@ -103,14 +109,17 @@ impl AppState {
                                 .inner_margin(egui::Margin {
                                     left: 24,
                                     right: 24,
-                                    top: 16,
-                                    bottom: 20,
+                                    top: if compact { 12 } else { 20 },
+                                    bottom: if compact { 12 } else { 20 },
                                 })
-                                .show(ui, |ui| match self.settings_tab {
-                                    SettingsTab::General => self.general_settings(ui, &tr),
-                                    SettingsTab::Detection => self.detection_settings(ui, &tr),
-                                    SettingsTab::Output => self.output_settings(ui, &tr),
-                                    SettingsTab::Models => self.model_settings(ui, &tr),
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    match self.settings_tab {
+                                        SettingsTab::General => self.general_settings(ui, &tr),
+                                        SettingsTab::Detection => self.detection_settings(ui, &tr),
+                                        SettingsTab::Output => self.output_settings(ui, &tr),
+                                        SettingsTab::Models => self.model_settings(ui, &tr),
+                                    }
                                 });
                         });
                 });
@@ -120,10 +129,17 @@ impl AppState {
                         .inner_margin(egui::Margin::symmetric(24, 14))
                         .show(ui, |ui| {
                             ui.allocate_ui_with_layout(
-                                egui::vec2(ui.available_width(), style::BUTTON_HEIGHT),
+                                egui::vec2(ui.available_width(), DIALOG_FOOTER_HEIGHT - 28.),
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if style::primary(ui, &tr.get("done"), true).clicked() {
+                                    if style::primary_sized(
+                                        ui,
+                                        &tr.get("done"),
+                                        true,
+                                        egui::vec2(84., 36.),
+                                    )
+                                    .clicked()
+                                    {
                                         done = true;
                                     }
                                     ui.add_space(16.0);
@@ -156,19 +172,27 @@ impl AppState {
 
     fn settings_tabs(&mut self, ui: &mut egui::Ui, tr: &Translator) {
         egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(10, 10))
+            .inner_margin(egui::Margin::symmetric(12, 16))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                for (tab, key) in [
-                    (SettingsTab::General, "settings-tab-general"),
-                    (SettingsTab::Detection, "settings-tab-detection"),
-                    (SettingsTab::Output, "settings-tab-output"),
-                    (SettingsTab::Models, "models-title"),
+                ui.spacing_mut().item_spacing.y = 5.0;
+                for (tab, key, draw) in [
+                    (
+                        SettingsTab::General,
+                        "settings-tab-general",
+                        icon::adjustments as style::Icon,
+                    ),
+                    (SettingsTab::Detection, "settings-tab-detection", icon::face),
+                    (SettingsTab::Output, "settings-tab-output", icon::folder),
+                    (SettingsTab::Models, "models-title", icon::download),
                 ] {
                     let label = tr.get(key);
                     let selected = self.settings_tab == tab;
-                    let item = style::sidebar_item(ui, selected, &label, 30.0, |ui, p| {
-                        ui.label(sidebar_text(&label, selected, p));
+                    let item = style::sidebar_item(ui, selected, &label, 40.0, |ui, p| {
+                        let color = if selected { p.accent } else { p.secondary };
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::Vec2::splat(18.), egui::Sense::hover());
+                        draw(ui.painter(), rect, color);
+                        ui.add(egui::Label::new(sidebar_text(&label, selected, p)).truncate());
                     });
                     if item.clicked() {
                         self.settings_tab = tab;
@@ -178,6 +202,7 @@ impl AppState {
     }
 
     fn general_settings(&mut self, ui: &mut egui::Ui, tr: &Translator) {
+        style::group_title(ui, &tr.get("settings-appearance"));
         dialog_field(ui, &tr.get("language"), |ui| {
             let name = |language: Option<Language>| {
                 language.map_or_else(|| tr.get("language-system"), |l| l.name().into())
@@ -197,33 +222,33 @@ impl AppState {
                 ui.ctx().request_repaint();
             }
         });
-        dialog_field(ui, &tr.get("theme"), |ui| {
-            let themes = [
-                (Theme::System, tr.get("theme-system")),
-                (Theme::Light, tr.get("theme-light")),
-                (Theme::Dark, tr.get("theme-dark")),
-            ];
-            let changed = ui
-                .push_id("theme", |ui| {
-                    style::segmented(ui, &mut self.settings.theme, &themes)
-                })
-                .inner;
-            if changed {
-                ui.ctx().request_repaint();
-            }
-        });
-        ui.add_space(6.0);
+        ui.label(egui::RichText::new(tr.get("theme")).color(Palette::of(ui).body));
+        theme_picker(ui, tr, &mut self.settings.theme);
+        dialog_section(ui, &tr.get("settings-performance"));
         ui.add(style::Check::new(
             &mut self.settings.advanced.gpu,
             tr.get("gpu"),
         ));
         dialog_hint(ui, tr.get("gpu-hint"));
+        dialog_section(ui, &tr.get("settings-startup"));
+        if ui
+            .add(style::Check::new(
+                &mut self.settings.check_updates,
+                tr.get("menu-check-updates-on-start"),
+            ))
+            .changed()
+            && !self.settings.check_updates
+        {
+            self.updates.forget_startup_check();
+        }
     }
 
     fn detection_settings(&mut self, ui: &mut egui::Ui, tr: &Translator) {
         let faces = self.settings.faces;
         let advanced = &mut self.settings.advanced;
-        dialog_field(ui, &tr.get("face-model"), |ui| {
+        style::group_title(ui, &tr.get("settings-detector"));
+        ui.label(tr.get("face-model"));
+        ui.scope(|ui| {
             ui.add_enabled_ui(faces, |ui| {
                 let models = [
                     (FaceModel::Accurate, tr.get("face-model-accurate")),
@@ -246,18 +271,12 @@ impl AppState {
                 );
             }
         });
-        dialog_field(ui, &tr.get("sensitivity"), |ui| {
+        dialog_section(ui, &tr.get("settings-accuracy"));
+        ui.scope(|ui| {
             advanced.sensitivity = advanced.sensitivity.clamp(1, 5);
             ui.horizontal(|ui| {
                 let width = ui.available_width() - 90.0;
-                let slider = style::slider(ui, &mut advanced.sensitivity, 1..=5, width)
-                    .on_hover_text(tr.with(
-                        "sensitivity-hint",
-                        &[(
-                            "score",
-                            FluentValue::from(format!("{:.2}", advanced.score())),
-                        )],
-                    ));
+                let slider = style::slider(ui, &mut advanced.sensitivity, 1..=5, width);
                 let level = tr.get(SENSITIVITY_LEVELS[usize::from(advanced.sensitivity) - 1]);
                 slider.widget_info(|| {
                     let mut info = egui::WidgetInfo::slider(
@@ -268,10 +287,29 @@ impl AppState {
                     info.current_text_value = Some(level.clone());
                     info
                 });
-                ui.label(level);
+                ui.label(
+                    egui::RichText::new(level)
+                        .font(style::medium(14.))
+                        .color(Palette::of(ui).accent),
+                );
             });
+            let hint = tr.with(
+                "sensitivity-hint",
+                &[(
+                    "score",
+                    FluentValue::from(format!("{:.2}", advanced.score())),
+                )],
+            );
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(hint)
+                        .size(13.)
+                        .color(Palette::of(ui).secondary),
+                )
+                .wrap(),
+            );
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         ui.add(style::Check::new(&mut advanced.tiles, tr.get("tiles")));
         dialog_hint(ui, tr.get("tiles-hint"));
     }
@@ -283,8 +321,7 @@ impl AppState {
         ui.add(style::Check::new(
             &mut advanced.keep_metadata,
             tr.get("keep-metadata"),
-        ))
-        .on_hover_text(tr.get("keep-metadata-hint"));
+        ));
         ui.horizontal(|ui| {
             ui.add_space(DIALOG_HINT_INDENT);
             ui.add_enabled(
@@ -292,7 +329,14 @@ impl AppState {
                 style::Check::new(&mut advanced.keep_gps, tr.get("keep-gps")),
             );
         });
+        dialog_hint(ui, tr.get("keep-metadata-hint"));
         dialog_section(ui, &tr.get("settings-videos"));
+        ui.add(style::Check::new(
+            &mut advanced.remove_audio,
+            tr.get("remove-audio"),
+        ));
+        dialog_hint(ui, tr.get("remove-audio-hint"));
+        dialog_section(ui, &tr.get("settings-encoding"));
         let quality = |q: VideoQuality| match q {
             VideoQuality::High => "video-quality-high",
             VideoQuality::Balanced => "video-quality-balanced",
@@ -342,12 +386,6 @@ impl AppState {
                 egui::WidgetInfo::labeled(egui::Role::ComboBox, true, tr.get("video-codec"))
             });
         });
-        ui.add_space(6.0);
-        ui.add(style::Check::new(
-            &mut advanced.remove_audio,
-            tr.get("remove-audio"),
-        ));
-        dialog_hint(ui, tr.get("remove-audio-hint"));
     }
 
     fn model_settings(&mut self, ui: &mut egui::Ui, tr: &Translator) {
@@ -390,15 +428,20 @@ impl AppState {
 
 /// A heading inside a tab of the settings dialog.
 fn dialog_section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(12.0);
+    ui.add_space(6.);
+    ui.separator();
+    ui.add_space(4.);
     style::group_title(ui, title);
-    ui.add_space(2.0);
 }
 
 /// A row of the dialog: its name in a column of its own, the controls beside it.
 fn dialog_field(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
-    style::field(ui, 120.0, label, add);
-    ui.add_space(4.0);
+    if ui.available_width() >= 360. {
+        style::field(ui, 120.0, label, add);
+    } else {
+        ui.label(label);
+        add(ui);
+    }
 }
 
 /// The width of a check box and its gap, by which what belongs to it is set in.
@@ -414,7 +457,85 @@ fn dialog_hint(ui: &mut egui::Ui, text: String) {
         })
         .show(ui, |ui| {
             ui.add(
-                egui::Label::new(egui::RichText::new(text).size(12.0).color(p.secondary)).wrap(),
+                egui::Label::new(egui::RichText::new(text).size(13.0).color(p.secondary)).wrap(),
             );
         });
+}
+
+fn theme_picker(ui: &mut egui::Ui, tr: &Translator, selected: &mut Theme) {
+    let p = Palette::of(ui);
+    let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
+    ui.horizontal(|ui| {
+        for (theme, key) in [
+            (Theme::System, "theme-system"),
+            (Theme::Light, "theme-light"),
+            (Theme::Dark, "theme-dark"),
+        ] {
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(width, 92.), egui::Sense::click());
+            if response.clicked() {
+                *selected = theme;
+                ui.ctx().request_repaint();
+            }
+            let active = *selected == theme;
+            let label = tr.get(key);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), active, &label)
+            });
+            style::choice_surface(ui, &response, active);
+            let sample = egui::Rect::from_min_max(
+                rect.min + egui::vec2(10., 9.),
+                rect.max - egui::vec2(10., 33.),
+            );
+            let paint = |painter: &egui::Painter, palette: &Palette| {
+                painter.rect(
+                    sample,
+                    5,
+                    palette.empty,
+                    egui::Stroke::new(1., palette.border),
+                    egui::StrokeKind::Inside,
+                );
+                let (top, body) = sample.shrink(1.).split_top_bottom_at_y(sample.top() + 11.);
+                painter.rect_filled(top, 4, palette.window);
+                painter.circle_filled(
+                    egui::pos2(top.left() + 6., top.center().y),
+                    2.5,
+                    palette.primary,
+                );
+                let (files, panel) = body.split_left_right_at_x(body.left() + body.width() * 0.64);
+                painter.rect_filled(panel, 2, palette.window);
+                painter.rect_filled(
+                    panel
+                        .shrink(4.)
+                        .split_top_bottom_at_y(panel.bottom() - 12.)
+                        .1,
+                    2,
+                    palette.primary,
+                );
+                let (a, b) = files.shrink(4.).split_left_right_at_x(files.center().x);
+                for tile in [a, b] {
+                    painter.rect_filled(tile.shrink(1.), 2, palette.border);
+                }
+            };
+            match theme {
+                Theme::Light => paint(ui.painter(), &style::LIGHT),
+                Theme::Dark => paint(ui.painter(), &style::DARK),
+                Theme::System => {
+                    let (left, right) = sample.split_left_right_at_x(sample.center().x);
+                    paint(&ui.painter_at(left), &style::LIGHT);
+                    paint(&ui.painter_at(right), &style::DARK);
+                }
+            }
+            let color = if active { p.accent } else { p.body };
+            ui.painter().text(
+                rect.center_bottom() - egui::vec2(0., 17.),
+                egui::Align2::CENTER_CENTER,
+                label,
+                style::medium(13.),
+                color,
+            );
+            style::focus_ring(ui, &response);
+            response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+    });
 }

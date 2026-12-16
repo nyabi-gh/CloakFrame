@@ -23,15 +23,15 @@ const MAX_FRAME_EDGE: u32 = 8192;
 /// one, so the picture keeps moving.
 const LONGEST_WITHOUT_A_FRAME: Duration = Duration::from_millis(250);
 
+struct Play {
+    seq: u64,
+    from: u64,
+    edits: Option<VideoEdits>,
+}
+
 enum Request {
-    Still {
-        seq: u64,
-        asked: Asked,
-    },
-    Play {
-        from: u64,
-        edits: Option<VideoEdits>,
-    },
+    Still { seq: u64, asked: Asked },
+    Play(Play),
     Stop,
 }
 
@@ -41,7 +41,7 @@ enum Made {
     Frame {
         k: u64,
         masked: bool,
-        seq: Option<u64>,
+        seq: u64,
         image: egui::ColorImage,
     },
     FrameFailed {
@@ -49,7 +49,10 @@ enum Made {
         error: String,
     },
     /// Playback reached the last frame, or stopped on a failure.
-    Ended(Option<String>),
+    Ended {
+        seq: u64,
+        failure: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -148,7 +151,7 @@ impl Clip {
             let Ok(made) = self.made.recv() else {
                 return false;
             };
-            let frame = matches!(made, Made::Frame { seq: None, .. });
+            let frame = matches!(made, Made::Frame { seq, .. } if seq == self.seq);
             self.made_now(made, ctx);
             if frame {
                 return true;
@@ -167,14 +170,14 @@ impl Clip {
                 seq,
                 image,
             } => {
-                self.masked_with = match seq {
-                    Some(seq) if seq == self.seq => match self.asked.take() {
-                        Some(Asked::Masked(_, edits)) => Some(edits),
-                        Some(Asked::Frame(_)) => None,
-                        None => return,
-                    },
+                if seq != self.seq {
+                    return;
+                }
+                self.masked_with = match self.asked.take() {
+                    Some(Asked::Masked(_, edits)) => Some(edits),
+                    Some(Asked::Frame(_)) => None,
                     None if self.playing => None,
-                    _ => return,
+                    None => return,
                 };
                 self.frame_error = None;
                 let options = egui::TextureOptions::LINEAR;
@@ -199,7 +202,10 @@ impl Clip {
                     self.frame_error = Some(error);
                 }
             }
-            Made::Ended(failure) => {
+            Made::Ended { seq, failure } => {
+                if seq != self.seq || !self.playing {
+                    return;
+                }
                 self.playing = false;
                 if failure.is_some() {
                     self.frame_error = failure;
@@ -254,11 +260,26 @@ impl Clip {
 
     /// Plays on from frame `from`, masked under `edits` if given.
     pub fn play(&mut self, from: u64, edits: Option<VideoEdits>) {
+        // A mode change can restart playback before the decoder finishes its last
+        // frame. Never show that original while waiting for the masked picture.
+        if self.shown.as_ref().is_some_and(|shown| {
+            shown.frame != from
+                || shown.masked != edits.is_some()
+                || (shown.masked && self.masked_with != edits)
+        }) {
+            self.shown = None;
+            self.masked_with = None;
+        }
+        self.seq += 1;
         self.playing = true;
         self.asked = None;
         self.failed = None;
         self.frame_error = None;
-        let _ = self.requests.send(Request::Play { from, edits });
+        let _ = self.requests.send(Request::Play(Play {
+            seq: self.seq,
+            from,
+            edits,
+        }));
     }
 
     pub fn stop(&mut self) {
@@ -313,7 +334,7 @@ fn work(
                     Ok(frame) => Made::Frame {
                         k,
                         masked,
-                        seq: Some(seq),
+                        seq,
                         image: color_image(&frame),
                     },
                     Err(e) => Made::FrameFailed {
@@ -322,12 +343,15 @@ fn work(
                     },
                 })
             }
-            Request::Play { from, edits } => {
-                let (ended, interrupted) =
-                    play(preview, from, edits, requests, made, repaint, cancel);
+            Request::Play(request) => {
+                let seq = request.seq;
+                let (ended, interrupted) = play(preview, request, requests, made, repaint, cancel);
                 next = interrupted;
                 match ended {
-                    Some(ended) => made.send(Made::Ended(ended.err().map(|e| e.to_string()))),
+                    Some(ended) => made.send(Made::Ended {
+                        seq,
+                        failure: ended.err().map(|e| e.to_string()),
+                    }),
                     None => Ok(()),
                 }
             }
@@ -345,8 +369,7 @@ fn work(
 /// request.
 fn play(
     preview: &Preview,
-    from: u64,
-    edits: Option<VideoEdits>,
+    Play { seq, from, edits }: Play,
     requests: &mpsc::Receiver<Request>,
     made: &mpsc::Sender<Made>,
     repaint: &egui::Context,
@@ -389,7 +412,7 @@ fn play(
         let sent = made.send(Made::Frame {
             k,
             masked: edits.is_some(),
-            seq: None,
+            seq,
             image: color_image(&frame),
         });
         if sent.is_err() {
@@ -490,11 +513,57 @@ mod tests {
         let seq = still(&incoming, Asked::Masked(10, edits.clone()));
         fail(&mut clip, seq);
         clip.play(10, None);
-        assert!(matches!(incoming.try_recv().unwrap(), Request::Play { .. }));
+        assert!(matches!(incoming.try_recv().unwrap(), Request::Play(_)));
         clip.stop();
         assert!(matches!(incoming.try_recv().unwrap(), Request::Stop));
         clip.show_masked(10, &edits);
         assert!(still(&incoming, Asked::Masked(10, edits)) > seq);
+    }
+
+    #[test]
+    fn masked_playback_does_not_reuse_or_accept_original_frames() {
+        let (mut clip, incoming) = clip();
+        let ctx = egui::Context::default();
+        let frame = |k, seq, masked| Made::Frame {
+            k,
+            masked,
+            seq,
+            image: egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
+        };
+        let playback = || match incoming.try_recv().unwrap() {
+            Request::Play(Play { seq, .. }) => seq,
+            _ => panic!("expected playback"),
+        };
+        clip.play(5, None);
+        let old = playback();
+        clip.made_now(frame(5, old, false), &ctx);
+        assert!(clip.shown.is_some());
+        clip.stop();
+        assert!(matches!(incoming.try_recv().unwrap(), Request::Stop));
+        clip.play(5, Some(VideoEdits::default()));
+        let current = playback();
+        assert!(clip.shown.is_none());
+        clip.made_now(frame(6, old, false), &ctx);
+        clip.made_now(
+            Made::Ended {
+                seq: old,
+                failure: Some("old error".into()),
+            },
+            &ctx,
+        );
+        assert!(clip.shown.is_none());
+        assert!(clip.playing && clip.frame_error.is_none());
+        clip.made_now(frame(5, current, true), &ctx);
+        clip.made_now(frame(7, old, false), &ctx);
+        assert!(clip.shown.as_ref().unwrap().masked);
+        clip.made_now(
+            Made::Ended {
+                seq: current,
+                failure: None,
+            },
+            &ctx,
+        );
+        assert!(!clip.playing);
     }
 
     #[test]
@@ -510,7 +579,7 @@ mod tests {
         let frame = |seq| Made::Frame {
             k: 7,
             masked: true,
-            seq: Some(seq),
+            seq,
             image: egui::ColorImage::filled([1, 1], egui::Color32::BLACK),
         };
         clip.made_now(frame(old), &ctx);

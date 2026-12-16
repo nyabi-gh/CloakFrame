@@ -54,17 +54,19 @@ impl egui::DroppedFile for Dropped {
     }
 }
 
-/// Twenty seconds of a photo panned and zoomed, so its faces move as in a street clip.
-fn clip(photo: &Path, path: &Path) {
+/// Move the photo slightly so a track has to follow its subject.
+fn clip(photo: &Path, path: &Path, size: &str, seconds: u32) {
     let status = std::process::Command::new(required_env("CLOAKFRAME_TEST_FFMPEG"))
         .args(["-v", "error", "-loop", "1", "-i"])
         .arg(photo)
         .args([
             "-vf",
-            "scale=1280:-2,zoompan=z='1.2+0.1*sin(on/60)':x='iw/2-iw/zoom/2+40*sin(on/45)':\
-             y='ih/2-ih/zoom/2':d=1:s=1280x720:fps=30",
+            &format!(
+                "scale=1280:-2,zoompan=z='1.2+0.1*sin(on/60)':x='iw/2-iw/zoom/2+40*sin(on/45)':\
+             y='ih/2-ih/zoom/2':d=1:s={size}:fps=30"
+            ),
             "-t",
-            "20",
+            &seconds.to_string(),
             "-c:v",
             "libx264",
             "-preset",
@@ -87,6 +89,22 @@ struct Pictures {
 }
 
 impl Pictures {
+    fn capture(&self, h: &mut Harness<'_, Window>, name: &str) {
+        h.event(egui::Event::PointerGone);
+        h.run_traced();
+        h.render()
+            .unwrap()
+            .save(self.dir.join(format!("{name}.png")))
+            .unwrap();
+    }
+
+    fn minimum_size(&self, h: &mut Harness<'_, Window>, name: &str) {
+        h.set_size(egui::vec2(860., 580.));
+        self.take(h, &format!("{name}-860"), true);
+        h.set_size(WINDOW);
+        h.run_traced();
+    }
+
     /// The screen as it is now, in both themes and every language. `settle` is false where
     /// something keeps repainting (a run's progress), which a picture takes as it stands.
     fn take(&self, harness: &mut Harness<'_, Window>, screen: &str, settle: bool) {
@@ -138,7 +156,12 @@ fn every_screen_in_both_themes_and_every_language() {
         std::fs::copy(assets.join(name), input.join(name)).unwrap();
     }
     std::fs::write(input.join("notes.txt"), b"x").unwrap();
-    clip(&assets.join("messi5.jpg"), &input.join("street.mp4"));
+    clip(
+        &assets.join("messi5.jpg"),
+        &input.join("street.mp4"),
+        "1280x720",
+        20,
+    );
 
     let settings = Settings {
         language: Some(Language::Ko),
@@ -181,6 +204,16 @@ fn every_screen_in_both_themes_and_every_language() {
     harness.state_mut().0.wait_for_thumbnails(&ctx);
     harness.run_traced();
     pictures.take(&mut harness, "02-main-ready", true);
+    let reviews = harness.state().0.tr().get("review-library");
+    harness
+        .get_by_role_and_label(Role::Button, &reviews)
+        .click();
+    harness.run_traced();
+    pictures.minimum_size(&mut harness, "02-main-drawer");
+    harness
+        .get_by_role_and_label(Role::Button, &reviews)
+        .click();
+    harness.run_traced();
 
     harness.state_mut().0.settings.shape = Shape::Ellipse;
     harness.run_traced();
@@ -219,13 +252,19 @@ fn every_screen_in_both_themes_and_every_language() {
     harness.state_mut().0.wait_for_sessions();
     harness.run_traced();
     pictures.take(&mut harness, "05-result", true);
+    pictures.minimum_size(&mut harness, "05-result");
 
     let review = harness.state().0.tr().get("review-all");
     harness.get_by_role_and_label(Role::Button, &review).click();
     harness.step();
+    harness
+        .get_by_role_and_label(Role::Button, &reviews)
+        .click();
+    harness.step();
     screen(&mut harness).wait_for_thumbnails(&ctx);
     harness.run_traced();
     pictures.take(&mut harness, "06-queue", true);
+    pictures.minimum_size(&mut harness, "06-queue");
 
     // The photo with the most detections, and the video.
     let busiest = |media: &StoredMedia| match media {
@@ -260,7 +299,241 @@ fn every_screen_in_both_themes_and_every_language() {
         }
         harness.run_traced();
         pictures.take(&mut harness, &format!("{name}-picked"), true);
+        pictures.minimum_size(&mut harness, &format!("{name}-picked"));
+        let toggle = harness.state().0.tr().get("editor-preview-toggle");
+        harness.get_by_role_and_label(Role::Button, &toggle).click();
+        for _ in 0..2 {
+            harness.step();
+            screen(&mut harness).wait_for_picture(&ctx);
+        }
+        pictures.take(&mut harness, &format!("{name}-preview"), true);
     }
 
     let _ = std::fs::remove_dir_all(&work);
+}
+
+#[test]
+#[ignore = "writes a single photo walkthrough using a native GPU"]
+fn single_photo_review() {
+    single_review(false);
+}
+
+#[test]
+#[ignore = "writes a video walkthrough using a native GPU and FFmpeg"]
+fn single_video_review() {
+    single_review(true);
+}
+
+/// Only the public-domain sample photo appears in these walkthroughs.
+fn single_review(video: bool) {
+    let prefix = if video { "video-" } else { "" };
+    let pictures = Pictures {
+        dir: required_env("CLOAKFRAME_SNAPSHOT_DIR"),
+    };
+    std::fs::create_dir_all(&pictures.dir).unwrap();
+    let work = std::env::temp_dir().join(format!("cloakframe-{prefix}one-{}", std::process::id()));
+    std::fs::create_dir(&work).unwrap();
+    let assets = required_env("CLOAKFRAME_TEST_ASSETS");
+    let photo = assets.join("astronaut.png");
+    let input = if video {
+        let path = work.join("astronaut.mp4");
+        clip(&photo, &path, "720x720", 4);
+        path
+    } else {
+        photo
+    };
+    let output = work.join("CloakFrame");
+    let copy = output.join(input.file_name().unwrap());
+    let settings = Settings {
+        language: Some(Language::Ko),
+        theme: Theme::Light,
+        output: Some(output.clone()),
+        method: Method::Mosaic,
+        shape: Shape::Ellipse,
+        ..Default::default()
+    };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1100., 760.))
+        .with_pixels_per_point(2.0)
+        .with_render_cursor(false)
+        .wgpu()
+        .with_context_setup(|ctx| ctx.set_fonts(fonts::definitions(Language::Ko)))
+        .build_eframe(|_| Window(AppState::new(settings, None, Vec::new())));
+    h.state_mut().0.tools.ort_library = Some(required_env("CLOAKFRAME_ORT_LIBRARY"));
+    if video {
+        h.state_mut().0.tools.ffmpeg = Some(required_env("CLOAKFRAME_FFMPEG"));
+        h.state_mut().0.tools.ffprobe = Some(required_env("CLOAKFRAME_FFPROBE"));
+    }
+    h.state_mut().0.set_folders(Folders {
+        data: Some(work.join("data")),
+        models: Some(assets),
+        app_models: false,
+    });
+    let ctx = h.ctx.clone();
+    let click = |h: &mut Harness<'_, Window>, key: &str| {
+        let text = h.state().0.tr().get(key);
+        h.get_by_role_and_label(Role::Button, &text).click();
+        h.step();
+    };
+    h.step();
+    h.state_mut().0.wait_for_sessions();
+    let capture = |h: &mut Harness<'_, Window>, name: &str| {
+        pictures.capture(h, &format!("{prefix}{name}"));
+    };
+    if !video {
+        capture(&mut h, "home");
+        click(&mut h, "settings-title");
+        capture(&mut h, "settings");
+        click(&mut h, "done");
+    }
+    h.input_mut().dropped_files.push(Arc::new(Dropped(input)));
+    h.step();
+    h.state_mut().0.wait_for_scan();
+    h.step();
+    h.state_mut().0.wait_for_thumbnails(&ctx);
+    capture(&mut h, "ready");
+    click(&mut h, "start");
+    h.state_mut().0.wait_for_run();
+    h.step();
+    h.state_mut().0.wait_for_sessions();
+    h.step();
+    h.state_mut().0.wait_for_thumbnails(&ctx);
+    capture(&mut h, "results");
+    click(&mut h, "review-all");
+    assert!(screen(&mut h).in_editor());
+    let list = format!("‹ {}", h.state().0.tr().get("editor-back"));
+    h.get_by_role_and_label(Role::Button, &list).click();
+    h.step();
+    h.step();
+    screen(&mut h).wait_for_thumbnails(&ctx);
+    capture(&mut h, "queue");
+    click(&mut h, "review-continue");
+    let settle = |h: &mut Harness<'_, Window>| {
+        for _ in 0..2 {
+            h.step();
+            screen(h).wait_for_picture(&ctx);
+        }
+        h.run_traced();
+    };
+    settle(&mut h);
+    h.key_press(egui::Key::Tab);
+    settle(&mut h);
+    capture(&mut h, "editor");
+    click(&mut h, "editor-preview-toggle");
+    settle(&mut h);
+    capture(&mut h, "preview");
+    h.state_mut().0.command(Command::Theme(Theme::Dark));
+    capture(&mut h, "dark-preview");
+    click(&mut h, "editor-approve");
+    h.state_mut().0.wait_for_review();
+    h.step();
+    screen(&mut h).wait_for_thumbnails(&ctx);
+    capture(&mut h, "saved");
+    assert!(copy.is_file());
+    click(&mut h, "done");
+    h.state_mut().0.wait_for_sessions();
+    h.step();
+    h.state_mut().0.wait_for_thumbnails(&ctx);
+    capture(&mut h, "done");
+    let original = h.state().0.tr().get("result-original");
+    let saved = h.state().0.tr().get("result-copy");
+    h.get_by_role_and_label(Role::Image, &saved);
+    assert!(h.query_by_role_and_label(Role::Image, &original).is_none());
+    if video {
+        h.get_by_label(&h.state().0.tr().get("result-first-frame"));
+    }
+    let compare = h.state().0.tr().get("result-compare");
+    h.get_by_role_and_label(Role::CheckBox, &compare).click();
+    h.step();
+    h.state_mut().0.wait_for_thumbnails(&ctx);
+    capture(&mut h, "compare");
+    h.set_size(egui::vec2(860., 580.));
+    capture(&mut h, "compare-860");
+    let left = h.get_by_role_and_label(Role::Image, &original).rect();
+    let right = h.get_by_role_and_label(Role::Image, &saved).rect();
+    assert!(left.right() < right.left());
+    assert!(h.state().0.sessions.list.is_empty());
+    std::fs::remove_dir_all(work).unwrap();
+}
+
+/// The first launch without downloaded models and the smallest supported desktop layout
+/// are not exercised by the run that uses a populated model folder.
+#[test]
+#[ignore = "writes workspace screenshots using a native GPU"]
+fn workspace_sizes_and_first_launch() {
+    use cloakframe_core::detection::ModelId;
+    use cloakframe_engine::model_files::Status;
+
+    let dir = required_env("CLOAKFRAME_SNAPSHOT_DIR");
+    std::fs::create_dir_all(&dir).unwrap();
+    let assets = required_env("CLOAKFRAME_TEST_ASSETS");
+    for (lang, theme, width, height) in [
+        (Language::Ko, Theme::Light, 1100., 760.),
+        (Language::En, Theme::Dark, 860., 580.),
+        (Language::Ja, Theme::Light, 860., 580.),
+        (Language::En, Theme::Dark, 1280., 800.),
+    ] {
+        let settings = Settings {
+            language: Some(lang),
+            theme,
+            output: Some(dir.join("CloakFrame")),
+            ..Default::default()
+        };
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(width, height))
+            .with_render_cursor(false)
+            .wgpu()
+            .with_context_setup(move |ctx| ctx.set_fonts(fonts::definitions(lang)))
+            .build_eframe(|_| Window(AppState::new(settings, None, Vec::new())));
+        let take = |h: &mut Harness<'_, Window>, name: &str| {
+            h.event(egui::Event::PointerGone);
+            h.run_traced();
+            let file = format!("{name}-{width}-{lang:?}.png").to_lowercase();
+            h.render().unwrap().save(dir.join(file)).unwrap();
+        };
+        h.step();
+        h.state_mut().0.wait_for_sessions();
+        take(&mut h, "empty");
+        h.state_mut().0.models =
+            cloakframe_app::models::Models::new(Some(dir.join("models")), false);
+        h.state_mut()
+            .0
+            .models
+            .statuses
+            .insert(ModelId::Yolo5FaceN, Ok(Status::Missing));
+        take(&mut h, "first");
+        h.state_mut().0.settings.plates = true;
+        h.state_mut().0.settings.method = Method::Mosaic;
+        h.state_mut()
+            .0
+            .models
+            .statuses
+            .insert(ModelId::PlateYolov9T, Ok(Status::Missing));
+        take(&mut h, "models");
+        h.state_mut().0.models.statuses.clear();
+        h.state_mut().0.tools.ort_library = Some(required_env("CLOAKFRAME_ORT_LIBRARY"));
+        let ctx = h.ctx.clone();
+        let paths = ["astronaut.png", "lena.jpg", "messi5.jpg", "car_image.webp"]
+            .map(|name| assets.join(name));
+        h.state_mut().0.add_inputs(paths, &ctx);
+        h.state_mut().0.wait_for_scan();
+        h.step();
+        h.state_mut().0.wait_for_thumbnails(&ctx);
+        take(&mut h, "files");
+        let list = h.state().0.tr().get("list-view");
+        h.get_by_role_and_label(Role::Button, &list).click();
+        take(&mut h, "list");
+        h.state_mut().0.models = cloakframe_app::models::Models::new(None, false);
+        h.state_mut().0.command(Command::Settings);
+        take(&mut h, "general");
+        for (key, name) in [
+            ("settings-tab-detection", "detection"),
+            ("settings-tab-output", "output"),
+            ("models-title", "settings-models"),
+        ] {
+            let text = h.state().0.tr().get(key);
+            h.get_by_role_and_label(Role::Button, &text).click();
+            take(&mut h, name);
+        }
+    }
 }

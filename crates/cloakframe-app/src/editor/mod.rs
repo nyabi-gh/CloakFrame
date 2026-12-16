@@ -8,37 +8,36 @@ use std::sync::Arc;
 use cloakframe_core::item::ItemId;
 use cloakframe_engine::media_processor::MediaProcessor;
 use cloakframe_engine::review::Action;
-use cloakframe_engine::scan::MediaKind;
 use cloakframe_engine::session::{SessionItem, StoredMedia};
 use eframe::egui;
 use fluent_bundle::FluentValue;
 
-use crate::a11y;
 use crate::draft::{Doc, Draft};
 use crate::i18n::Translator;
-use crate::queue::{self, Group};
 use crate::review::{Review, Status};
 use crate::style::{self, Palette};
 use crate::thumbnails::{Thumbnails, VideoTools};
 use crate::tiles::Picture;
 use crate::video::Clip;
 use crate::video_editor::{self, VideoEditor};
-use crate::wording;
 
 mod canvas;
 mod handles;
 mod inspector;
+mod queue_view;
+mod toolbar;
 
 use canvas::{Drag, canvas, hint};
 pub(crate) use handles::{
     Handle, Mark, behind_modal, dashed, hit_handle, paint_handles, paint_mark, resize_rect,
-    uncertain_tag,
+    selection_number, uncertain_tag,
 };
 pub(crate) use inspector::kind_name;
 use inspector::{Asked, footer_height, inspector};
 
 /// What the screen asks of the window.
 pub enum ScreenAct {
+    Done,
     Discard,
     /// Show in the file manager, or open with `true`.
     Show(PathBuf, bool),
@@ -66,6 +65,32 @@ pub struct View {
     pub center: egui::Pos2,
 }
 
+impl View {
+    pub(crate) fn zoom(&mut self, factor: f32, fit: f32, ppp: f32) {
+        self.scale = (self.scale * factor).clamp(fit.min(1.0 / ppp) * 0.5, 8.0 / ppp);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ViewControls {
+    zoom: Option<f32>,
+    pub(crate) preview: bool,
+    last_fit: Option<f32>,
+}
+
+impl ViewControls {
+    pub(crate) fn apply(&mut self, view: &mut View, size: egui::Vec2, fit: f32, ppp: f32) {
+        // Resizing a fitted canvas should leave it fitted without losing custom zoom or pan.
+        if self.last_fit == Some(view.scale) && view.center == (size / 2.0).to_pos2() {
+            view.scale = fit;
+        }
+        self.last_fit = Some(fit);
+        if let Some(factor) = self.zoom.take() {
+            view.zoom(factor, fit, ppp);
+        }
+    }
+}
+
 /// How long an item is on screen before it can be approved. Approving opens the next item with
 /// its button under the pointer, and the second click of a double click, up to 500 ms later by
 /// Windows' default, must not approve that one unseen.
@@ -78,6 +103,7 @@ pub struct Editor {
     pub view: Option<View>,
     pub help: bool,
     pub previewing: bool,
+    controls: ViewControls,
     drag: Option<Drag>,
     /// The document the masking preview was last made of, and its number.
     previewed: Option<(Doc, u64)>,
@@ -102,6 +128,7 @@ impl Editor {
             view: None,
             help: false,
             previewing: false,
+            controls: ViewControls::default(),
             drag: None,
             previewed: None,
             focus: true,
@@ -204,228 +231,12 @@ impl ReviewScreen {
         title_left: f32,
         tr: &Translator,
     ) -> Option<ScreenAct> {
-        let p = *Palette::of(ui);
-        let folder = folder_name(&self.review.session.output);
         if self.editor.is_some() {
+            let folder = folder_name(&self.review.session.output);
             self.editor_toolbar(ui, bar, title_left, &folder, tr);
-            return None;
-        }
-        let left = self
-            .review
-            .order
-            .iter()
-            .filter(|i| to_review(&self.review, i))
-            .count();
-        let detail = tr.with("review-left", &[("count", FluentValue::from(left))]);
-        let discard = tr.get("review-discard");
-        let right = bar.right() - 14.0;
-        let width = style::button_width(ui, &discard, false);
-        let title_right = (right - width - 12.0).max(title_left + 20.0);
-        row(
-            ui,
-            egui::Rect::from_x_y_ranges(title_left + 20.0..=title_right, bar.y_range()),
-            |ui| {
-                ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&folder)
-                            .font(style::medium(14.0))
-                            .color(p.text),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(&folder);
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new(detail).color(p.secondary));
-            },
-        );
-        let mut act = None;
-        row(
-            ui,
-            egui::Rect::from_x_y_ranges(right - width..=right, bar.y_range()),
-            |ui| {
-                if style::plain(ui, discard).clicked() {
-                    act = Some(ScreenAct::Discard);
-                }
-            },
-        );
-        act
-    }
-
-    fn editor_toolbar(
-        &mut self,
-        ui: &mut egui::Ui,
-        bar: egui::Rect,
-        title_left: f32,
-        folder: &str,
-        tr: &Translator,
-    ) {
-        let p = *Palette::of(ui);
-        let ctx = ui.ctx().clone();
-        let Some(editor) = &mut self.editor else {
-            return;
-        };
-        let item = editor.item;
-        let open = self.review.is_open(item);
-        let name = self
-            .review
-            .order
-            .iter()
-            .find(|i| i.item == item)
-            .map(file_name)
-            .unwrap_or_default();
-        let place = place(&self.review, item, tr);
-        let fit = tr.get("editor-fit");
-        let spacing = ui.spacing().item_spacing.x;
-        let width =
-            4.0 * style::BUTTON_HEIGHT + 1.0 + style::button_width(ui, &fit, false) + 5.0 * spacing;
-        let right = bar.right() - 14.0;
-        let title_right = (right - width - 12.0).max(title_left + 14.0);
-        let mut go = None;
-        row(
-            ui,
-            egui::Rect::from_x_y_ranges(title_left + 14.0..=title_right, bar.y_range()),
-            |ui| {
-                ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-                let back = style::plain(ui, format!("‹ {}", tr.get("editor-back")));
-                if back.on_hover_text(folder).clicked() {
-                    go = Some(Go::Queue);
-                }
-                ui.add_space(4.0);
-                let place_width = style::text_width(ui, &place) + 12.0;
-                let max_name = (ui.available_width() - place_width).max(40.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(max_name, ui.available_height()),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&name)
-                                    .font(style::medium(14.0))
-                                    .color(p.text),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(&name);
-                    },
-                );
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(place).color(p.secondary));
-            },
-        );
-        let mut draft = self.review.drafts.get_mut(&item);
-        row(
-            ui,
-            egui::Rect::from_x_y_ranges(right - width..=right, bar.y_range()),
-            |ui| {
-                let can_undo = open && draft.as_ref().is_some_and(|d| d.can_undo());
-                let can_redo = open && draft.as_ref().is_some_and(|d| d.can_redo());
-                if style::toolbar_icon(ui, &tr.get("editor-undo"), can_undo, style::icon::undo)
-                    .clicked()
-                    && let Some(d) = draft.as_mut()
-                {
-                    d.undo();
-                }
-                if style::toolbar_icon(ui, &tr.get("editor-redo"), can_redo, style::icon::redo)
-                    .clicked()
-                    && let Some(d) = draft.as_mut()
-                {
-                    d.redo();
-                }
-                let (line, _) = ui.allocate_exact_size(egui::vec2(1.0, 18.0), egui::Sense::hover());
-                ui.painter().vline(
-                    line.center().x,
-                    line.y_range(),
-                    egui::Stroke::new(1.0, p.separator),
-                );
-                if style::plain(ui, fit).clicked() {
-                    editor.view = None;
-                    if let Some(video) = &mut editor.video {
-                        video.reset_view();
-                    }
-                }
-                let previous = tr.get("editor-previous");
-                if style::toolbar_icon(ui, &previous, true, style::icon::previous).clicked() {
-                    go = Some(Go::Step(-1));
-                }
-                let next = tr.get("editor-next");
-                if style::toolbar_icon(ui, &next, true, style::icon::next).clicked() {
-                    go = Some(Go::Step(1));
-                }
-            },
-        );
-        self.go(go, item, &ctx);
-    }
-
-    /// The items still to review, then those saved or saving, faded, under the folder they are
-    /// saved to and what the session noted.
-    fn queue_ui(&mut self, ui: &mut egui::Ui, tr: &Translator, video: Option<VideoTools>) {
-        let ctx = ui.ctx().clone();
-        let p = *Palette::of(ui);
-        if self.thumbnails.is_none() {
-            self.thumbnails = Thumbnails::new(&ctx, video).ok();
-        }
-        if let Some(thumbnails) = &mut self.thumbnails {
-            thumbnails.take(&ctx);
-        }
-        let review = &self.review;
-        let thumbnails = &mut self.thumbnails;
-        let mut open = None;
-        egui::ScrollArea::vertical()
-            .id_salt("review-queue")
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                egui::Frame::NONE
-                    .inner_margin(egui::Margin::symmetric(24, 22))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.spacing_mut().item_spacing.y = 6.0;
-                        let folder = format!(
-                            "{} · {}",
-                            tr.get("output-folder"),
-                            review.session.output.display()
-                        );
-                        ui.label(egui::RichText::new(folder).size(12.0).color(p.secondary));
-                        if review.options_guessed {
-                            note(ui, &tr.get("review-options-guessed"));
-                        }
-                        for problem in &review.problems {
-                            note(ui, &wording::run_note(problem, |_| String::new(), tr));
-                        }
-                        ui.add_space(22.0);
-                        let (waiting, kept): (Vec<&SessionItem>, Vec<&SessionItem>) =
-                            review.order.iter().partition(|i| to_review(review, i));
-                        let title = tr.get("review-queue");
-                        style::group_title(ui, &title);
-                        ui.add_space(6.0);
-                        if waiting.is_empty() {
-                            ui.label(egui::RichText::new(tr.get("review-done")).color(p.body));
-                        } else {
-                            let tiles = Tiles {
-                                list: &title,
-                                review,
-                                tr,
-                                kept: false,
-                            };
-                            tiles.show(ui, &waiting, thumbnails, &mut open);
-                        }
-                        if !kept.is_empty() {
-                            ui.add_space(28.0);
-                            let title = tr.get("review-kept");
-                            style::group_title(ui, &title);
-                            ui.add_space(6.0);
-                            let tiles = Tiles {
-                                list: &title,
-                                review,
-                                tr,
-                                kept: true,
-                            };
-                            tiles.show(ui, &kept, thumbnails, &mut open);
-                        }
-                    });
-            });
-        if let Some(item) = open {
-            self.open_item(item, &ctx);
+            None
+        } else {
+            self.queue_toolbar(ui, bar, tr)
         }
     }
 
@@ -505,7 +316,7 @@ impl ReviewScreen {
                                 })
                                 .inner;
                             ui.scope_builder(egui::UiBuilder::new().max_rect(bottom), |ui| {
-                                hint(ui, tr, &mut editor.help);
+                                hint(ui, tr, &mut editor.help, editor.controls.preview);
                             });
                             result
                         }
@@ -517,6 +328,7 @@ impl ReviewScreen {
                                 ui,
                                 tr,
                                 video,
+                                &mut editor.controls,
                                 draft,
                                 tracks,
                                 open,
@@ -666,9 +478,6 @@ fn file_name(item: &SessionItem) -> String {
         .unwrap_or_default()
 }
 
-/// The narrowest a queue tile gets before a column is dropped.
-const TILE_MIN_WIDTH: f32 = 150.0;
-
 /// A row of widgets in `rect`, centred on its height.
 fn row(ui: &mut egui::Ui, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui)) {
     ui.scope_builder(
@@ -695,6 +504,33 @@ fn to_review(review: &Review, item: &SessionItem) -> bool {
     )
 }
 
+pub(crate) fn preview_badge(painter: &egui::Painter, rect: egui::Rect, tr: &Translator) {
+    let label = painter.layout_no_wrap(
+        tr.get("editor-preview"),
+        style::medium(13.),
+        egui::Color32::WHITE,
+    );
+    let tag = egui::Rect::from_min_size(
+        rect.min + egui::vec2(12., 12.),
+        label.size() + egui::vec2(42., 10.),
+    );
+    painter.rect_filled(tag, 7, egui::Color32::from_black_alpha(200));
+    let icon = egui::Rect::from_center_size(
+        egui::pos2(tag.left() + 18., tag.center().y),
+        egui::Vec2::splat(17.),
+    );
+    style::icon::eye(painter, icon, egui::Color32::WHITE);
+    painter.galley(tag.min + egui::vec2(32., 5.), label, egui::Color32::WHITE);
+}
+
+fn saved_label(review: &Review, item: ItemId) -> &'static str {
+    match review.last_action(item) {
+        Some(Action::ExportWithoutAnonymization) => "state-plain",
+        Some(Action::ExportWithWarnings) => "state-warnings",
+        _ => "state-published",
+    }
+}
+
 /// Where `item` stands among those to review, or what became of it.
 fn place(review: &Review, item: ItemId, tr: &Translator) -> String {
     let waiting: Vec<ItemId> = review
@@ -712,7 +548,7 @@ fn place(review: &Review, item: ItemId, tr: &Translator) -> String {
             ],
         ),
         None if *review.status(item) == Status::Rendering => tr.get("review-badge-saving"),
-        None => tr.get("state-published"),
+        None => tr.get(saved_label(review, item)),
     }
 }
 
@@ -733,176 +569,6 @@ fn step_from(review: &Review, item: ItemId, step: isize) -> Option<ItemId> {
         None => waiting.iter().rposition(|&i| i < at).unwrap_or(n - 1),
     };
     Some(review.order[waiting[next]].item)
-}
-
-/// A line of what the session noted, marked as needing a look.
-fn note(ui: &mut egui::Ui, text: &str) {
-    let p = *Palette::of(ui);
-    ui.horizontal(|ui| {
-        style::status_dot(ui, p.needs_review);
-        ui.label(egui::RichText::new(text).size(12.0).color(p.body));
-    });
-}
-
-/// One group of the queue: a tile for each item, its thumbnail, name and state.
-struct Tiles<'a> {
-    list: &'a str,
-    review: &'a Review,
-    tr: &'a Translator,
-    /// Saved or saving: faded, and its state not marked.
-    kept: bool,
-}
-
-impl Tiles<'_> {
-    fn show(
-        &self,
-        ui: &mut egui::Ui,
-        items: &[&SessionItem],
-        thumbnails: &mut Option<Thumbnails>,
-        open: &mut Option<ItemId>,
-    ) {
-        let p = *Palette::of(ui);
-        let (gap_x, gap_y) = (14.0, 18.0);
-        let width = ui.available_width();
-        let columns = ((width + gap_x) / (TILE_MIN_WIDTH + gap_x))
-            .floor()
-            .max(1.0);
-        let cell = (width - gap_x * (columns - 1.0)) / columns;
-        let picture_height = cell * 3.0 / 4.0;
-        let cell_height = picture_height + 42.0;
-        let per_row = columns as usize;
-        let rows = items.len().div_ceil(per_row);
-        let height = rows as f32 * cell_height + rows.saturating_sub(1) as f32 * gap_y;
-        a11y::list(ui, self.list, |ui| {
-            let (grid, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-            for (i, item) in items.iter().enumerate() {
-                let (row, column) = (i / per_row, i % per_row);
-                let rect = egui::Rect::from_min_size(
-                    grid.min
-                        + egui::vec2(
-                            column as f32 * (cell + gap_x),
-                            row as f32 * (cell_height + gap_y),
-                        ),
-                    egui::vec2(cell, cell_height),
-                );
-                let name = file_name(item);
-                let state = badge(self.review, item, self.tr);
-                let response = ui
-                    .interact(
-                        rect,
-                        ui.make_persistent_id(("review-item", item.item.0)),
-                        egui::Sense::click(),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(format!("{name}\n{state}"));
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}, {state}"))
-                });
-                if response.clicked() {
-                    *open = Some(item.item);
-                }
-                if !ui.is_rect_visible(rect) {
-                    continue;
-                }
-                let picture = egui::Rect::from_min_size(rect.min, egui::vec2(cell, picture_height));
-                let kind = match item.media {
-                    StoredMedia::Photo { .. } => MediaKind::Image,
-                    StoredMedia::Video { .. } => MediaKind::Video,
-                };
-                let tint = if self.kept {
-                    egui::Color32::WHITE.gamma_multiply(0.55)
-                } else {
-                    egui::Color32::WHITE
-                };
-                match thumbnails
-                    .as_mut()
-                    .and_then(|t| t.get(&item.input, kind).flatten())
-                {
-                    Some(texture) => {
-                        egui::Image::new(texture)
-                            .uv(style::cover(texture.size_vec2(), picture.size()))
-                            .corner_radius(style::THUMBNAIL_RADIUS)
-                            .tint(tint)
-                            .paint_at(ui, picture);
-                    }
-                    None => {
-                        ui.painter()
-                            .rect_filled(picture, style::THUMBNAIL_RADIUS, p.separator);
-                    }
-                }
-                let ring = if response.has_focus() {
-                    Some(egui::Stroke::new(1.5, p.text))
-                } else if response.hovered() {
-                    Some(egui::Stroke::new(1.0, p.border))
-                } else {
-                    None
-                };
-                if let Some(stroke) = ring {
-                    ui.painter().rect_stroke(
-                        picture.expand(2.0),
-                        style::THUMBNAIL_RADIUS + 2,
-                        stroke,
-                        egui::StrokeKind::Outside,
-                    );
-                }
-                let painter = ui.painter();
-                let mut job = egui::text::LayoutJob::simple_singleline(
-                    name,
-                    egui::FontId::proportional(12.0),
-                    p.text,
-                );
-                job.wrap = egui::text::TextWrapping::truncate_at_width(cell);
-                let name_top = picture.max.y + 5.0;
-                painter.galley(
-                    egui::pos2(rect.min.x, name_top),
-                    painter.layout_job(job),
-                    p.text,
-                );
-                let state_middle = name_top + 26.0;
-                let mut x = rect.min.x;
-                let color = if self.kept {
-                    p.secondary
-                } else {
-                    painter.circle_filled(egui::pos2(x + 3.5, state_middle), 3.5, p.needs_review);
-                    x += 13.0;
-                    p.text
-                };
-                let mut job = egui::text::LayoutJob::simple_singleline(
-                    state,
-                    egui::FontId::proportional(12.0),
-                    color,
-                );
-                job.wrap = egui::text::TextWrapping::truncate_at_width(rect.max.x - x);
-                let galley = painter.layout_job(job);
-                painter.galley(
-                    egui::pos2(x, state_middle - galley.size().y / 2.0),
-                    galley,
-                    color,
-                );
-            }
-        });
-    }
-}
-
-/// The state under a queue tile.
-fn badge(review: &Review, item: &SessionItem, tr: &Translator) -> String {
-    match review.status(item.item) {
-        Status::Changed => tr.get("review-badge-changed"),
-        Status::Rendering => tr.get("review-badge-saving"),
-        Status::Saved(_) => tr.get("state-published"),
-        Status::Refused(_) | Status::Failed(_) | Status::Cancelled => tr.get("review-badge-again"),
-        Status::Waiting => {
-            let unresolved = review.drafts.get(&item.item).map_or(0, Draft::unresolved);
-            match queue::group(item) {
-                _ if unresolved > 0 => tr.with(
-                    "review-badge-problems",
-                    &[("count", FluentValue::from(unresolved))],
-                ),
-                Group::NothingDetected => tr.get("review-badge-nothing"),
-                _ => tr.get("review-badge-waiting"),
-            }
-        }
-    }
 }
 
 /// The `?` overlay, of the photo or the video editor, in the shared modal style.

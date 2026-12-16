@@ -8,10 +8,43 @@ use cloakframe_core::item::ItemId;
 use cloakframe_engine::batch::LeftOut;
 use cloakframe_engine::review::Rejection;
 use cloakframe_engine::run::{Analysis, Failure, FailureKind, Note};
+use cloakframe_engine::scan::MediaKind;
 use cloakframe_engine::startup::StartNote;
 use fluent_bundle::FluentValue;
 
 use crate::i18n::Translator;
+use crate::settings::Advanced;
+
+/// Only the policy is known here. The input may have no audio stream or EXIF tags.
+pub(crate) fn retention(
+    options: Advanced,
+    media: impl Iterator<Item = MediaKind>,
+    tr: &Translator,
+) -> Option<String> {
+    let mut audio = false;
+    let mut metadata = false;
+    for kind in media {
+        match kind {
+            MediaKind::Image => metadata = options.keep_metadata,
+            MediaKind::Video => audio = !options.remove_audio,
+        }
+        if (audio || options.remove_audio) && (metadata || !options.keep_metadata) {
+            break;
+        }
+    }
+    let mut hints = Vec::new();
+    if audio {
+        hints.push(tr.get("retained-audio"));
+    }
+    if metadata {
+        hints.push(tr.get(if options.keep_gps {
+            "retained-gps"
+        } else {
+            "retained-metadata"
+        }));
+    }
+    (!hints.is_empty()).then(|| hints.join(" "))
+}
 
 /// Something a run or a review tells the user besides its items' states.
 #[derive(Debug, Clone, PartialEq)]
@@ -151,17 +184,34 @@ pub fn note(note: &Note, tr: &Translator) -> String {
 /// What a saved item has masked by kind: a photo's detections, or a video's tracks so that a face
 /// seen over many frames counts once.
 pub fn masked(analysis: &Analysis, tr: &Translator) -> String {
-    let count = |kind| match &analysis.video {
-        Some(video) => video.tracks.iter().filter(|t| t.kind == kind).count(),
-        None => analysis
-            .detections
-            .iter()
-            .filter(|d| d.kind() == kind)
-            .count(),
-    };
-    let (faces, plates) = (count(DetectionKind::Face), count(DetectionKind::Plate));
+    summarize_targets(analysis, tr, "masked-nothing")
+}
+
+pub(crate) fn detected(analysis: &Analysis, tr: &Translator) -> String {
+    summarize_targets(analysis, tr, "review-badge-nothing")
+}
+
+fn summarize_targets(analysis: &Analysis, tr: &Translator, empty: &str) -> String {
+    match &analysis.video {
+        Some(video) => targets(video.tracks.iter().map(|t| t.kind), tr, empty),
+        None => targets(analysis.detections.iter().map(|d| d.kind()), tr, empty),
+    }
+}
+
+pub(crate) fn targets(
+    kinds: impl Iterator<Item = DetectionKind>,
+    tr: &Translator,
+    empty: &str,
+) -> String {
+    let (mut faces, mut plates) = (0usize, 0usize);
+    for kind in kinds {
+        match kind {
+            DetectionKind::Face => faces += 1,
+            DetectionKind::Plate => plates += 1,
+        }
+    }
     let id = match (faces, plates) {
-        (0, 0) => "masked-nothing",
+        (0, 0) => empty,
         (_, 0) => "masked-faces",
         (0, _) => "masked-plates",
         _ => "masked-both",
@@ -198,6 +248,38 @@ pub fn refusal(rejection: &Rejection, tr: &Translator) -> String {
 mod tests {
     use super::*;
     use crate::i18n::Language;
+
+    #[test]
+    fn retention_only_mentions_information_the_run_can_keep() {
+        use MediaKind::{Image, Video};
+        let mut options = Advanced {
+            keep_gps: true,
+            ..Default::default()
+        };
+        let tr = Translator::new(Language::En);
+        assert_eq!(retention(options, [Image].into_iter(), &tr), None);
+        assert_eq!(
+            retention(options, [Image, Video].into_iter(), &tr),
+            Some(tr.get("retained-audio"))
+        );
+        options.keep_metadata = true;
+        let mixed = format!("{} {}", tr.get("retained-audio"), tr.get("retained-gps"));
+        assert_eq!(
+            retention(options, [Image, Video, Image].into_iter(), &tr),
+            Some(mixed)
+        );
+        options.remove_audio = true;
+        assert_eq!(retention(options, [Video].into_iter(), &tr), None);
+        assert_eq!(
+            retention(options, [Video, Image].into_iter(), &tr),
+            Some(tr.get("retained-gps"))
+        );
+        options.keep_gps = false;
+        assert_eq!(
+            retention(options, [Image].into_iter(), &tr),
+            Some(tr.get("retained-metadata"))
+        );
+    }
 
     /// Every kind, note and refusal has its own sentence in each language, which the
     /// translations' id check then covers.

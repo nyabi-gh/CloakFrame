@@ -69,28 +69,21 @@ close it. Check the caller and the full scope before recording a change of state
 
 ## Verification and stable (M8)
 
-- **UI polish.** Feedback on preview.1: controls, hierarchy and alignment did not match. Five
-  steps were agreed on 2026-11-01 and merged on 2026-11-02 in this order: #88 controls, #89
-  group hierarchy and row alignment, #90 the advanced options as a centered dialog, #91 button
-  levels, #92 list columns, timeline bars, sidebar header and Korean wording. The run list's
-  details no longer run past the window's bottom (`run-details`). Later feedback, one PR each:
-  #96 the review hint, #97 ellipse corners and a soft blur edge, #98 language and theme
-  in Advanced Options. The maintainer's review of the layout on 2026-11-08 (#104) turned
-  Advanced Options into Settings with tabs at the sidebar's foot and moved Start to the panel's
-  foot. #105 stopped editor clicks from acting on hidden boxes and on items not yet seen. #108
-  named a run waiting for review apart from the sidebar's list of waiting reviews. Follow-up
-  work (`b9c8ca8`, `be3d0f5`, `ec5a003`) standardized centered modals, raised the minimum window
-  size to 860×580, inverted the mosaic strength slider so rightward means stronger, added 8-point
-  resize handles, `Cmd/Ctrl+Enter` approve, bidirectional `F6` pane switching, unsaved/rendering
-  leave-review guards, LRU tile caching, and timeline scrollbar alignment. Still open: the
-  maintainer's look at the app, and #98, the native Settings menu item and #105's clicks in the
-  Windows app.
-  Record in [M6_UX](M6_UX.md#ui-다듬기2026-11-01).
+- **Desktop workflow.** Review [the new workspace](UI_UX_REDESIGN.ko.md) in installed builds
+  alongside the [user guide](USAGE.ko.md). At the minimum window size, add a folder, remove
+  an item, open Settings from a privacy notice and return to the same task. Resume a mixed
+  batch after a restart, approve a file under a different name, then open the saved copy.
+  Check the native Settings menu and Windows click handling from #98 and #105. Earlier
+  decisions are in [M6 UX](M6_UX.md#ui-다듬기2026-11-01).
+- **Review accessibility.** Verify keyboard focus and spoken labels with Narrator and VoiceOver
+  in the queue, editor, timeline and save confirmations. The local rendering checks exercise
+  three languages and both themes. Native input and screen reader behavior still need testing.
 - **Comparison with 1.12.1.** Detection quality and speed, long runs, and Windows DML on
   NVIDIA, Intel and AMD hardware.
-- **Real operating systems.** Translations, keyboard, screen readers (including Windows
-  Narrator), input methods, HiDPI, file dialogs and remote desktop. Check that the app
-  makes no network request other than model downloads and updates.
+- **Real operating systems.** Check input methods, HiDPI, file dialogs and remote desktop.
+  Monitor network access during startup, review and export. Compare requests with the
+  [documented operations](../README.md#privacy), including the optional Linux GPU download,
+  and repeat offline with models installed and update checks disabled.
 - **Japanese translations.** Messages under `## needs review` in
   `crates/cloakframe-app/assets/i18n/ja.ftl` are machine drafts that need a Japanese
   reviewer.

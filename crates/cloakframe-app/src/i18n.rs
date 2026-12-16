@@ -145,7 +145,7 @@ mod tests {
         }
     }
 
-    /// The sidebar shows a finished run's title directly above the list of waiting reviews.
+    /// A task's result and the list of saved reviews may appear next to each other.
     #[test]
     fn a_run_waiting_for_review_is_named_apart_from_the_list() {
         for language in Language::ALL {

@@ -68,6 +68,8 @@ pub struct Review {
     jobs: Option<mpsc::Sender<JobItem>>,
     worker: Option<JoinHandle<()>>,
     rendered: mpsc::Receiver<Rendered>,
+    /// Only successful renders replace the pending entries in the results view.
+    pub(crate) published: Vec<ItemOutcome>,
     cancel: CancelToken,
     pub problems: Vec<RunNote>,
 }
@@ -166,6 +168,7 @@ impl Review {
             jobs: Some(jobs),
             worker: Some(worker),
             rendered,
+            published: Vec::new(),
             cancel,
             problems: Vec::new(),
         })
@@ -297,6 +300,9 @@ impl Review {
                     ),
                 };
                 self.status.insert(outcome.item, status);
+                if matches!(outcome.state, ItemState::Published(_)) {
+                    self.published.push(*outcome);
+                }
             }
             Rendered::Failed(item, e) => {
                 self.status.insert(item, Status::Failed(e));

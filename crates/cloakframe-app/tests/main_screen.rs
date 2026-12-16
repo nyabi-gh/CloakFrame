@@ -4,7 +4,7 @@ use std::sync::Arc;
 use cloakframe_app::app::{AppState, Command, Quit};
 use cloakframe_app::draft::Pick;
 use cloakframe_app::fonts;
-use cloakframe_app::i18n::Language;
+use cloakframe_app::i18n::{Language, Translator};
 use cloakframe_app::run::{Folders, RunOptions, processor};
 use cloakframe_app::settings::{Coverage, Method, Settings, Shape};
 use cloakframe_app::tools::Tools;
@@ -120,6 +120,8 @@ fn drop_files(harness: &mut Harness<'_, AppState>, paths: &[PathBuf]) {
 fn settle_with_sessions(harness: &mut Harness<'_, AppState>) {
     harness.step();
     harness.state_mut().wait_for_sessions();
+    let ctx = harness.ctx.clone();
+    harness.state_mut().wait_for_thumbnails(&ctx);
     harness.run_traced();
 }
 
@@ -136,6 +138,110 @@ fn every_language_draws_the_main_screen() {
         harness.run_traced();
         let start = harness.state().tr().get("start");
         harness.get_by_role_and_label(Role::Button, &start);
+    }
+}
+
+#[test]
+fn input_views_share_files_and_surface_output_privacy_before_start() {
+    let dir = Dir::new("input-views");
+    let mut harness = harness(Language::En, Settings::default());
+    harness.state_mut().tools = Tools {
+        ffmpeg: Some(dir.file("ffmpeg")),
+        ffprobe: Some(dir.file("ffprobe")),
+        ..Tools::default()
+    };
+    harness.state_mut().settings.advanced.keep_metadata = true;
+    let photo = dir.file("camera.jpg");
+    let video = dir.file("voice.mp4");
+    drop_files(&mut harness, &[photo.clone(), video]);
+    harness
+        .get_by_role_and_label(Role::Button, "List view")
+        .click();
+    harness.run_traced();
+    harness.get_by_role_and_label(Role::Button, "Camera metadata will be kept");
+    harness
+        .get_by_role_and_label(Role::Button, "Video audio will be kept")
+        .click();
+    harness.run_traced();
+    let dialog = harness.get_by_role_and_label(Role::Dialog, "Settings");
+    dialog
+        .get_by_role_and_label(Role::CheckBox, "Remove audio from videos")
+        .click();
+    harness.run_traced();
+    harness
+        .get_by_role_and_label(Role::CheckBox, "Also keep location (GPS)")
+        .click();
+    harness.run_traced();
+    harness.get_by_role_and_label(Role::Button, "Done").click();
+    harness.run_traced();
+    harness.get_by_role_and_label(Role::Button, "Photo location will be kept");
+    harness.get_by_role_and_label(Role::Button, "Video audio will be removed");
+    harness
+        .get_by_role_and_label(Role::Button, "Remove voice.mp4")
+        .click();
+    harness.run_traced();
+    harness
+        .get_by_role_and_label(Role::Button, "Grid view")
+        .click();
+    harness.run_traced();
+    assert!(
+        harness
+            .query_by_label("Video audio will be removed")
+            .is_none()
+    );
+    assert_eq!(harness.state().found.as_ref().unwrap().files.len(), 1);
+    assert_eq!(harness.state().found.as_ref().unwrap().files[0].path, photo);
+    harness
+        .get_by_role_and_label(Role::Button, "Remove camera.jpg")
+        .click();
+    harness.run_traced();
+    harness.get_by_role_and_label(Role::Button, "Choose Files…");
+    assert!(
+        harness
+            .query_by_label("Photo location will be kept")
+            .is_none()
+    );
+    assert!(harness.state().settings.advanced.remove_audio);
+}
+
+#[test]
+fn files_and_review_drawer_share_the_minimum_window() {
+    use cloakframe_app::style::INSPECTOR_WIDTH;
+    let dir = Dir::new("file-drawer");
+    let image = dir.file("camera.jpg");
+    for lang in Language::ALL {
+        let mut h = harness(lang, Settings::default());
+        // The UI harness adds an eight-point margin on each side.
+        h.set_size(egui::vec2(876., 596.));
+        drop_files(&mut h, std::slice::from_ref(&image));
+        let tr = Translator::new(lang);
+        let button = |h: &Harness<'_, AppState>, key: &str| {
+            h.get_by_role_and_label(Role::Button, &tr.get(key)).rect()
+        };
+        h.get_by_role_and_label(Role::Button, &tr.get("review-library"))
+            .click();
+        h.run_traced();
+        let right = h.ctx.content_rect().right() - 8. - INSPECTOR_WIDTH;
+        let divider = button(&h, "hide-reviews").right();
+        for key in ["grid-view", "list-view", "clear-list", "add"] {
+            let rect = button(&h, key);
+            assert!(
+                rect.left() > divider && rect.right() < right,
+                "{lang:?} {key} {rect:?} outside workspace {divider}..{right}"
+            );
+        }
+        h.get_by_role_and_label(Role::Button, &tr.get("list-view"))
+            .click();
+        h.run_traced();
+        h.get_by_role_and_label(Role::Button, &tr.get("hide-reviews"))
+            .click();
+        h.run_traced();
+        assert!(h.query_by_label(&tr.get("hide-reviews")).is_none());
+        assert_eq!(h.state().found.as_ref().unwrap().files[0].path, image);
+        h.get_by_role_and_label(Role::Button, &tr.get("clear-list"))
+            .click();
+        h.run_traced();
+        h.get_by_role_and_label(Role::Button, &tr.get("choose-files"));
     }
 }
 
@@ -353,6 +459,13 @@ fn the_settings_choose_the_language_and_theme() {
         "Done {done:?} is centred on the note {note:?}"
     );
 
+    let initial = harness.state().settings.check_updates;
+    harness
+        .get_by_role_and_label(Role::CheckBox, "Check for Updates on Startup")
+        .click();
+    harness.run_traced();
+    assert_eq!(harness.state().settings.check_updates, !initial);
+
     harness
         .get_by_role_and_label(Role::ComboBox, "Language")
         .click();
@@ -371,6 +484,7 @@ fn the_settings_choose_the_language_and_theme() {
     assert!(notices.is_empty(), "{notices:?}");
     assert_eq!(saved.language, Some(Language::Ko));
     assert_eq!(saved.theme, Theme::Dark);
+    assert_eq!(saved.check_updates, !initial);
 }
 
 /// Every text the last frame drew, with the rectangle it is laid out in and the rectangle it is
@@ -689,6 +803,33 @@ fn start_runs_the_engine_and_shows_the_result() {
     );
     assert!(output.join("lena.jpg").is_file());
     harness.get_by_label("1 saved");
+    let comparison = "Compare with original";
+    harness.get_by_role_and_label(Role::Image, "Saved copy");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "Original")
+            .is_none()
+    );
+    harness
+        .get_by_role_and_label(Role::CheckBox, comparison)
+        .click();
+    harness.run_traced();
+    let original = harness
+        .get_by_role_and_label(Role::Image, "Original")
+        .rect();
+    let copy = harness
+        .get_by_role_and_label(Role::Image, "Saved copy")
+        .rect();
+    assert!(original.right() < copy.left());
+    harness
+        .get_by_role_and_label(Role::CheckBox, comparison)
+        .click();
+    harness.run_traced();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "Original")
+            .is_none()
+    );
     // The title says when the run ended and where it saved.
     harness.get_by(|node| {
         shown_text(node).is_some_and(|l| l.starts_with("Today ") && l.ends_with(" · out"))
@@ -804,6 +945,90 @@ fn photo_review(dir: &Dir, evidence: Vec<CoverageEvidence>) -> Harness<'static, 
     harness.state_mut().review = Some(screen);
     harness.step();
     harness
+}
+
+#[test]
+fn photo_toolbar_zooms_and_previews_without_editing_hidden_masks() {
+    let dir = Dir::new("photo-toolbar");
+    let mut h = photo_review(&dir, Vec::new());
+    let ctx = h.ctx.clone();
+    let settle = |h: &mut Harness<'_, AppState>| {
+        for _ in 0..2 {
+            h.step();
+            h.state_mut()
+                .review
+                .as_mut()
+                .unwrap()
+                .wait_for_picture(&ctx);
+        }
+        h.run_traced();
+    };
+    settle(&mut h);
+    let view = |h: &Harness<'_, AppState>| {
+        h.state()
+            .review
+            .as_ref()
+            .unwrap()
+            .editor
+            .as_ref()
+            .unwrap()
+            .view
+            .unwrap()
+    };
+    let preview = |h: &Harness<'_, AppState>| {
+        h.state()
+            .review
+            .as_ref()
+            .unwrap()
+            .editor
+            .as_ref()
+            .unwrap()
+            .previewing
+    };
+    let fit = view(&h);
+    h.get_by_role_and_label(Role::Button, "Zoom out").click();
+    settle(&mut h);
+    assert_eq!(view(&h).scale, fit.scale / 2.);
+    h.get_by_role_and_label(Role::Button, "Zoom in").click();
+    settle(&mut h);
+    assert_eq!(view(&h), fit);
+    h.get_by_label_contains("Actual size").click();
+    settle(&mut h);
+    assert!((view(&h).scale * ctx.pixels_per_point() - 1.).abs() < 0.001);
+    h.get_by_role_and_label(Role::Button, "Fit").click();
+    settle(&mut h);
+    assert_eq!(view(&h), fit);
+    h.get_by_role_and_label(Role::Button, "Preview").click();
+    settle(&mut h);
+    assert!(preview(&h));
+    let center = h.get_by_label("Photo editor").rect().center();
+    h.hover_at(center);
+    h.step();
+    h.drag_at(center);
+    h.step();
+    let end = center + egui::vec2(48., 48.);
+    h.hover_at(end);
+    h.step();
+    h.drop_at(end);
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert!(preview(&h));
+    let draft = &h.state().review.as_ref().unwrap().review.drafts[&ItemId(0)];
+    assert!(!draft.is_excluded(0));
+    assert!(draft.doc.edits.added.is_empty());
+    // Escape should leave the preview from the inspector as well as the canvas.
+    h.key_press(egui::Key::F6);
+    settle(&mut h);
+    assert!(preview(&h));
+    assert!(h.get_by_label("Approve and Save").is_focused());
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
+    assert!(!preview(&h));
+    assert_eq!(
+        h.state().review.as_ref().unwrap().review.drafts[&ItemId(0)].selected,
+        Some(Pick::Detection(0))
+    );
 }
 
 #[test]
@@ -1305,7 +1530,9 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
         .unwrap()
         .wait_for_thumbnails(&ctx);
     harness.run_traced();
-    harness.get_by_label_contains("a.jpg").click();
+    harness
+        .get_by_role_and_label(Role::Button, "Continue review")
+        .click();
     harness.step();
     harness
         .state_mut()
@@ -1582,7 +1809,8 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
     harness.get_by_label("Every item of this review is saved.");
     harness.get_by_label("Nothing left to review");
     harness.get_by_role_and_label(Role::List, "Saved items");
-    harness.get_by_label("b.jpg, Saved");
+    harness.get_by_label("b.jpg, Saved without masking");
+    assert!(harness.state().sessions.list.is_empty());
     assert!(
         folders.sessions().unwrap().list().unwrap().is_empty(),
         "the finished session is removed"
@@ -1604,6 +1832,26 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
     harness.get_by_role_and_label(Role::Button, "Done").click();
     settle_with_sessions(&mut harness);
     assert!(harness.state().review.is_none());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Start Review")
+            .is_none()
+    );
+    assert_eq!(harness.query_all_by_label("Show in Folder").count(), 2);
+    harness.get_by_label("1 saved, 1 saved without masking");
+    harness.get_by_label_contains("Some files were saved without masking");
+    harness.get_by_label("Check before sharing  1").click();
+    harness.run_traced();
+    assert_eq!(harness.query_all_by_label("Show in Folder").count(), 1);
+    harness.get_by_role_and_label(Role::ListItem, "b.jpg, Saved without masking");
+    harness.get_by_label("Saved  1").click();
+    harness.run_traced();
+    assert!(
+        harness
+            .query_by_label("b.jpg, Saved without masking")
+            .is_none()
+    );
+    harness.get_by_role_and_label(Role::ListItem, "a.jpg, Saved, Reviewed");
 }
 
 /// Where the test video's square is in frame `k`, in display pixels.
@@ -1798,6 +2046,23 @@ fn the_video_editor_edits_tracks_covers_a_gap_and_saves_it() {
         h.step();
     };
 
+    harness
+        .get_by_role_and_label(Role::Button, "Next frame")
+        .click();
+    step(&mut harness);
+    assert_eq!(at(&harness), 1);
+    harness
+        .get_by_role_and_label(Role::Button, "Previous frame")
+        .click();
+    step(&mut harness);
+    assert_eq!(at(&harness), 0);
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Previous frame")
+            .accesskit_node()
+            .is_disabled()
+    );
+
     harness.key_press(egui::Key::Tab);
     step(&mut harness);
     assert_eq!(draft(&harness).selected, Some(Pick::Track(1)));
@@ -1891,6 +2156,52 @@ fn the_video_editor_edits_tracks_covers_a_gap_and_saves_it() {
     harness.key_up(egui::Key::M);
     step(&mut harness);
 
+    harness
+        .get_by_role_and_label(Role::Button, "Preview")
+        .click();
+    step(&mut harness);
+    let masked = |h: &Harness<'_, AppState>| {
+        h.state()
+            .review
+            .as_ref()
+            .unwrap()
+            .editor
+            .as_ref()
+            .unwrap()
+            .video
+            .as_ref()
+            .unwrap()
+            .clip
+            .shown
+            .as_ref()
+            .unwrap()
+            .masked
+    };
+    assert!(masked(&harness));
+    harness
+        .get_by_role_and_label(Role::Button, "Preview")
+        .click();
+    step(&mut harness);
+    assert!(!masked(&harness));
+    harness
+        .get_by_role_and_label(Role::Button, "Zoom out")
+        .click();
+    step(&mut harness);
+    let small = harness
+        .state()
+        .review
+        .as_ref()
+        .unwrap()
+        .editor
+        .as_ref()
+        .unwrap()
+        .video
+        .as_ref()
+        .unwrap()
+        .view()
+        .unwrap();
+    harness.get_by_role_and_label(Role::Button, "Fit").click();
+    step(&mut harness);
     let view = harness
         .state()
         .review
@@ -1904,6 +2215,7 @@ fn the_video_editor_edits_tracks_covers_a_gap_and_saves_it() {
         .unwrap()
         .view()
         .unwrap();
+    assert!(small.scale < view.scale);
     let canvas = harness.get_by_label("Video editor").rect();
     let origin = canvas.center() - view.center.to_vec2() * view.scale;
     let on_screen = |x: f32, y: f32| origin + egui::vec2(x, y) * view.scale;
@@ -1955,9 +2267,7 @@ fn the_video_editor_edits_tracks_covers_a_gap_and_saves_it() {
     assert!(at(&harness) > 60, "playback moved on");
     harness.get_by_role_and_label(Role::Button, "Play");
 
-    let play_a_frame = |h: &mut Harness<'_, AppState>| {
-        h.key_press(egui::Key::Space);
-        h.step();
+    let next_played_frame = |h: &mut Harness<'_, AppState>| {
         let video = h
             .state_mut()
             .review
@@ -1969,8 +2279,13 @@ fn the_video_editor_edits_tracks_covers_a_gap_and_saves_it() {
             .video
             .as_mut()
             .unwrap();
-        assert!(video.clip.wait_for_playback(&ctx), "Space plays");
+        assert!(video.clip.wait_for_playback(&ctx), "playback continues");
         h.step();
+    };
+    let play_a_frame = |h: &mut Harness<'_, AppState>| {
+        h.key_press(egui::Key::Space);
+        h.step();
+        next_played_frame(h);
     };
     let playing = |h: &Harness<'_, AppState>| {
         let screen = h.state().review.as_ref().unwrap();
@@ -1996,6 +2311,7 @@ fn the_video_editor_edits_tracks_covers_a_gap_and_saves_it() {
     // Playback draws no boxes, so a press during it was not aimed at the drawn track here.
     let drawn = draft(&harness).doc.video.added_tracks[0].clone();
     play_a_frame(&mut harness);
+    assert!(masked(&harness), "playback masks by default");
     let middle = drawn.rect_at(at(&harness)).unwrap().center();
     let from = on_screen(middle.x, middle.y);
     harness.hover_at(from);
@@ -2040,6 +2356,26 @@ fn the_video_editor_edits_tracks_covers_a_gap_and_saves_it() {
     harness.key_up(egui::Key::M);
     step(&mut harness);
     harness.run_traced();
+
+    harness.get_by_role_and_label(Role::Button, "Play").click();
+    harness.step();
+    next_played_frame(&mut harness);
+    for expected in [false, true] {
+        harness
+            .get_by_role_and_label(Role::CheckBox, "Mask during playback")
+            .click();
+        harness.step();
+        next_played_frame(&mut harness);
+        assert_eq!(masked(&harness), expected);
+    }
+    harness.get_by_role_and_label(Role::Button, "Stop").click();
+    // The playback bar runs after the canvas. It requests the editable frame on the next pass.
+    harness.step();
+    assert!(!playing(&harness));
+    step(&mut harness);
+    harness.run_traced();
+    assert!(!masked(&harness), "stopping returns to the editor");
+    assert_eq!(draft(&harness).selected, selected);
 
     harness.event(egui::Event::Text("?".to_owned()));
     harness.step();
@@ -2236,6 +2572,18 @@ fn cancel_stops_an_item_or_the_whole_run() {
         ]
     );
     harness.get_by_role_and_label(Role::ListItem, "long.mp4, Cancelled");
+    harness.get_by_label("Cancelled  1").click();
+    harness.run_traced();
+    assert!(harness.query_by_label("Review").is_none());
+    harness.get_by_role_and_label(Role::ListItem, "long.mp4, Cancelled");
+    harness.get_by_label("To review  1").click();
+    harness.run_traced();
+    harness.get_by_role_and_label(Role::Button, "Review");
+    assert!(harness.query_by_label("long.mp4, Cancelled").is_none());
+    harness.get_by_label("All files  2").click();
+    harness.run_traced();
+    harness.get_by_role_and_label(Role::ListItem, "long.mp4, Cancelled");
+    harness.get_by_role_and_label(Role::Button, "Review");
 
     let dir = Dir::new("cancel-run");
     let mut harness = started_run(&dir);
@@ -2647,6 +2995,35 @@ fn mosaic_strength_slider_increases_strength_to_the_right() {
     );
 }
 
+#[test]
+fn last_settings_controls_stay_above_the_footer_at_minimum_size() {
+    for language in Language::ALL {
+        let mut h = harness(language, Settings::default());
+        h.set_size(egui::vec2(860., 580.));
+        h.state_mut().command(Command::Settings);
+        h.run_traced();
+        let tr = Translator::new(language);
+        for (role, key) in [
+            (Role::CheckBox, "menu-check-updates-on-start"),
+            (Role::ComboBox, "video-codec"),
+        ] {
+            if role == Role::ComboBox {
+                h.get_by_role_and_label(Role::Button, &tr.get("settings-tab-output"))
+                    .click();
+                h.run_traced();
+            }
+            let last = h.get_by_role_and_label(role, &tr.get(key)).rect();
+            let done = h
+                .get_by_role_and_label(Role::Button, &tr.get("done"))
+                .rect();
+            assert!(
+                last.bottom() <= done.top() - 14.,
+                "{language:?} {key}: {last:?}, Done {done:?}"
+            );
+        }
+    }
+}
+
 /// The settings dialog shrinks to fit a narrow window and keeps Tab flowing tabs -> Done.
 #[test]
 fn settings_dialog_fits_narrow_window_and_tabs_top_to_bottom() {
@@ -2719,15 +3096,7 @@ fn dragging_a_handle_resizes_an_added_area() {
         .click();
     harness.step();
     let ctx = harness.ctx.clone();
-    harness
-        .state_mut()
-        .review
-        .as_mut()
-        .unwrap()
-        .wait_for_thumbnails(&ctx);
-    harness.run_traced();
-    harness.get_by_label_contains("a.jpg").click();
-    harness.step();
+    assert!(harness.state().review.as_ref().unwrap().in_editor());
     harness
         .state_mut()
         .review

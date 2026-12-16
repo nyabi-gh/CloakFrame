@@ -146,10 +146,41 @@ fn focus_first_row(pending: &mut bool, row: &egui::Response) {
     }
 }
 
-/// A row of the panel's lists that selects what it stands for, with a checkbox for whether it
-/// is masked and grey text at the right.
+fn mask_heading(ui: &mut egui::Ui, title: &str, detail: &str) {
+    ui.horizontal_wrapped(|ui| {
+        style::group_title(ui, title);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new(detail)
+                    .size(12.)
+                    .color(Palette::of(ui).secondary),
+            );
+        });
+    });
+}
+
+fn mask_row_surface(ui: &mut egui::Ui, rect: egui::Rect, row: &egui::Response, selected: bool) {
+    let p = Palette::of(ui);
+    let frame = rect.expand2(egui::vec2(8., 0.));
+    if selected {
+        ui.painter().rect_filled(frame, 7, p.selected);
+        ui.painter().rect_filled(
+            egui::Rect::from_x_y_ranges(
+                frame.left()..=frame.left() + 3.,
+                frame.y_range().shrink(7.),
+            ),
+            2,
+            p.focus,
+        );
+    } else if row.hovered() {
+        ui.painter().rect_filled(frame, 7, p.empty);
+    }
+    style::focus_ring(ui, row);
+}
+
 fn masked_row(
     ui: &mut egui::Ui,
+    index: usize,
     selected: bool,
     masked: &mut bool,
     enabled: bool,
@@ -157,39 +188,44 @@ fn masked_row(
     detail: &str,
 ) -> (egui::Response, egui::Response) {
     let p = *Palette::of(ui);
-    let (rect, row) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), style::BUTTON_HEIGHT),
-        egui::Sense::click(),
-    );
+    let (rect, row) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 39.), egui::Sense::click());
+    let description = format!("{name}, {detail}");
     let row = row.on_hover_cursor(egui::CursorIcon::PointingHand);
-    row.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("{name}, {detail}"))
-    });
-    if selected {
-        ui.painter()
-            .rect_filled(rect.expand2(egui::vec2(8.0, 0.0)), 5, p.sidebar);
-    } else if row.hovered() {
-        ui.painter()
-            .rect_filled(rect.expand2(egui::vec2(8.0, 0.0)), 5, p.empty);
-    }
-    style::focus_ring(ui, &row);
+    row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &description));
+    mask_row_surface(ui, rect, &row, selected);
+    let number = (index + 1).to_string();
+    let number_width = style::text_width(ui, &number).max(20.) + 4.;
+    let detail_width = style::text_width(ui, detail).min(rect.width() * 0.45);
+    let number_color = if selected { p.accent } else { p.secondary };
+    ui.painter().text(
+        egui::pos2(rect.left() + number_width / 2., rect.center().y),
+        egui::Align2::CENTER_CENTER,
+        number,
+        style::medium(12.),
+        number_color,
+    );
+    ui.painter().text(
+        rect.right_center(),
+        egui::Align2::RIGHT_CENTER,
+        detail,
+        egui::FontId::proportional(13.),
+        p.secondary,
+    );
+    let label_rect = egui::Rect::from_x_y_ranges(
+        rect.left() + number_width + 5. ..=rect.right() - detail_width - 6.,
+        rect.y_range(),
+    );
     let check = ui
         .scope_builder(
             egui::UiBuilder::new()
-                .max_rect(rect)
+                .max_rect(label_rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
             |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                 let check = ui.add_enabled(enabled, style::Check::new(masked, name));
                 check.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::Role::CheckBox,
-                        enabled,
-                        *masked,
-                        format!("{name}, {detail}"),
-                    )
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(egui::RichText::new(detail).size(12.0).color(p.secondary));
+                    egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *masked, &description)
                 });
                 check
             },
@@ -327,15 +363,19 @@ fn detection_list(
             ("masked", FluentValue::from(masked)),
         ],
     );
-    style::group_title(ui, &title);
+    mask_heading(ui, &title, &tr.get("editor-confidence"));
+    if open && masked == 0 && draft.doc.edits.added.is_empty() {
+        ui.colored_label(Palette::of(ui).needs_review, tr.get("editor-no-masks"));
+    }
     a11y::list(ui, &title, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for (i, d) in detections.iter().enumerate() {
             let mut on = !draft.is_excluded(i);
             let selected = draft.selected == Some(Pick::Detection(i));
-            let score = format!("{:.2}", d.score());
+            let score = format!("{:.0}%", d.score() * 100.);
             let (row, check) = masked_row(
                 ui,
+                i,
                 selected,
                 &mut on,
                 open,
@@ -360,7 +400,6 @@ fn added_list(
     open: bool,
     focus_row: &mut bool,
 ) {
-    let p = *Palette::of(ui);
     let title = tr.get("editor-added-title");
     style::group_title(ui, &title);
     let mut remove = None;
@@ -376,14 +415,7 @@ fn added_list(
             let row = row.on_hover_cursor(egui::CursorIcon::PointingHand);
             focus_first_row(focus_row, &row);
             row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &name));
-            if selected {
-                ui.painter()
-                    .rect_filled(rect.expand2(egui::vec2(8.0, 0.0)), 5, p.sidebar);
-            } else if row.hovered() {
-                ui.painter()
-                    .rect_filled(rect.expand2(egui::vec2(8.0, 0.0)), 5, p.empty);
-            }
-            style::focus_ring(ui, &row);
+            mask_row_surface(ui, rect, &row, selected);
             if row.clicked() {
                 draft.selected = Some(Pick::Added(i));
             }
@@ -429,7 +461,7 @@ fn footer(
         ui.label(egui::RichText::new(text).size(12.0).color(color));
     };
     match review.status(item).clone() {
-        Status::Waiting if unresolved > 0 => line(ui, tr.get("editor-solve-first"), p.secondary),
+        Status::Waiting if unresolved > 0 => line(ui, tr.get("editor-solve-first"), p.needs_review),
         Status::Waiting => {}
         Status::Changed => line(ui, tr.get("session-item-changed"), p.needs_review),
         Status::Rendering => {
@@ -441,8 +473,14 @@ fn footer(
         }
         Status::Saved(path) => {
             ui.horizontal(|ui| {
-                style::status_dot(ui, p.saved);
-                ui.label(tr.get("state-published"));
+                let label = super::saved_label(review, item);
+                let color = if label == "state-published" {
+                    p.saved
+                } else {
+                    p.needs_review
+                };
+                style::status_dot(ui, color);
+                ui.colored_label(color, tr.get(label));
             });
             ui.horizontal(|ui| {
                 let reveal = style::outlined(ui, tr.get("item-reveal"));
@@ -485,14 +523,16 @@ fn footer(
         Status::Cancelled => line(ui, tr.get("editor-cancelled"), p.failed),
     }
     ui.horizontal(|ui| {
-        let more = 32.0;
+        let more = 40.0;
         let width = ui.available_width() - more - ui.spacing().item_spacing.x;
         let approve_enabled = open && unresolved == 0 && can_approve;
-        let approve = style::primary_sized(
+        let approve = style::action(
             ui,
             &tr.get("editor-approve"),
             approve_enabled,
-            egui::vec2(width, 32.0),
+            egui::vec2(width, more),
+            Some(style::icon::check),
+            true,
         );
         if focus_footer && approve_enabled {
             approve.request_focus();
@@ -508,7 +548,7 @@ fn footer(
         } else {
             egui::Sense::hover()
         };
-        let (rect, mut menu) = ui.allocate_exact_size(egui::vec2(more, 32.0), sense);
+        let (rect, mut menu) = ui.allocate_exact_size(egui::Vec2::splat(more), sense);
         if focus_footer && !approve_enabled && open {
             menu.request_focus();
         }
@@ -532,7 +572,9 @@ fn footer(
         }
         style::focus_ring(ui, &menu);
         if open {
-            menu = menu.on_hover_cursor(egui::CursorIcon::PointingHand);
+            menu = menu
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(label);
         }
         if !open {
             return;
@@ -577,7 +619,10 @@ fn track_list(
             ("masked", FluentValue::from(masked)),
         ],
     );
-    style::group_title(ui, &title);
+    mask_heading(ui, &title, &tr.get("editor-range"));
+    if open && masked == 0 && draft.doc.video.added_tracks.is_empty() {
+        ui.colored_label(p.needs_review, tr.get("editor-no-masks"));
+    }
     let seconds = |k: u64| video.clip.preview.as_ref().map_or(0.0, |p| p.seconds(k));
     let span = |first: u64, last: u64| {
         format!(
@@ -589,7 +634,7 @@ fn track_list(
     let mut go_to = None;
     a11y::list(ui, &title, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        for t in tracks {
+        for (index, t) in tracks.iter().enumerate() {
             let mut on = !draft.is_track_excluded(t.id);
             let kind = kind_name(t.kind, tr);
             let name = if t.low_confidence {
@@ -598,8 +643,15 @@ fn track_list(
                 kind
             };
             let selected = draft.selected == Some(Pick::Track(t.id));
-            let (row, check) =
-                masked_row(ui, selected, &mut on, open, &name, &span(t.first, t.last));
+            let (row, check) = masked_row(
+                ui,
+                index,
+                selected,
+                &mut on,
+                open,
+                &name,
+                &span(t.first, t.last),
+            );
             focus_first_row(focus_row, &row);
             if check.changed() {
                 draft.toggle_track(t.id);
@@ -634,14 +686,7 @@ fn track_list(
             row.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("{drawn}, {detail}"))
             });
-            if selected {
-                ui.painter()
-                    .rect_filled(rect.expand2(egui::vec2(8.0, 0.0)), 5, p.sidebar);
-            } else if row.hovered() {
-                ui.painter()
-                    .rect_filled(rect.expand2(egui::vec2(8.0, 0.0)), 5, p.empty);
-            }
-            style::focus_ring(ui, &row);
+            mask_row_surface(ui, rect, &row, selected);
             let painter = ui.painter();
             painter.text(
                 rect.left_center(),

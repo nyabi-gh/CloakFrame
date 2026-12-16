@@ -209,7 +209,15 @@ impl Models {
         let ctx = ui.ctx().clone();
         let mut start = None;
         let mut stop = None;
-        for file in MODEL_FILES.iter().filter(|f| only.contains(&f.model)) {
+        for (index, file) in MODEL_FILES
+            .iter()
+            .filter(|f| only.contains(&f.model))
+            .enumerate()
+        {
+            if index > 0 {
+                ui.separator();
+                ui.add_space(2.);
+            }
             let model = file.model;
             let size = tr.with(
                 "model-size",
@@ -220,10 +228,12 @@ impl Models {
             );
             let status = self.statuses.get(&model);
             let present = matches!(status, Some(Ok(Status::Present)));
+            let downloading = self.downloads.get(&model);
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().interact_size.y = 18.;
                 ui.label(
                     egui::RichText::new(tr.get(name_id(model)))
-                        .font(style::medium(13.0))
+                        .font(style::medium(14.))
                         .color(p.text),
                 )
                 .on_hover_text(tr.with(
@@ -231,55 +241,63 @@ impl Models {
                     &[("license", FluentValue::from(file.terms.license))],
                 ));
                 ui.label(small(size));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(download) = self.downloads.get(&model) {
-                        if style::plain(ui, tr.get("cancel")).clicked() {
-                            stop = Some(model);
-                        }
-                        let received = download.received.load(Ordering::Relaxed);
-                        style::progress_bar(ui, received as f32 / file.size as f32, 120.0);
-                    } else if present {
-                        ui.label(small(tr.get("model-present")));
-                    } else {
-                        let allowed =
-                            !file.terms.non_commercial_only || self.accepted.contains(&model);
-                        let ready = allowed && self.checking.is_none() && self.folder.is_some();
-                        let button = egui::Button::new(tr.get("model-download"))
-                            .min_size(egui::vec2(0.0, style::BUTTON_HEIGHT))
-                            .corner_radius(style::BUTTON_RADIUS);
-                        let mut response = ui.add_enabled(ready, button);
-                        style::focus_ring(ui, &response);
-                        if ready {
-                            response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        } else if !allowed {
-                            response =
-                                response.on_disabled_hover_text(tr.get("model-download-accept"));
-                        }
-                        if response.clicked() {
-                            start = Some(model);
-                        }
-                        if status.is_some() {
-                            ui.label(small(tr.get("model-not-downloaded")));
-                        }
+                if present {
+                    ui.label(
+                        egui::RichText::new(tr.get("model-present"))
+                            .size(12.)
+                            .color(p.saved),
+                    );
+                } else if status.is_some() && downloading.is_none() {
+                    ui.label(small(tr.get("model-not-downloaded")));
+                }
+            });
+            ui.add(egui::Label::new(small(tr.get(terms_id(model)))).wrap());
+            if let Some(download) = downloading {
+                ui.horizontal(|ui| {
+                    let received = download.received.load(Ordering::Relaxed);
+                    let cancel = tr.get("cancel");
+                    let width = ui.available_width()
+                        - style::button_width(ui, &cancel, false)
+                        - ui.spacing().item_spacing.x;
+                    style::progress_bar(ui, received as f32 / file.size as f32, width.max(40.));
+                    if style::plain(ui, cancel).clicked() {
+                        stop = Some(model);
                     }
                 });
-            });
-            ui.label(small(tr.get(terms_id(model))));
-            if !present && file.terms.non_commercial_only && !self.downloads.contains_key(&model) {
-                let mut accepted = self.accepted.contains(&model);
-                if ui
-                    .add(style::Check::new(
-                        &mut accepted,
-                        tr.get("model-accept-terms"),
-                    ))
-                    .changed()
-                {
-                    if accepted {
-                        self.accepted.insert(model);
-                    } else {
-                        self.accepted.remove(&model);
+            } else if !present {
+                ui.horizontal_wrapped(|ui| {
+                    let mut allowed =
+                        !file.terms.non_commercial_only || self.accepted.contains(&model);
+                    if file.terms.non_commercial_only
+                        && ui
+                            .add(style::Check::new(
+                                &mut allowed,
+                                tr.get("model-accept-terms"),
+                            ))
+                            .changed()
+                    {
+                        if allowed {
+                            self.accepted.insert(model);
+                        } else {
+                            self.accepted.remove(&model);
+                        }
                     }
-                }
+                    let ready = allowed && self.checking.is_none() && self.folder.is_some();
+                    let label = tr.get("model-download");
+                    let response = ui.add_enabled(
+                        ready,
+                        egui::Button::new(label).wrap_mode(egui::TextWrapMode::Extend),
+                    );
+                    style::focus_ring(ui, &response);
+                    if response.clicked() {
+                        start = Some(model);
+                    }
+                    if ready {
+                        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    } else if !allowed {
+                        response.on_disabled_hover_text(tr.get("model-download-accept"));
+                    }
+                });
             }
             match status {
                 Some(Ok(Status::Different)) => {

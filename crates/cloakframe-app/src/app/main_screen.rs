@@ -5,98 +5,20 @@ use std::time::Instant;
 use cloakframe_core::detection::ModelId;
 use cloakframe_engine::identity::SourceStamp;
 use cloakframe_engine::photo::mask::load_overlay;
-use cloakframe_engine::scan::MediaKind;
 use eframe::egui;
 use fluent_bundle::FluentValue;
 
-use crate::a11y;
-use crate::editor::ReviewScreen;
 use crate::i18n::Translator;
 use crate::run::{self, Board};
-use crate::sessions::SavedSessions;
 use crate::settings::{Coverage, Method, Shape};
-use crate::style::{self, Palette};
-use crate::thumbnails::Thumbnails;
+use crate::style::{self, Palette, icon};
 
-use super::{AppState, Command, CustomImageCache, path_button, region};
+use super::{AppState, CustomImageCache, path_button, region};
 
-/// The sample photo's height over its width in the settings panel.
-const SAMPLE_ASPECT: f32 = 146.0 / 260.0;
-/// The sample photo's height below which it stops giving up room and the panel scrolls instead.
-const SAMPLE_MIN_HEIGHT: f32 = 64.0;
-/// As tall as the review's footer, whose primary button sits at the same place.
-const PANEL_FOOTER_HEIGHT: f32 = 64.0;
+const SAMPLE_MIN_HEIGHT: f32 = 60.0;
 
 impl AppState {
-    pub(super) fn main_actions_width(&self, ui: &egui::Ui) -> f32 {
-        let (add, clear) = (self.tr.get("add"), self.tr.get("clear-list"));
-        let has_inputs = !self.inputs.is_empty();
-        let has_files = self.found.as_ref().is_some_and(|f| !f.files.is_empty());
-        let mut widths = Vec::new();
-        if has_files {
-            widths.push(style::button_width(ui, &add, false));
-        }
-        if has_inputs {
-            widths.push(style::button_width(ui, &clear, false));
-        }
-        if widths.is_empty() {
-            return 0.0;
-        }
-        let spacing = ui.spacing().item_spacing.x;
-        widths.iter().sum::<f32>() + spacing * (widths.len() - 1) as f32
-    }
-
-    /// Add… once there are files, where the empty middle no longer offers it, and Remove All.
-    pub(super) fn main_actions(&mut self, ui: &mut egui::Ui, bar: egui::Rect) {
-        let (add, clear) = (self.tr.get("add"), self.tr.get("clear-list"));
-        let has_inputs = !self.inputs.is_empty();
-        let has_files = self.found.as_ref().is_some_and(|f| !f.files.is_empty());
-        let mut widths = Vec::new();
-        if has_files {
-            widths.push(style::button_width(ui, &add, false));
-        }
-        if has_inputs {
-            widths.push(style::button_width(ui, &clear, false));
-        }
-        if widths.is_empty() {
-            return;
-        }
-        let spacing = ui.spacing().item_spacing.x;
-        let width = widths.iter().sum::<f32>() + spacing * (widths.len() - 1) as f32;
-        let right = bar.right() - 14.0;
-        let actions = egui::Rect::from_x_y_ranges(right - width..=right, bar.y_range());
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(actions)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            |ui| {
-                let (files, folder) = (
-                    self.tr.get("add-menu-files"),
-                    self.tr.get("add-menu-folder"),
-                );
-                if has_files {
-                    let button = egui::Button::new(add)
-                        .frame_when_inactive(false)
-                        .min_size(egui::vec2(0.0, style::BUTTON_HEIGHT))
-                        .corner_radius(style::BUTTON_RADIUS);
-                    egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
-                        if ui.button(files).clicked() {
-                            self.command(Command::AddFiles);
-                        }
-                        if ui.button(folder).clicked() {
-                            self.command(Command::AddFolder);
-                        }
-                    });
-                }
-                if has_inputs && style::plain(ui, clear).clicked() {
-                    self.clear_inputs();
-                }
-            },
-        );
-    }
-
-    /// The files to process, or where to drop them; under them, what is left out and why Start
-    /// waits.
+    /// The input workspace reserves a bounded area for warnings and missing models.
     pub(super) fn main_middle(&mut self, ui: &mut egui::Ui) {
         let p = *Palette::of(ui);
         let ctx = ui.ctx().clone();
@@ -118,17 +40,18 @@ impl AppState {
                         egui::Stroke::new(1.0, p.faint_line),
                     );
                     for (text, hover) in lines {
-                        let response = ui.label(text);
+                        let response = ui.add(egui::Label::new(text).truncate());
                         if let Some(hover) = hover {
                             response.on_hover_text(hover);
                         }
                     }
                 });
         }
+        self.models_needed(ui);
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                self.models_needed(ui);
+                self.input_header(ui);
                 if self.found.as_ref().is_some_and(|f| !f.files.is_empty()) {
                     self.file_grid(ui, &ctx);
                 } else {
@@ -196,16 +119,6 @@ impl AppState {
             );
             lines.push((egui::RichText::new(text).color(p.secondary), None));
         }
-        let has_files = self.found.as_ref().is_some_and(|f| !f.files.is_empty());
-        // Without faces or plates the panel says so beside the boxes, and a missing model has its
-        // band above the files.
-        let shown_beside = |why: &&str| matches!(*why, "models-need-one" | "start-needs-models");
-        if let Some(why) = self
-            .start_blocker()
-            .filter(|why| has_files && !shown_beside(why))
-        {
-            lines.push((egui::RichText::new(tr.get(why)).color(p.text), None));
-        }
         lines
     }
 
@@ -219,20 +132,48 @@ impl AppState {
         }
         let p = *Palette::of(ui);
         let tr = self.tr.clone();
-        let band = egui::Frame::NONE
-            .fill(p.sidebar)
-            .inner_margin(egui::Margin::symmetric(24, 14))
+        let key = ui.make_persistent_id("models-height");
+        let limit = (ui.available_height() * 0.46).clamp(100., 320.);
+        let height = ui
+            .data(|data| data.get_temp::<f32>(key))
+            .unwrap_or(limit)
+            .min(limit);
+        egui::Panel::bottom("required-models")
+            .exact_size(height)
+            .frame(egui::Frame::NONE.fill(p.window))
+            .show_separator_line(false)
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                style::group_title(ui, &tr.get("models-needed"));
-                ui.add_space(4.0);
-                self.models.rows_of(ui, &tr, &missing);
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    ui.max_rect().top(),
+                    egui::Stroke::new(1., p.separator),
+                );
+                let scroll = egui::ScrollArea::vertical()
+                    .id_salt("required-models-scroll")
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        egui::Frame::NONE
+                            .inner_margin(egui::Margin::symmetric(20, 12))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::Vec2::splat(18.),
+                                        egui::Sense::hover(),
+                                    );
+                                    style::icon::download(ui.painter(), rect, p.accent);
+                                    style::group_title(ui, &tr.get("models-needed"));
+                                });
+                                self.models.rows_of(ui, &tr, &missing);
+                            });
+                    });
+                let needed = scroll.content_size.y.ceil();
+                ui.data_mut(|data| data.insert_temp(key, needed));
+                if (needed.min(limit) - height).abs() >= 1. {
+                    ui.ctx()
+                        .request_discard("fit model terms and download controls");
+                }
             });
-        ui.painter().hline(
-            band.response.rect.x_range(),
-            band.response.rect.bottom(),
-            egui::Stroke::new(1.0, p.separator),
-        );
     }
 
     fn missing_models(&self) -> Vec<ModelId> {
@@ -243,272 +184,6 @@ impl AppState {
             .collect()
     }
 
-    fn drop_here(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let p = *Palette::of(ui);
-        let hovering = ctx.input(|i| i.raw.hovered_files.len());
-        let hint = if hovering > 0 {
-            self.tr
-                .with("drop-release", &[("count", FluentValue::from(hovering))])
-        } else {
-            self.tr.get("drop-hint")
-        };
-        let rect = ui.available_rect_before_wrap();
-        let card_size = egui::vec2(
-            (rect.width() - 48.0).clamp(240.0, 460.0),
-            (rect.height() - 48.0).clamp(180.0, 240.0),
-        );
-        let card = egui::Rect::from_center_size(rect.center(), card_size);
-        let (card_fill, card_stroke) = if hovering > 0 {
-            (p.sidebar, egui::Stroke::new(1.5, p.text))
-        } else {
-            (p.window, egui::Stroke::new(1.0, p.separator))
-        };
-        ui.painter()
-            .rect(card, 10, card_fill, card_stroke, egui::StrokeKind::Inside);
-        let inner = card.shrink2(egui::vec2(24.0, 20.0));
-        let content_height: f32 = if self.scanning.is_some() {
-            162.0
-        } else {
-            132.0
-        };
-        let block = egui::Rect::from_center_size(
-            inner.center(),
-            egui::vec2(inner.width(), content_height.min(inner.height())),
-        );
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(block)
-                .layout(egui::Layout::top_down(egui::Align::Center)),
-            |ui| {
-                ui.spacing_mut().item_spacing.y = 10.0;
-                let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(40.0, 36.0), egui::Sense::hover());
-                let icon_color = if hovering > 0 { p.text } else { p.secondary };
-                style::icon::drop_media(ui.painter(), icon_rect, icon_color);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(hint)
-                            .font(style::medium(14.0))
-                            .color(p.text),
-                    )
-                    .wrap(),
-                );
-                ui.horizontal(|ui| {
-                    let (or, files, folder) = (
-                        self.tr.get("drop-or"),
-                        self.tr.get("choose-files"),
-                        self.tr.get("choose-input-folder"),
-                    );
-                    const DOT: &str = "·";
-                    let spacing = 4.0;
-                    let width = [or.as_str(), files.as_str(), DOT, folder.as_str()]
-                        .map(|text| style::text_width(ui, text))
-                        .iter()
-                        .sum::<f32>()
-                        + 3.0 * spacing;
-                    ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
-                    ui.spacing_mut().item_spacing.x = spacing;
-                    ui.label(egui::RichText::new(or).color(p.secondary));
-                    if style::link(ui, &files).clicked() {
-                        self.command(Command::AddFiles);
-                    }
-                    ui.label(egui::RichText::new(DOT).color(p.secondary));
-                    if style::link(ui, &folder).clicked() {
-                        self.command(Command::AddFolder);
-                    }
-                });
-                ui.label(
-                    egui::RichText::new(self.tr.get("drop-formats"))
-                        .size(11.0)
-                        .color(p.disabled),
-                );
-                if self.scanning.is_some() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(egui::RichText::new(self.tr.get("scanning")).color(p.secondary));
-                    });
-                }
-            },
-        );
-    }
-
-    /// The thumbnails of what was found, which the grid and the run's rows share.
-    pub(super) fn open_thumbnails(&mut self, ctx: &egui::Context) {
-        if self.thumbnails.is_none() {
-            let video = self.tools.ffmpeg.clone().zip(self.tools.ffprobe.clone());
-            match Thumbnails::new(ctx, video) {
-                Ok(thumbnails) => self.thumbnails = Some(thumbnails),
-                Err(e) => self.notices.push(e.to_string()),
-            }
-        }
-        if let Some(thumbnails) = &mut self.thumbnails {
-            thumbnails.take(ctx);
-        }
-    }
-
-    fn file_grid(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let p = *Palette::of(ui);
-        self.open_thumbnails(ctx);
-        let Some(found) = &self.found else {
-            return;
-        };
-        let thumbnails = &mut self.thumbnails;
-        let tr = &self.tr;
-        let list = tr.get("found-list");
-        let hovering = ctx.input(|i| i.raw.hovered_files.len());
-        let drop_rect = ui.available_rect_before_wrap();
-        let mut remove = None;
-        egui::ScrollArea::vertical()
-            .id_salt("files")
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                egui::Frame::NONE
-                    .inner_margin(egui::Margin::symmetric(24, 22))
-                    .show(ui, |ui| {
-                        let (gap_x, gap_y) = (14.0, 18.0);
-                        let width = ui.available_width();
-                        let columns = ((width + gap_x) / (style::GRID_MIN_CELL + gap_x))
-                            .floor()
-                            .max(1.0);
-                        let cell = (width - gap_x * (columns - 1.0)) / columns;
-                        let picture_height = cell * 3.0 / 4.0;
-                        ui.spacing_mut().item_spacing = egui::vec2(gap_x, gap_y);
-                        let columns_n = columns as usize;
-                        let rows = found.files.len().div_ceil(columns_n);
-                        let cell_height = picture_height + 24.0;
-                        let height =
-                            rows as f32 * cell_height + rows.saturating_sub(1) as f32 * gap_y;
-                        a11y::list(ui, &list, |ui| {
-                            let (grid, _) = ui.allocate_exact_size(
-                                egui::vec2(width, height),
-                                egui::Sense::hover(),
-                            );
-                            for (i, file) in found.files.iter().enumerate() {
-                                let (row, column) = (i / columns_n, i % columns_n);
-                                let rect = egui::Rect::from_min_size(
-                                    grid.min
-                                        + egui::vec2(
-                                            column as f32 * (cell + gap_x),
-                                            row as f32 * (cell_height + gap_y),
-                                        ),
-                                    egui::vec2(cell, cell_height),
-                                );
-                                let name = file.relative.display().to_string();
-                                let kind = match file.kind {
-                                    MediaKind::Image => "found-photo",
-                                    MediaKind::Video => "found-video",
-                                };
-                                let described =
-                                    tr.with(kind, &[("name", FluentValue::from(name.as_str()))]);
-                                let response = ui.interact(
-                                    rect,
-                                    ui.make_persistent_id(("file", i)),
-                                    egui::Sense::hover(),
-                                );
-                                response.widget_info(|| {
-                                    egui::WidgetInfo::labeled(
-                                        egui::Role::ListItem,
-                                        true,
-                                        &described,
-                                    )
-                                });
-                                let picture = egui::Rect::from_min_size(
-                                    rect.min,
-                                    egui::vec2(cell, picture_height),
-                                );
-                                let out = remove_button(ui, i, picture, &name, tr);
-                                if out.gained_focus() {
-                                    out.scroll_to_me(None);
-                                }
-                                if out.clicked() {
-                                    remove = Some(file.path.clone());
-                                }
-                                if !ui.is_rect_visible(rect) {
-                                    continue;
-                                }
-                                let shown = thumbnails
-                                    .as_mut()
-                                    .and_then(|t| t.get(&file.path, file.kind).flatten());
-                                match shown {
-                                    Some(texture) => {
-                                        egui::Image::new(texture)
-                                            .uv(style::cover(texture.size_vec2(), picture.size()))
-                                            .corner_radius(style::THUMBNAIL_RADIUS)
-                                            .paint_at(ui, picture);
-                                    }
-                                    None => {
-                                        ui.painter().rect_filled(
-                                            picture,
-                                            style::THUMBNAIL_RADIUS,
-                                            p.separator,
-                                        );
-                                    }
-                                }
-                                let hovered = ui.rect_contains_pointer(rect);
-                                ui.painter().rect_stroke(
-                                    picture,
-                                    style::THUMBNAIL_RADIUS,
-                                    egui::Stroke::new(
-                                        1.0,
-                                        if hovered { p.border } else { p.faint_line },
-                                    ),
-                                    egui::StrokeKind::Inside,
-                                );
-                                if let Some(seconds) =
-                                    thumbnails.as_ref().and_then(|t| t.seconds(&file.path))
-                                {
-                                    duration_badge(ui, picture, seconds);
-                                }
-                                let mut job = egui::text::LayoutJob::simple_singleline(
-                                    name.clone(),
-                                    egui::FontId::proportional(12.0),
-                                    p.text,
-                                );
-                                job.wrap = egui::text::TextWrapping::truncate_at_width(cell);
-                                let galley = ui.painter().layout_job(job);
-                                ui.painter().galley(
-                                    egui::pos2(rect.min.x, picture.max.y + 6.0),
-                                    galley,
-                                    p.text,
-                                );
-                                if !out.hovered() {
-                                    response.on_hover_text(&name);
-                                }
-                                if hovered || out.has_focus() {
-                                    paint_remove_button(ui, &out);
-                                }
-                            }
-                        });
-                    });
-            });
-        if hovering > 0 {
-            let overlay = drop_rect.shrink(12.0);
-            let wash = if ui.visuals().dark_mode {
-                egui::Color32::from_rgba_unmultiplied(31, 31, 34, 224)
-            } else {
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 224)
-            };
-            ui.painter().rect(
-                overlay,
-                10,
-                wash,
-                egui::Stroke::new(1.5, p.text),
-                egui::StrokeKind::Inside,
-            );
-            let text = tr.with("drop-release", &[("count", FluentValue::from(hovering))]);
-            ui.painter().text(
-                overlay.center(),
-                egui::Align2::CENTER_CENTER,
-                text,
-                style::medium(15.0),
-                p.text,
-            );
-        }
-        if let Some(path) = remove {
-            self.remove_input(&path);
-        }
-    }
-
     /// What to hide and how, where to save and whether to review first, and Start at the foot,
     /// where the review has its approve button.
     pub(super) fn settings_panel(&mut self, ui: &mut egui::Ui) {
@@ -516,34 +191,67 @@ impl AppState {
         let tr = self.tr.clone();
         let p = *Palette::of(ui);
         let whole = ui.max_rect();
-        let (top, footer) = whole.split_top_bottom_at_y(whole.bottom() - PANEL_FOOTER_HEIGHT);
+        let compact = ui.ctx().content_rect().height() < 680.;
+        let (top, footer) =
+            whole.split_top_bottom_at_y(whole.bottom() - if compact { 78. } else { 94. });
         let mut sample = (0.0, 0.0);
         let scroll = region(ui, top, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("settings")
                 .auto_shrink(false)
                 .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
                     style::group(ui, |ui| {
                         style::group_title(ui, &tr.get("what"));
-                        ui.add(style::Check::new(&mut self.settings.faces, tr.get("faces")));
-                        ui.add(style::Check::new(
-                            &mut self.settings.plates,
-                            tr.get("plates"),
-                        ));
-                        if !self.settings.faces && !self.settings.plates {
-                            ui.colored_label(p.needs_review, tr.get("models-need-one"));
-                        }
+                        let available = ui.available_width() - ui.spacing().item_spacing.x;
+                        let height = if compact { 34. } else { 42. };
+                        let plates = tr.get("plates");
+                        let text_width = ui
+                            .painter()
+                            .layout_no_wrap(plates.clone(), egui::FontId::proportional(13.), p.text)
+                            .size()
+                            .x;
+                        let plate_width =
+                            (text_width + 69.).max(available / 2.).min(available - 104.);
+                        ui.horizontal(|ui| {
+                            style::target(
+                                ui,
+                                &mut self.settings.faces,
+                                &tr.get("faces"),
+                                egui::vec2(available - plate_width, height),
+                                icon::face,
+                            );
+                            style::target(
+                                ui,
+                                &mut self.settings.plates,
+                                &plates,
+                                egui::vec2(plate_width, height),
+                                icon::plate,
+                            );
+                        });
                     });
                     style::group(ui, |ui| {
                         style::group_title(ui, &tr.get("how"));
                         let methods = [
-                            (Method::Fill, tr.get("method-fill")),
-                            (Method::Mosaic, tr.get("method-mosaic")),
-                            (Method::Blur, tr.get("method-blur")),
-                            (Method::Image, tr.get("method-image")),
+                            (
+                                Method::Fill,
+                                tr.get("method-fill"),
+                                icon::fill as style::Icon,
+                            ),
+                            (Method::Mosaic, tr.get("method-mosaic"), icon::mosaic),
+                            (Method::Blur, tr.get("method-blur"), icon::blur),
+                            (Method::Image, tr.get("method-image"), icon::drop_media),
                         ];
                         ui.push_id("method", |ui| {
-                            style::segmented(ui, &mut self.settings.method, &methods);
+                            if compact {
+                                style::segmented(
+                                    ui,
+                                    &mut self.settings.method,
+                                    &methods.map(|(id, text, _)| (id, text)),
+                                );
+                            } else {
+                                style::icon_choices(ui, &mut self.settings.method, &methods);
+                            }
                         });
                         self.sync_custom_image();
                         if self.settings.method == Method::Image {
@@ -567,28 +275,45 @@ impl AppState {
         });
         self.fit_sample(ui.ctx(), &scroll, sample);
         region(ui, footer, |ui| {
-            ui.painter().hline(
-                footer.x_range(),
-                footer.top(),
-                egui::Stroke::new(1.0, p.faint_line),
-            );
-            egui::Frame::NONE
-                .inner_margin(egui::Margin::symmetric(20, 16))
-                .show(ui, |ui| {
-                    // A button lays its words out by the layout it is in: top-down puts them left.
-                    ui.horizontal(|ui| {
-                        let start = tr.get("start");
-                        let blocker = self.start_blocker();
-                        let size = egui::vec2(ui.available_width(), 32.0);
-                        let response = style::primary_sized(ui, &start, blocker.is_none(), size);
-                        if response.clicked() {
-                            self.start_run(ui.ctx());
-                        }
-                        if let Some(why) = blocker {
-                            response.on_disabled_hover_text(tr.get(why));
-                        }
-                    });
+            let blocker = self.start_blocker();
+            let hint = blocker.unwrap_or(if self.settings.review {
+                "review-on-hint"
+            } else {
+                "review-off-hint"
+            });
+            let color = if matches!(blocker, None | Some("start-needs-files" | "start-scanning")) {
+                p.secondary
+            } else {
+                p.needs_review
+            };
+            let inner = footer.shrink2(egui::vec2(20., if compact { 8. } else { 14. }));
+            let height = if compact { 36. } else { 40. };
+            let (message, button) = inner.split_top_bottom_at_y(inner.bottom() - height);
+            region(ui, message, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(tr.get(hint)).size(12.).color(color))
+                            .truncate(),
+                    )
+                    .on_hover_text(tr.get(hint));
                 });
+            });
+            region(ui, button, |ui| {
+                let response = style::action(
+                    ui,
+                    &tr.get("start"),
+                    blocker.is_none(),
+                    button.size(),
+                    Some(icon::forward),
+                    true,
+                );
+                if response.clicked() {
+                    self.start_run(ui.ctx());
+                }
+                if let Some(why) = blocker {
+                    response.on_disabled_hover_text(tr.get(why));
+                }
+            });
         });
         if self.settings != before {
             self.save_settings();
@@ -726,23 +451,50 @@ impl AppState {
             .map_or((0, None), |cached| {
                 (cached.revision, cached.result.as_deref().ok())
             });
-        let texture = self.sample.texture(ui.ctx(), &options, revision, overlay);
-        let width = ui.available_width();
-        let natural = (width * SAMPLE_ASPECT).round();
+        let original = self.sample.original(ui.ctx());
+        let masked = self
+            .sample
+            .texture(ui.ctx(), &options, revision, overlay)
+            .id();
+        let gap = 8.;
+        let width = (ui.available_width() - gap) / 2.;
+        let natural = (width * 0.98).round();
         let height = self.sample_room.map_or(natural, |room| {
             room.min(natural).max(SAMPLE_MIN_HEIGHT).floor()
         });
         let size = egui::vec2(width, height);
-        let shown = size.y / size.x;
-        let top = 0.1 * (1.0 - shown);
-        let image = egui::Image::new((texture.id(), size))
-            .uv(egui::Rect::from_min_max(
-                egui::pos2(0.0, top),
-                egui::pos2(1.0, top + shown),
-            ))
-            .corner_radius(style::THUMBNAIL_RADIUS)
-            .alt_text(self.tr.get("sample-alt"));
-        ui.add(image);
+        let shown = height / width;
+        let top = (0.25 - shown / 2.).max(0.);
+        let uv = egui::Rect::from_min_max(egui::pos2(0., top), egui::pos2(1., top + shown));
+        let p = Palette::of(ui);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (id, key, alt) in [
+                (original, "sample-before", "sample-before"),
+                (masked, "sample-after", "sample-alt"),
+            ] {
+                let image = egui::Image::new((id, size))
+                    .uv(uv)
+                    .corner_radius(style::THUMBNAIL_RADIUS)
+                    .alt_text(self.tr.get(alt));
+                let response = ui.add(image).on_hover_text(self.tr.get("sample-hint"));
+                let rect = response.rect;
+                ui.painter().rect_stroke(
+                    rect,
+                    style::THUMBNAIL_RADIUS,
+                    egui::Stroke::new(1., p.separator),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    rect.center_bottom() + egui::vec2(0., 4.),
+                    egui::Align2::CENTER_TOP,
+                    self.tr.get(key),
+                    egui::FontId::proportional(12.),
+                    p.secondary,
+                );
+            }
+        });
+        ui.add_space(20.);
         (height, natural)
     }
 
@@ -828,7 +580,7 @@ impl AppState {
         match run::start(request, ctx) {
             Ok(running) => {
                 self.running = Some(running);
-                self.board = Some(Board::new(Instant::now(), output));
+                self.board = Some(Board::new(Instant::now(), output, self.settings.advanced));
             }
             Err(e) => self.notices.push(e.to_string()),
         }
@@ -841,82 +593,4 @@ fn how_label_width(ui: &egui::Ui, tr: &Translator) -> f32 {
         .into_iter()
         .map(|id| style::text_width(ui, &tr.get(id)))
         .fold(34.0, f32::max)
-}
-
-/// A video's length over the bottom right of its thumbnail, as m:ss.
-fn duration_badge(ui: &egui::Ui, picture: egui::Rect, seconds: f64) {
-    let whole = seconds.round() as u64;
-    let text = format!("{}:{:02}", whole / 60, whole % 60);
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text, egui::FontId::proportional(11.0), egui::Color32::WHITE);
-    let size = galley.size() + egui::vec2(10.0, 2.0);
-    let badge = egui::Rect::from_min_size(picture.max - size - egui::vec2(5.0, 5.0), size);
-    ui.painter()
-        .rect_filled(badge, 3.0, egui::Color32::from_black_alpha(178));
-    ui.painter().galley(
-        badge.min + egui::vec2(5.0, 1.0),
-        galley,
-        egui::Color32::WHITE,
-    );
-}
-
-/// The button that takes one file out of the list. Every file has one so that Tab reaches it;
-/// [`paint_remove_button`] shows it only where the pointer or the focus is.
-fn remove_button(
-    ui: &mut egui::Ui,
-    index: usize,
-    picture: egui::Rect,
-    name: &str,
-    tr: &Translator,
-) -> egui::Response {
-    const SIZE: f32 = 22.0;
-    let rect = egui::Rect::from_min_size(
-        egui::pos2(picture.right() - SIZE - 5.0, picture.top() + 5.0),
-        egui::vec2(SIZE, SIZE),
-    );
-    let response = ui.interact(
-        rect,
-        ui.make_persistent_id(("remove file", index)),
-        egui::Sense::click(),
-    );
-    let label = tr.with("found-remove", &[("name", FluentValue::from(name))]);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label)
-}
-
-fn paint_remove_button(ui: &egui::Ui, response: &egui::Response) {
-    let alpha = if response.hovered() { 230 } else { 178 };
-    ui.painter().rect_filled(
-        response.rect,
-        style::BUTTON_RADIUS,
-        egui::Color32::from_black_alpha(alpha),
-    );
-    style::icon::close(
-        ui.painter(),
-        response.rect.shrink(5.0),
-        egui::Color32::WHITE,
-    );
-    style::focus_ring(ui, response);
-}
-
-/// What a finished run is called: its session stays listed while its items wait for the user.
-/// The list is read again only when the review closes, so an open review that is done counts.
-pub(super) fn result_title(
-    board: &Board,
-    sessions: &SavedSessions,
-    review: Option<&ReviewScreen>,
-) -> &'static str {
-    let session = board.finished.as_ref().and_then(|f| f.session.as_ref());
-    let waiting = session.is_some_and(|id| {
-        sessions.list.iter().any(|saved| saved.id == *id)
-            && !review.is_some_and(|r| r.review.id == *id && r.review.is_done())
-    });
-    if waiting {
-        "result-title-review"
-    } else {
-        "result-title"
-    }
 }

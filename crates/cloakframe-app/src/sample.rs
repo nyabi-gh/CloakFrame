@@ -21,6 +21,7 @@ fn face() -> Rect {
 
 pub struct Sample {
     photo: RgbImage,
+    original: Option<egui::TextureHandle>,
     shown: Option<(RunOptions, u64, egui::TextureHandle)>,
 }
 
@@ -29,7 +30,11 @@ impl Sample {
         let photo = image::load_from_memory_with_format(PHOTO, ImageFormat::WebP)
             .expect("the bundled sample decodes")
             .into_rgb8();
-        Self { photo, shown: None }
+        Self {
+            photo,
+            original: None,
+            shown: None,
+        }
     }
 
     /// The sample as a run with `options` would save it. Applies the masking style whenever
@@ -48,6 +53,16 @@ impl Sample {
             .expect("an 8-bit RGB photo masks");
         }
         image.into_rgb8()
+    }
+
+    pub fn original(&mut self, ctx: &egui::Context) -> egui::TextureId {
+        self.original
+            .get_or_insert_with(|| {
+                let size = [self.photo.width() as usize, self.photo.height() as usize];
+                let pixels = egui::ColorImage::from_rgb(size, self.photo.as_raw());
+                ctx.load_texture("sample-original", pixels, egui::TextureOptions::LINEAR)
+            })
+            .id()
     }
 
     pub fn texture(
