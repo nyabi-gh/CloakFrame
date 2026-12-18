@@ -738,9 +738,22 @@ fn resizing_keeps_the_review_checkbox_visible_and_clickable() {
                 h.get_by_role_and_label(Role::Button, &example).click();
                 h.run_traced();
             }
-            // Include the panel height left after the Linux menu, then cross the compact breakpoint.
             for height in [
-                760., 720., 690., 680., 665., 664., 663., 660., 610., 580., 560., 760.,
+                760.,
+                720.,
+                690.,
+                680.,
+                665.,
+                664.,
+                663.,
+                660.,
+                610.,
+                580.,
+                560.,
+                // Leave the same 459 points as a 560-point window with the Linux menu.
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                523.,
+                760.,
             ] {
                 h.set_size(egui::vec2(860., height));
                 h.run_traced();
@@ -751,7 +764,7 @@ fn resizing_keeps_the_review_checkbox_visible_and_clickable() {
                 let rect = checkbox.rect();
                 assert!(
                     clip.expand(0.5).contains_rect(rect) && rect.bottom() <= footer.top(),
-                    "{language:?} at {height}: review {rect:?}, clip {clip:?}, hint {footer:?}"
+                    "{language:?} at {height}, example open={expand}: review {rect:?}, clip {clip:?}, hint {footer:?}"
                 );
                 let before = h.state().settings.review;
                 checkbox.click();

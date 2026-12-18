@@ -15,7 +15,8 @@ use crate::style::{self, Palette};
 
 use super::{AppState, CustomImageCache, path_button, region};
 
-const SAMPLE_MIN_HEIGHT: f32 = 60.0;
+// Let the face crop yield enough space for the review checkbox below the Linux menu.
+const SAMPLE_MIN_HEIGHT: f32 = 48.0;
 
 impl AppState {
     /// The input workspace reserves a bounded area for warnings and missing models.
