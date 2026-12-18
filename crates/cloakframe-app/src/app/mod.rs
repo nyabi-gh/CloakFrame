@@ -313,8 +313,10 @@ impl AppState {
 
     /// Waits for the scan in progress, for tests.
     pub fn wait_for_scan(&mut self) {
+        // The worker sends one result, then wakes egui. Wait for disconnection so
+        // that wake-up cannot land in the next simulated user interaction.
         if let Some(scanning) = self.scanning.take()
-            && let Ok(found) = scanning.result.recv()
+            && let Some(found) = scanning.result.iter().last()
         {
             self.take_found(found);
         }

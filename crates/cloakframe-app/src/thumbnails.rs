@@ -29,9 +29,14 @@ type Made = (PathBuf, Option<Picture>, Option<f64>);
 /// FFmpeg and ffprobe, for the first frame of a video.
 pub type VideoTools = (PathBuf, PathBuf);
 
+enum Request {
+    Make(PathBuf, MediaKind),
+    Flush(mpsc::Sender<()>),
+}
+
 pub struct Thumbnails {
     pub(crate) single: bool,
-    requests: mpsc::Sender<(PathBuf, MediaKind)>,
+    requests: mpsc::Sender<Request>,
     made: mpsc::Receiver<Made>,
     cancel: CancelToken,
     asked: HashSet<PathBuf>,
@@ -54,7 +59,7 @@ impl Thumbnails {
         single: bool,
     ) -> std::io::Result<Self> {
         let side = if single { PREVIEW_SIDE } else { SIDE };
-        let (requests, incoming) = mpsc::channel::<(PathBuf, MediaKind)>();
+        let (requests, incoming) = mpsc::channel();
         let (send, made) = mpsc::channel();
         let cancel = CancelToken::new();
         let (token, repaint) = (cancel.clone(), ctx.clone());
@@ -62,10 +67,17 @@ impl Thumbnails {
             .name("cloakframe-thumbnails".into())
             .spawn(move || {
                 let budget = MemoryBudget::for_this_computer();
-                for (path, kind) in incoming {
+                for request in incoming {
                     if token.is_cancelled() {
                         return;
                     }
+                    let (path, kind) = match request {
+                        Request::Make(path, kind) => (path, kind),
+                        Request::Flush(done) => {
+                            let _ = done.send(());
+                            continue;
+                        }
+                    };
                     let (picture, seconds) = match kind {
                         MediaKind::Image => (thumbnail(&path, side, &budget, &token).ok(), None),
                         MediaKind::Video => video
@@ -132,12 +144,13 @@ impl Thumbnails {
 
     /// Waits for every thumbnail asked for, for tests.
     pub fn wait(&mut self, ctx: &egui::Context) {
-        while self.asked.iter().any(|p| !self.textures.contains_key(p)) {
-            match self.made.recv() {
-                Ok(made) => self.made_now(made, ctx),
-                Err(_) => return,
-            }
+        // The result arrives before request_repaint. A marker in the same queue
+        // also waits for that final repaint, even if take() already got the result.
+        let (done, ready) = mpsc::channel();
+        if self.requests.send(Request::Flush(done)).is_ok() {
+            let _ = ready.recv();
         }
+        self.take(ctx);
     }
 
     /// The thumbnail of `path` if it is made; asks for it otherwise. `None` inside means the
@@ -153,7 +166,7 @@ impl Thumbnails {
             return Some(texture.as_ref());
         }
         if self.asked.insert(path.to_path_buf()) {
-            let _ = self.requests.send((path.to_path_buf(), kind));
+            let _ = self.requests.send(Request::Make(path.to_path_buf(), kind));
         }
         None
     }
