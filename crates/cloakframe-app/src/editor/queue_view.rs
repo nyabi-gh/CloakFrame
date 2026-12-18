@@ -309,10 +309,7 @@ impl Tiles<'_> {
                     .and_then(|t| t.get(path, kind).flatten())
                 {
                     Some(texture) => {
-                        egui::Image::new(texture)
-                            .uv(style::cover(texture.size_vec2(), picture.size()))
-                            .corner_radius(style::THUMBNAIL_RADIUS)
-                            .paint_at(ui, picture);
+                        style::thumbnail(ui, texture, picture);
                     }
                     None => {
                         ui.painter()

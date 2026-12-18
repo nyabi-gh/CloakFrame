@@ -682,10 +682,7 @@ fn run_row(
     let picture = egui::Rect::from_center_size(thumb.center(), egui::vec2(60.0, 45.0));
     match thumbnail {
         Some(texture) => {
-            egui::Image::new(texture)
-                .uv(style::cover(texture.size_vec2(), picture.size()))
-                .corner_radius(6)
-                .paint_at(ui, picture);
+            style::thumbnail(ui, texture, picture);
         }
         None => {
             ui.painter().rect_filled(picture, 6, p.separator);

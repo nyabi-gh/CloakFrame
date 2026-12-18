@@ -224,45 +224,6 @@ pub fn list(p: &Painter, r: Rect, c: Color32) {
     }
 }
 
-pub fn history(p: &Painter, r: Rect, c: Color32) {
-    p.circle_stroke(r.center(), r.width() * 0.42, Stroke::new(1.6, c));
-    path(p, r, c, &[(12., 5.), (12., 12.), (17., 15.)]);
-}
-
-pub fn shield(p: &Painter, r: Rect, c: Color32) {
-    path(
-        p,
-        r,
-        c,
-        &[
-            (12., 2.),
-            (21., 5.),
-            (21., 10.),
-            (20., 15.),
-            (17., 19.),
-            (12., 22.),
-            (7., 19.),
-            (4., 15.),
-            (3., 10.),
-            (3., 5.),
-            (12., 2.),
-        ],
-    );
-    check(p, r.shrink(r.width() * 0.24), c);
-}
-
-pub fn layers(p: &Painter, r: Rect, c: Color32) {
-    path(
-        p,
-        r,
-        c,
-        &[(1., 8.), (12., 2.), (23., 8.), (12., 14.), (1., 8.)],
-    );
-    for y in [12., 16.] {
-        path(p, r, c, &[(1., y), (12., y + 6.), (23., y)]);
-    }
-}
-
 pub fn face(p: &Painter, r: Rect, c: Color32) {
     for (x, y, dx, dy) in [
         (2., 2., 5., 5.),
@@ -281,47 +242,6 @@ pub fn face(p: &Painter, r: Rect, c: Color32) {
         c,
         &[(7., 14.), (9., 16.), (12., 17.), (15., 16.), (17., 14.)],
     );
-}
-
-pub fn plate(p: &Painter, r: Rect, c: Color32) {
-    outline(
-        p,
-        Rect::from_min_max(at(r, 0.04, 0.19), at(r, 0.96, 0.81)),
-        c,
-        2.,
-    );
-    for x in [6., 10., 14., 18.] {
-        path(p, r, c, &[(x, 9.), (x, 15.)]);
-    }
-}
-
-pub fn fill(p: &Painter, r: Rect, c: Color32) {
-    p.rect_filled(r.shrink(2.0), 3, c);
-}
-
-pub fn mosaic(p: &Painter, r: Rect, c: Color32) {
-    let step = (r.width() - 2.) / 3.;
-    for (i, opacity) in [1.0, 0.35, 0.8, 0.5, 0.95, 0.35, 0.85, 0.55, 0.8]
-        .into_iter()
-        .enumerate()
-    {
-        let pos = r.min + vec2((i % 3) as f32 * step + 1.5, (i / 3) as f32 * step + 1.5);
-        p.rect_filled(
-            Rect::from_min_size(pos, vec2(step - 1., step - 1.)),
-            1,
-            c.gamma_multiply(opacity),
-        );
-    }
-}
-
-pub fn blur(p: &Painter, r: Rect, c: Color32) {
-    for i in (1..=10).rev() {
-        p.circle_filled(
-            r.center(),
-            r.width() * i as f32 / 20.,
-            c.gamma_multiply((11 - i) as f32 * 0.06),
-        );
-    }
 }
 
 pub fn video(p: &Painter, r: Rect, c: Color32) {
@@ -376,34 +296,34 @@ pub fn eye(p: &Painter, r: Rect, c: Color32) {
     p.circle_stroke(r.center(), r.width() * 0.15, Stroke::new(1.6, c));
 }
 
-pub fn add_media(p: &Painter, r: Rect, c: Color32, surface: Color32, accent: Color32) {
-    let frame = Rect::from_min_max(at(r, 0.05, 0.15), at(r, 0.85, 0.82));
-    p.rect_filled(frame, 9, c.gamma_multiply(0.07));
-    p.rect_stroke(
-        frame,
-        9,
-        Stroke::new(2.5, c),
-        eframe::egui::StrokeKind::Middle,
-    );
-    p.circle_filled(at(r, 0.28, 0.37), r.width() * 0.073, c);
-    p.add(Shape::line(
-        vec![
-            at(r, 0.06, 0.71),
-            at(r, 0.32, 0.52),
-            at(r, 0.43, 0.61),
-            at(r, 0.64, 0.4),
-            at(r, 0.85, 0.61),
-        ],
-        Stroke::new(2.5, c),
-    ));
-    let center = at(r, 0.76, 0.74);
-    let radius = r.width() * 0.215;
-    p.circle(center, radius, accent, Stroke::new(3.5, surface));
-    for axis in [vec2(1., 0.), vec2(0., 1.)] {
-        let half = axis * radius * 0.51;
-        p.line_segment(
-            [center - half, center + half],
-            Stroke::new(2.5, Color32::from_rgb(25, 27, 39)),
-        );
+/// A cropped portrait with the same redaction bar as the app icon.
+pub fn redaction(p: &Painter, rect: Rect, ink: Color32, bar: Color32) {
+    let center = rect.center();
+    let edge = Stroke::new(1.6, ink);
+    for x in [-1., 1.] {
+        for y in [-1., 1.] {
+            let corner = center + vec2(26. * x, 25. * y);
+            p.add(Shape::line(
+                vec![
+                    corner - vec2(x * 10., 0.),
+                    corner,
+                    corner - vec2(0., y * 10.),
+                ],
+                edge,
+            ));
+        }
     }
+    p.circle_filled(center - vec2(0., 6.), 10., ink);
+    let shoulders = (0..=32)
+        .map(|i| {
+            let t = std::f32::consts::PI * i as f32 / 32.;
+            center + vec2(16. * t.cos(), 18. - 10. * t.sin())
+        })
+        .collect();
+    p.add(Shape::convex_polygon(shoulders, ink, Stroke::NONE));
+    p.rect_filled(
+        Rect::from_center_size(center - vec2(0., 7.), vec2(33., 7.)),
+        0,
+        bar,
+    );
 }

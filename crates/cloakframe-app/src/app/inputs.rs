@@ -27,7 +27,11 @@ impl AppState {
         });
         let counts = (photos + videos > 0).then(|| {
             tr.with(
-                "found-counts",
+                match (photos, videos) {
+                    (0, _) => "found-videos",
+                    (_, 0) => "found-photos",
+                    _ => "found-counts",
+                },
                 &[
                     ("photos", FluentValue::from(photos)),
                     ("videos", FluentValue::from(videos)),
@@ -35,7 +39,7 @@ impl AppState {
             )
         });
         egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(20, 14))
+            .inner_margin(egui::Margin::symmetric(18, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let actions = style::button_width(ui, &tr.get("clear-list"), false)
@@ -49,7 +53,7 @@ impl AppState {
                 let heading = |ui: &mut egui::Ui| {
                     ui.label(
                         egui::RichText::new(tr.get("input-title"))
-                            .font(style::medium(18.))
+                            .font(style::medium(15.))
                             .color(p.text),
                     );
                     if let Some(detail) = &counts {
@@ -173,41 +177,40 @@ impl AppState {
             tr.get(if scanning { "scanning" } else { "drop-title" })
         };
         let rect = ui.available_rect_before_wrap();
-        let compact = rect.height() < 335. || rect.width() < 445.;
-        let pad = if compact { 12. } else { 24. };
-        let area = rect.shrink(pad);
-        if !area.is_positive() {
+        let inner = rect.shrink(12.);
+        if !inner.is_positive() {
             return;
         }
-        let fill = if hovering > 0 { p.selected } else { p.window };
-        ui.painter().rect_filled(area, 16, fill);
-        drop_outline(
-            ui.painter(),
-            area,
-            if hovering > 0 { p.focus } else { p.border },
-        );
-        let inner = area.shrink2(egui::vec2(10., 8.));
-        let tall = inner.height() >= 300.;
-        let medium = inner.height() >= 205.;
-        let icon_size = if tall { 76. } else { 44. };
-        let header = if tall { 25. } else { 19. };
+        if hovering > 0 {
+            ui.painter().rect_filled(inner, 4, p.selected);
+            drop_outline(ui.painter(), inner, p.focus);
+        }
         let file = tr.get("choose-files");
         let folder = tr.get("choose-input-folder");
-        let with_icon = |text: &str| style::button_width(ui, text, true) + 25.;
-        let icons = inner.width() >= with_icon(&file) + with_icon(&folder) + 12.;
-        let buttons = with_icon(&file) + with_icon(&folder) + 10. - if icons { 0. } else { 50. };
-        let stack = buttons > inner.width();
-        let button_h = if compact { 34. } else { 42. };
-        let row_h = if stack { button_h * 2. + 8. } else { button_h };
-        let height: f32 = row_h
-            + if tall {
-                218.
-            } else if medium {
-                139.
-            } else {
-                46.
-            };
+        let width = style::button_width(ui, &file, true)
+            .max(style::button_width(ui, &folder, true))
+            .max(108.);
+        let gap = 9.;
+        let stack = width * 2. + gap > inner.width();
+        let room = inner.height() - if stack { 44. } else { 0. };
+        let mark = room >= 215.;
+        let hint = room >= 142.;
+        let formats =
+            room >= 280. && inner.width() >= style::text_width(ui, &tr.get("drop-formats"));
+        let height: f32 = 80.
+            + if mark { 78. } else { 0. }
+            + if hint { 26. } else { 0. }
+            + if stack { 44. } else { 0. };
         let start = inner.center().y - height.min(inner.height()) / 2.;
+        if formats {
+            ui.painter().text(
+                inner.center_bottom() - egui::vec2(0., 8.),
+                egui::Align2::CENTER_BOTTOM,
+                tr.get("drop-formats"),
+                egui::FontId::proportional(12.),
+                p.secondary,
+            );
+        }
         let content = egui::Rect::from_x_y_ranges(inner.x_range(), start..=inner.bottom());
         region(ui, content, |ui| {
             egui::ScrollArea::vertical()
@@ -217,72 +220,68 @@ impl AppState {
                     ui.vertical_centered(|ui| {
                         ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 0.;
-                        if medium {
-                            let (rect, _) = ui.allocate_exact_size(
-                                egui::Vec2::splat(icon_size),
-                                egui::Sense::hover(),
-                            );
+                        if mark {
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::Vec2::splat(58.), egui::Sense::hover());
                             if scanning {
                                 egui::Spinner::new()
-                                    .size(32.)
-                                    .color(p.focus)
+                                    .size(30.)
+                                    .color(p.body)
                                     .paint_at(ui, rect);
                             } else {
-                                icon::add_media(ui.painter(), rect, p.text, fill, p.primary);
+                                icon::redaction(ui.painter(), rect, p.text, p.primary);
                             }
-                            ui.add_space(if tall { 16. } else { 6. });
+                            ui.add_space(20.);
                         }
                         ui.label(
                             egui::RichText::new(title)
-                                .font(style::medium(header))
+                                .font(style::medium(if inner.width() < 360. { 17. } else { 20. }))
                                 .color(p.text),
                         );
-                        if medium {
-                            ui.add_space(if tall { 8. } else { 3. });
+                        if hint {
+                            ui.add_space(5.);
                             ui.label(
                                 egui::RichText::new(tr.get("drop-hint"))
-                                    .size(if compact { 13. } else { 15. })
+                                    .size(14.)
                                     .color(p.secondary),
                             );
                         }
-                        ui.add_space(if tall { 24. } else { 10. });
+                        ui.add_space(if hint { 21. } else { 9. });
                         let mut choose = |ui: &mut egui::Ui| {
-                            for (cmd, text, draw) in [
-                                (Command::AddFiles, &file, icon::plus as style::Icon),
-                                (Command::AddFolder, &folder, icon::folder),
+                            for (cmd, text, shortcut) in [
+                                (Command::AddFiles, &file, "O"),
+                                (Command::AddFolder, &folder, "Shift+O"),
                             ] {
+                                let modifier = if cfg!(target_os = "macos") {
+                                    "Cmd"
+                                } else {
+                                    "Ctrl"
+                                };
                                 let response = style::action(
                                     ui,
                                     text,
                                     true,
-                                    egui::vec2(0., button_h),
-                                    icons.then_some(draw),
+                                    egui::vec2(width, 34.),
+                                    None,
                                     cmd == Command::AddFiles,
-                                );
+                                )
+                                .on_hover_text(format!("{modifier}+{shortcut}"));
                                 if response.clicked() {
                                     self.command(cmd);
                                 }
                             }
                         };
                         if stack {
-                            ui.spacing_mut().item_spacing.y = 8.;
+                            ui.spacing_mut().item_spacing.y = gap;
                             choose(ui);
                         } else {
                             ui.allocate_ui_with_layout(
-                                egui::vec2(buttons, button_h),
+                                egui::vec2(width * 2. + gap, 34.),
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
-                                    ui.spacing_mut().item_spacing.x = 10.;
+                                    ui.spacing_mut().item_spacing.x = gap;
                                     choose(ui);
                                 },
-                            );
-                        }
-                        if tall {
-                            ui.add_space(18.);
-                            ui.label(
-                                egui::RichText::new(tr.get("drop-formats"))
-                                    .size(12.)
-                                    .color(p.secondary),
                             );
                         }
                     });
@@ -320,6 +319,7 @@ impl AppState {
         let hovering = ctx.input(|i| i.raw.hovered_files.len());
         let drop_rect = ui.available_rect_before_wrap();
         let mut remove = None;
+        let mut preview = None;
         let list_view = self.list_view;
         egui::ScrollArea::vertical()
             .id_salt(("files", list_view))
@@ -336,6 +336,7 @@ impl AppState {
                         let mut tiles = InputTiles {
                             list_view,
                             thumbnails,
+                            preview: &mut preview,
                             tr,
                         };
                         a11y::list(ui, &list, |ui| {
@@ -359,6 +360,10 @@ impl AppState {
         }
         if let Some(path) = remove {
             self.remove_input(&path);
+        } else if let Some((index, from)) = preview
+            && self.scanning.is_none()
+        {
+            self.open_input_preview(index, from, ctx);
         }
     }
 }
@@ -366,6 +371,7 @@ impl AppState {
 struct InputTiles<'a> {
     list_view: bool,
     thumbnails: &'a mut Option<Thumbnails>,
+    preview: &'a mut Option<(usize, egui::Id)>,
     tr: &'a Translator,
 }
 
@@ -385,9 +391,16 @@ impl InputTiles<'_> {
             let fit = ((width + gap_x) / (style::GRID_MIN_CELL + gap_x))
                 .floor()
                 .max(1.) as usize;
-            // Two or three files can use the row without stretching across an ultrawide display.
-            let most = ((width + gap_x) / (330. + gap_x)).ceil() as usize;
-            fit.min(files.len().max(most))
+            // Use the biggest contact sheet that fits without scrolling. Large
+            // batches keep their dense grid, even on a very tall display.
+            let min = ((width + gap_x) / (370. + gap_x)).ceil() as usize;
+            (min.max(2)..=fit)
+                .find(|&columns| {
+                    let rows = files.len().div_ceil(columns);
+                    let cell = (width + gap_x) / columns as f32 - gap_x;
+                    (cell * 0.75 + 26. + gap_y) * rows as f32 - gap_y <= height
+                })
+                .unwrap_or(fit)
         };
         let cell = (width + gap_x) / columns as f32 - gap_x;
         let cell_height = if self.list_view {
@@ -442,9 +455,12 @@ impl InputTiles<'_> {
         let response = ui.interact(
             rect,
             ui.make_persistent_id(("file", i)),
-            egui::Sense::hover(),
+            egui::Sense::click(),
         );
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &described));
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_description(tr.get("input-preview"));
+        });
 
         let texture = if ui.is_rect_visible(rect) {
             self.thumbnails
@@ -472,8 +488,11 @@ impl InputTiles<'_> {
             tr,
             list_view,
         );
-        if out.gained_focus() {
-            out.scroll_to_me(None);
+        if out.gained_focus() || response.gained_focus() {
+            response.scroll_to_me(None);
+        }
+        if response.clicked() {
+            *self.preview = Some((i, response.id));
         }
         if !ui.is_rect_visible(rect) {
             return out.clicked();
@@ -493,10 +512,7 @@ impl InputTiles<'_> {
             MediaKind::Video => icon::video,
         };
         if let Some(texture) = texture {
-            egui::Image::new(texture)
-                .uv(style::cover(texture.size_vec2(), picture.size()))
-                .corner_radius(style::THUMBNAIL_RADIUS)
-                .paint_at(ui, picture);
+            style::thumbnail(ui, texture, picture);
         } else {
             ui.painter()
                 .rect_filled(picture, style::THUMBNAIL_RADIUS, p.separator);
@@ -553,18 +569,21 @@ impl InputTiles<'_> {
             if let Some(seconds) = seconds {
                 duration_badge(ui, picture, seconds);
             }
-            let label = egui::pos2(
+            let mut label = egui::pos2(
                 picture.left().min(rect.right() - 165.).max(rect.left()),
                 picture.bottom() + 7.,
             );
-            let glyph =
-                egui::Rect::from_min_size(label + egui::vec2(0., 1.), egui::Vec2::splat(15.));
-            media_icon(ui.painter(), glyph, p.secondary);
+            if file.kind == MediaKind::Video {
+                let glyph =
+                    egui::Rect::from_min_size(label + egui::vec2(0., 1.), egui::Vec2::splat(15.));
+                media_icon(ui.painter(), glyph, p.secondary);
+                label.x += 21.;
+            }
             style::text_line(
                 ui,
                 &name,
-                label + egui::vec2(21., 0.),
-                rect.right() - label.x - 21.,
+                label,
+                rect.right() - label.x,
                 egui::FontId::proportional(13.),
                 p.text,
             );
@@ -572,8 +591,15 @@ impl InputTiles<'_> {
                 paint_remove_button(ui, &out);
             }
         }
+        style::focus_ring(ui, &response);
         if !out.hovered() {
-            response.on_hover_text(file.path.display().to_string());
+            response
+                .on_hover_cursor(egui::CursorIcon::ZoomIn)
+                .on_hover_text(format!(
+                    "{}\n{}",
+                    tr.get("input-preview"),
+                    file.path.display()
+                ));
         }
 
         out.clicked()
@@ -651,7 +677,7 @@ fn duration(seconds: f64) -> String {
 }
 
 fn drop_outline(painter: &egui::Painter, area: egui::Rect, color: egui::Color32) {
-    let radius = 16.0_f32.min(area.width() / 2.).min(area.height() / 2.);
+    let radius = 4.0_f32.min(area.width() / 2.).min(area.height() / 2.);
     let corners = area.shrink(radius);
     let mut path = Vec::new();
     for (i, center) in [

@@ -21,8 +21,9 @@ Mac updates require a new download.
 
 ## What's new
 
-- **One workspace for photos and videos.** Add folders, switch between the grid and list,
-  choose faces or plates, and compare Fill, Mosaic, Blur and a custom image on a sample.
+- **Check your files before starting.** Drop files or folders into the workspace. Click an item
+  in the grid or list to see the original, use `←` and `→` to browse, then press `Esc` to return.
+  Choose faces or plates and expand **Show example** to compare Fill, Mosaic, Blur and a custom image.
 - **Review on your schedule.** Open a pending review after restarting. Keep the originals in
   place. Match numbered boxes to the list, draw missed areas and adjust video tracks by frame.
   Approve your changes before leaving the editor.

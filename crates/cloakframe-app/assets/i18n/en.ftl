@@ -439,13 +439,15 @@ add = Add…
 add-menu-files = Files…
 add-menu-folder = Folder…
 choose-files = Choose Files…
-found-counts = { $photos ->
+found-photos = { $photos ->
     [one] one photo
    *[other] { $photos } photos
-} · { $videos ->
+}
+found-videos = { $videos ->
     [one] one video
    *[other] { $videos } videos
 }
+found-counts = { found-photos } · { found-videos }
 skipped-summary = { $count ->
     [one] One file is
    *[other] { $count } files are
@@ -525,6 +527,8 @@ drop-title = Add photos and videos
 input-title = Files
 grid-view = Grid view
 list-view = List view
+input-preview = Preview original
+sample-toggle = Show example
 sample-before = Original
 sample-after = Mask preview
 sample-hint = Example of the masking style. Detection runs when you start.

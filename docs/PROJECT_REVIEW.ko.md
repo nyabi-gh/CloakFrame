@@ -1,6 +1,6 @@
 # CloakFrame 2 프로젝트 종합 분석 및 검토 보고서
 
-> 2026-12-16 갱신. `62f6116` 이후 작업 화면과 검토 흐름은 [최신 UI 분석](UI_UX_REDESIGN.ko.md)과
+> 2026-12-18 갱신. `62f6116` 이후 작업 화면과 검토 흐름은 [최신 UI 분석](UI_UX_REDESIGN.ko.md)과
 > [사용 안내](USAGE.ko.md)에 정리했습니다. 4~8장의 코드 링크는 최초 점검 당시의 줄을 가리킵니다.
 > 현재 코드는 [작업 화면](../crates/cloakframe-app/src/app)과 [검토 편집기](../crates/cloakframe-app/src/editor)로 나뉩니다.
 > 2.0.0의 설치 방법은 [정식판 안내](RELEASE_NOTES.md), 남은 확인 항목은 [로드맵](ROADMAP.md)을 기준으로 합니다.

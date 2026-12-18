@@ -143,7 +143,9 @@ CLOAKFRAME_SNAPSHOT_DIR="$PWD/target/ui-check" \
 Check the [interaction tests](crates/cloakframe-app/tests/main_screen.rs) and
 [rendered screens](crates/cloakframe-app/tests/screens.rs) at 860×580, 1100×760 and 1280×800.
 Inspect focus, disabled actions, text clipping and scrolling in English, Korean and Japanese,
-in light and dark themes. Verify the saved file after approval. Test native dialogs, window
+in light and dark themes. Check the source viewer in both grid and list views, keyboard
+navigation, first-frame labeling for videos, and the expanded example in a short window.
+Verify the saved file after approval. Test native dialogs, window
 scaling and keyboard focus in the packaged app as a separate step.
 
 The guides use captures of the app with the public NASA astronaut sample from
@@ -152,7 +154,8 @@ When the layout changes, review these captures before copying them into `docs/im
 
 | Capture | Documentation file |
 | --- | --- |
-| `01-main-light-en.png` | [workspace-en.png](docs/images/workspace-en.png) |
+| `ready-en.png` | [workspace-en.png](docs/images/workspace-en.png) |
+| `ready.png` | [workspace-ko.png](docs/images/workspace-ko.png) |
 | `video-editor.png` | [video-editor-ko.png](docs/images/video-editor-ko.png) |
 | `compare-860.png` | [compare-ko.png](docs/images/compare-ko.png) |
 

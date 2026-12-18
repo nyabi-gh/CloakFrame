@@ -222,8 +222,18 @@ impl AppState {
                 ui.ctx().request_repaint();
             }
         });
-        ui.label(egui::RichText::new(tr.get("theme")).color(Palette::of(ui).body));
-        theme_picker(ui, tr, &mut self.settings.theme);
+        dialog_field(ui, &tr.get("theme"), |ui| {
+            ui.push_id("theme", |ui| {
+                let choices = [
+                    (Theme::System, tr.get("theme-system")),
+                    (Theme::Light, tr.get("theme-light")),
+                    (Theme::Dark, tr.get("theme-dark")),
+                ];
+                if style::segmented(ui, &mut self.settings.theme, &choices) {
+                    ui.ctx().request_repaint();
+                }
+            });
+        });
         dialog_section(ui, &tr.get("settings-performance"));
         ui.add(style::Check::new(
             &mut self.settings.advanced.gpu,
@@ -460,82 +470,4 @@ fn dialog_hint(ui: &mut egui::Ui, text: String) {
                 egui::Label::new(egui::RichText::new(text).size(13.0).color(p.secondary)).wrap(),
             );
         });
-}
-
-fn theme_picker(ui: &mut egui::Ui, tr: &Translator, selected: &mut Theme) {
-    let p = Palette::of(ui);
-    let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
-    ui.horizontal(|ui| {
-        for (theme, key) in [
-            (Theme::System, "theme-system"),
-            (Theme::Light, "theme-light"),
-            (Theme::Dark, "theme-dark"),
-        ] {
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(width, 92.), egui::Sense::click());
-            if response.clicked() {
-                *selected = theme;
-                ui.ctx().request_repaint();
-            }
-            let active = *selected == theme;
-            let label = tr.get(key);
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), active, &label)
-            });
-            style::choice_surface(ui, &response, active);
-            let sample = egui::Rect::from_min_max(
-                rect.min + egui::vec2(10., 9.),
-                rect.max - egui::vec2(10., 33.),
-            );
-            let paint = |painter: &egui::Painter, palette: &Palette| {
-                painter.rect(
-                    sample,
-                    5,
-                    palette.empty,
-                    egui::Stroke::new(1., palette.border),
-                    egui::StrokeKind::Inside,
-                );
-                let (top, body) = sample.shrink(1.).split_top_bottom_at_y(sample.top() + 11.);
-                painter.rect_filled(top, 4, palette.window);
-                painter.circle_filled(
-                    egui::pos2(top.left() + 6., top.center().y),
-                    2.5,
-                    palette.primary,
-                );
-                let (files, panel) = body.split_left_right_at_x(body.left() + body.width() * 0.64);
-                painter.rect_filled(panel, 2, palette.window);
-                painter.rect_filled(
-                    panel
-                        .shrink(4.)
-                        .split_top_bottom_at_y(panel.bottom() - 12.)
-                        .1,
-                    2,
-                    palette.primary,
-                );
-                let (a, b) = files.shrink(4.).split_left_right_at_x(files.center().x);
-                for tile in [a, b] {
-                    painter.rect_filled(tile.shrink(1.), 2, palette.border);
-                }
-            };
-            match theme {
-                Theme::Light => paint(ui.painter(), &style::LIGHT),
-                Theme::Dark => paint(ui.painter(), &style::DARK),
-                Theme::System => {
-                    let (left, right) = sample.split_left_right_at_x(sample.center().x);
-                    paint(&ui.painter_at(left), &style::LIGHT);
-                    paint(&ui.painter_at(right), &style::DARK);
-                }
-            }
-            let color = if active { p.accent } else { p.body };
-            ui.painter().text(
-                rect.center_bottom() - egui::vec2(0., 17.),
-                egui::Align2::CENTER_CENTER,
-                label,
-                style::medium(13.),
-                color,
-            );
-            style::focus_ring(ui, &response);
-            response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        }
-    });
 }

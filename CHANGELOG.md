@@ -26,11 +26,11 @@ for the complete technical list of behavioral changes from 1.12.1.
   (detections, track summaries, and decisions — never source pixels), so you can close the app and
   resume reviewing later without re-analyzing. Keep the original files in place. Unapproved
   edits are temporary.
-- **Desktop workspace.** Add files and folders, switch between the grid and list, compare an
-  original sample with its mask, and open pending reviews from the toolbar. Audio and metadata
-  notices lead to the relevant output settings. The Start button explains what is missing.
-  In short windows the sample and spacing adapt to the height below the menu so the output
-  folder and review checkbox stay visible above Start.
+- **Desktop workspace.** The grid fits whole photos into the available space. Click an item
+  in the grid or list to see the original, use `←` and `→` to browse, and press `Esc` to return.
+  Videos show their first frame. Expand **Show example** to check your settings on a sample.
+  Audio and metadata notices open the relevant output settings. In short windows the example
+  shrinks to keep the output folder and review checkbox visible above Start.
 - **Review tools.** Match numbered boxes to the list, zoom, preview masks and step through
   video frames. Use eight resize handles, `F6` to switch panes and `Cmd/Ctrl+Enter` to approve.
   The app asks before leaving unsaved edits or active renders.

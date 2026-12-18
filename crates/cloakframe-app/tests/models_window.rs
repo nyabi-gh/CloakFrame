@@ -157,6 +157,12 @@ fn a_missing_model_is_offered_before_start() {
     let mut harness = harness(&folder);
     harness.state_mut().settings.plates = false;
     harness.state_mut().settings.advanced.face_model = FaceModel::Fast;
+    settle(&mut harness);
+    assert!(
+        harness
+            .query_by_label("Download the detection models this task needs.")
+            .is_none()
+    );
     let ctx = harness.ctx.clone();
     harness.state_mut().add_inputs([photo], &ctx);
     harness.state_mut().wait_for_scan();

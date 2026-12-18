@@ -29,6 +29,7 @@ use crate::thumbnails::Thumbnails;
 use crate::tools::Tools;
 use crate::updates::Updates;
 
+mod input_preview;
 mod inputs;
 mod main_screen;
 mod navigation;
@@ -120,6 +121,7 @@ pub struct AppState {
     pub default_output: Option<PathBuf>,
     running: Option<Running>,
     thumbnails: Option<Thumbnails>,
+    input_preview: Option<input_preview::Preview>,
     pub models: Models,
     models_checked: bool,
     /// The Linux GPU pack, shown on Linux x86_64 only.
@@ -139,6 +141,7 @@ pub struct AppState {
     leaving: Option<LeavingReview>,
     pub quit: Quit,
     sample: Sample,
+    show_sample: bool,
     custom_image_cache: Option<CustomImageCache>,
     next_overlay_revision: u64,
     /// The most height the sample photo may take so that the settings panel fits, from the last
@@ -181,6 +184,7 @@ impl AppState {
             default_output: None,
             running: None,
             thumbnails: None,
+            input_preview: None,
             models: Models::new(None, false),
             models_checked: false,
             gpu_pack: GpuPackRow::new(None),
@@ -194,6 +198,7 @@ impl AppState {
             leaving: None,
             quit: Quit::No,
             sample: Sample::new(),
+            show_sample: false,
             custom_image_cache: None,
             next_overlay_revision: 1,
             sample_room: None,
@@ -258,6 +263,7 @@ impl AppState {
     /// Takes one file out of the list; with the last one the list starts over, unless a scan is
     /// still running and may find more.
     pub fn remove_input(&mut self, path: &Path) {
+        self.input_preview = None;
         self.inputs.retain(|input| input != path);
         self.removed.insert(path.to_path_buf());
         if let Some(found) = &mut self.found {
@@ -284,10 +290,12 @@ impl AppState {
         self.removed.clear();
         self.scanning = None;
         self.found = None;
+        self.input_preview = None;
         self.thumbnails = None;
     }
 
     fn rescan(&mut self, ctx: &egui::Context) {
+        self.input_preview = None;
         let request = ScanRequest {
             inputs: self.inputs.clone(),
             recursive: true,
@@ -326,6 +334,9 @@ impl AppState {
     pub fn wait_for_thumbnails(&mut self, ctx: &egui::Context) {
         if let Some(thumbnails) = &mut self.thumbnails {
             thumbnails.wait(ctx);
+        }
+        if let Some(preview) = &mut self.input_preview {
+            preview.wait(ctx);
         }
     }
 
@@ -459,6 +470,7 @@ impl AppState {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.window(ui));
+        self.show_input_preview(&ctx);
         crate::about::window(&ctx, self);
         self.settings_dialog(&ctx);
         self.discard_dialog(&ctx);
@@ -468,6 +480,7 @@ impl AppState {
 
     fn any_modal_open(&self) -> bool {
         self.about_open
+            || self.input_preview.is_some()
             || self.dialog_open
             || self.discarding.is_some()
             || self.leaving.is_some()

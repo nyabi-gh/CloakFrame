@@ -392,6 +392,29 @@ fn single_review(video: bool) {
     h.step();
     h.state_mut().0.wait_for_thumbnails(&ctx);
     capture(&mut h, "ready");
+    if !video {
+        h.state_mut()
+            .0
+            .command(Command::Language(Some(Language::En)));
+        capture(&mut h, "ready-en");
+        h.state_mut()
+            .0
+            .command(Command::Language(Some(Language::Ko)));
+        h.run_traced();
+    }
+    h.query_all_by(|node| node.role() == Role::ListItem)
+        .next()
+        .unwrap()
+        .click();
+    h.step();
+    h.state_mut().0.wait_for_thumbnails(&ctx);
+    capture(&mut h, "input-preview");
+    h.get_by_role_and_label(Role::Dialog, &h.state().0.tr().get("input-preview"));
+    if video {
+        h.get_by_label(&h.state().0.tr().get("result-first-frame"));
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_traced();
     click(&mut h, "start");
     h.state_mut().0.wait_for_run();
     h.step();
@@ -501,6 +524,13 @@ fn workspace_sizes_and_first_launch() {
             .models
             .statuses
             .insert(ModelId::Yolo5FaceN, Ok(Status::Missing));
+        let ctx = h.ctx.clone();
+        h.state_mut()
+            .0
+            .add_inputs([assets.join("astronaut.png")], &ctx);
+        h.state_mut().0.wait_for_scan();
+        h.step();
+        h.state_mut().0.wait_for_thumbnails(&ctx);
         take(&mut h, "first");
         h.state_mut().0.settings.plates = true;
         h.state_mut().0.settings.method = Method::Mosaic;
@@ -520,6 +550,20 @@ fn workspace_sizes_and_first_launch() {
         h.step();
         h.state_mut().0.wait_for_thumbnails(&ctx);
         take(&mut h, "files");
+        h.query_all_by(|node| node.role() == Role::ListItem)
+            .next()
+            .unwrap()
+            .click();
+        h.step();
+        h.state_mut().0.wait_for_thumbnails(&ctx);
+        take(&mut h, "input-preview");
+        h.key_press(egui::Key::Escape);
+        h.run_traced();
+        let example = h.state().0.tr().get("sample-toggle");
+        h.get_by_role_and_label(Role::Button, &example).click();
+        take(&mut h, "example");
+        h.get_by_role_and_label(Role::Button, &example).click();
+        h.run_traced();
         let list = h.state().0.tr().get("list-view");
         h.get_by_role_and_label(Role::Button, &list).click();
         take(&mut h, "list");

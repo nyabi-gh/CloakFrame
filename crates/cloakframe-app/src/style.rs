@@ -6,14 +6,14 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Stroke, TextStyle, Theme
 
 use crate::fonts;
 
-pub const TOOLBAR_HEIGHT: f32 = 64.0;
+pub const TOOLBAR_HEIGHT: f32 = 48.0;
 pub const SIDEBAR_WIDTH: f32 = 216.0;
-pub const INSPECTOR_WIDTH: f32 = 344.0;
+pub const INSPECTOR_WIDTH: f32 = 328.0;
 pub const BUTTON_HEIGHT: f32 = 32.0;
 pub const SMALL_BUTTON_HEIGHT: f32 = 26.0;
-pub const BUTTON_RADIUS: u8 = 8;
-pub const THUMBNAIL_RADIUS: u8 = 8;
-pub const DIALOG_RADIUS: u8 = 14;
+pub const BUTTON_RADIUS: u8 = 5;
+pub const THUMBNAIL_RADIUS: u8 = 3;
+pub const DIALOG_RADIUS: u8 = 9;
 /// The narrowest a cell of a thumbnail grid gets before a column is dropped.
 pub const GRID_MIN_CELL: f32 = 146.0;
 
@@ -40,7 +40,6 @@ pub struct Palette {
     pub saved: Color32,
     pub failed: Color32,
     pub primary: Color32,
-    pub primary_hover: Color32,
     pub accent: Color32,
     pub focus: Color32,
     pub track: Color32,
@@ -55,57 +54,55 @@ const fn rgb(hex: u32) -> Color32 {
 }
 
 pub const LIGHT: Palette = Palette {
-    window: rgb(0xFFFFFF),
-    sidebar: rgb(0xF0F2F6),
-    empty: rgb(0xF7F8FA),
-    canvas: rgb(0xE2E6EC),
-    separator: rgb(0xDFE3EA),
-    faint_line: rgb(0xE9EBF0),
-    border: rgb(0xCDD3DD),
-    text: rgb(0x161E32),
-    body: rgb(0x364155),
-    secondary: rgb(0x606B7F),
-    disabled: rgb(0x8791A4),
-    selected: rgb(0xFFF1E9),
+    window: rgb(0xFCFCFB),
+    sidebar: rgb(0xECECE9),
+    empty: rgb(0xF2F2EF),
+    canvas: rgb(0xE2E2DF),
+    separator: rgb(0xD9D9D5),
+    faint_line: rgb(0xE4E4E0),
+    border: rgb(0xC7C8C4),
+    text: rgb(0x1B1C1A),
+    body: rgb(0x393B39),
+    secondary: rgb(0x656662),
+    disabled: rgb(0x868883),
+    selected: rgb(0xF8E9DE),
     needs_review: rgb(0xA34807),
     uncertain: rgb(0xFFA838),
     saved: rgb(0x127557),
     failed: rgb(0xB72938),
     primary: rgb(0xFF713D),
-    primary_hover: rgb(0xFF8555),
-    accent: rgb(0xB64013),
-    focus: rgb(0xE45622),
+    accent: rgb(0xA84012),
+    focus: rgb(0xD9551C),
     track: rgb(0x446997),
     manual: rgb(0x107967),
-    on_primary: rgb(0x16192A),
+    on_primary: rgb(0x1E1C19),
     danger: rgb(0xB72938),
     on_danger: rgb(0xFFFFFF),
 };
 
 pub const DARK: Palette = Palette {
-    window: rgb(0x1E232E),
-    sidebar: rgb(0x161A23),
-    empty: rgb(0x181C25),
-    canvas: rgb(0x0E1118),
-    separator: rgb(0x353B49),
-    faint_line: rgb(0x2C3341),
-    border: rgb(0x485161),
-    text: rgb(0xF4F6FA),
-    body: rgb(0xD7DCE6),
-    secondary: rgb(0xABB5C6),
-    disabled: rgb(0x7C8699),
-    selected: rgb(0x412D29),
+    window: rgb(0x262725),
+    sidebar: rgb(0x343532),
+    empty: rgb(0x1A1B1A),
+    canvas: rgb(0x131413),
+    separator: rgb(0x41423F),
+    faint_line: rgb(0x383A36),
+    border: rgb(0x555751),
+    text: rgb(0xF5F4F0),
+    body: rgb(0xDDDFD9),
+    secondary: rgb(0xB3B4AE),
+    disabled: rgb(0x80827D),
+    selected: rgb(0x483025),
     needs_review: rgb(0xFFB267),
     uncertain: rgb(0xFFAE48),
     saved: rgb(0x68D8B0),
     failed: rgb(0xFF9299),
     primary: rgb(0xFF8051),
-    primary_hover: rgb(0xFF956F),
-    accent: rgb(0xFF9669),
-    focus: rgb(0xFF8551),
+    accent: rgb(0xFF9A67),
+    focus: rgb(0xFF8050),
     track: rgb(0x8EB6EE),
     manual: rgb(0x69CFB5),
-    on_primary: rgb(0x191B27),
+    on_primary: rgb(0x1E1C19),
     danger: rgb(0xBA2D3C),
     on_danger: rgb(0xFFFFFF),
 };
@@ -168,7 +165,7 @@ fn visuals(theme: Theme, p: &Palette) -> egui::Visuals {
     v.warn_fg_color = p.needs_review;
     v.error_fg_color = p.failed;
     v.handle_shape = egui::style::HandleShape::Circle;
-    v.window_corner_radius = CornerRadius::same(10);
+    v.window_corner_radius = CornerRadius::same(DIALOG_RADIUS);
     v.menu_corner_radius = radius;
     v
 }
@@ -191,7 +188,7 @@ pub fn install(ctx: &egui::Context) {
         spacing.item_spacing = egui::vec2(8.0, 6.0);
         spacing.button_padding = egui::vec2(12.0, 4.0);
         spacing.interact_size.y = BUTTON_HEIGHT;
-        spacing.icon_width = 16.0;
+        spacing.icon_width = 15.0;
         spacing.icon_spacing = 7.0;
     });
 }
@@ -330,7 +327,7 @@ pub fn medium(size: f32) -> FontId {
 /// and Medium, so it stands above the grey row labels under it.
 pub fn group_title(ui: &mut egui::Ui, text: &str) {
     let p = Palette::of(ui);
-    ui.label(egui::RichText::new(text).font(medium(15.0)).color(p.text));
+    ui.label(egui::RichText::new(text).font(medium(14.0)).color(p.text));
 }
 
 /// A row with its name in a column `label_width` wide and its controls beside it, so the
@@ -449,9 +446,9 @@ pub fn action(
         (p.sidebar, Stroke::NONE, p.secondary)
     } else if primary {
         (
-            if hovered { p.primary_hover } else { p.primary },
+            if hovered { p.body } else { p.text },
             Stroke::NONE,
-            p.on_primary,
+            p.window,
         )
     } else {
         (
@@ -609,23 +606,13 @@ pub fn toolbar_icon(
     response.on_hover_text(label)
 }
 
-/// The part of a picture of `size` that fills `frame` without stretching, cut evenly at its
-/// sides or its top and bottom.
-pub fn cover(size: egui::Vec2, frame: egui::Vec2) -> egui::Rect {
-    let (picture, wanted) = (size.x / size.y, frame.x / frame.y);
-    if picture > wanted {
-        let shown = wanted / picture;
-        egui::Rect::from_min_max(
-            egui::pos2((1.0 - shown) / 2.0, 0.0),
-            egui::pos2((1.0 + shown) / 2.0, 1.0),
-        )
-    } else {
-        let shown = picture / wanted;
-        egui::Rect::from_min_max(
-            egui::pos2(0.0, (1.0 - shown) / 2.0),
-            egui::pos2(1.0, (1.0 + shown) / 2.0),
-        )
-    }
+/// A clipped thumbnail can hide a face at the edge of the frame. Use the same
+/// framing in the input tray, the progress list and the review queue.
+pub fn thumbnail(ui: &egui::Ui, texture: &egui::TextureHandle, area: egui::Rect) {
+    let image = contain(texture.size_vec2(), area);
+    ui.painter()
+        .rect_filled(area, THUMBNAIL_RADIUS, Palette::of(ui).canvas);
+    egui::Image::new(texture).paint_at(ui, image);
 }
 
 /// Full-frame views should keep the edges visible, even for a narrow portrait.
@@ -745,7 +732,7 @@ pub fn slider(
             spacing.slider_width = width;
             spacing.interact_size.y = HEIGHT;
             spacing.slider_rail_height = 0.0;
-            let handle = Stroke::new(2.0, p.focus);
+            let handle = Stroke::new(1.5, p.body);
             let widgets = &mut ui.visuals_mut().widgets;
             for (state, expansion) in [
                 (&mut widgets.inactive, 0.0),
@@ -775,7 +762,7 @@ pub fn slider(
         rail,
         egui::Shape::Vec(vec![
             egui::Shape::rect_filled(track, RAIL / 2.0, p.separator),
-            egui::Shape::rect_filled(filled, RAIL / 2.0, p.focus),
+            egui::Shape::rect_filled(filled, RAIL / 2.0, p.body),
         ]),
     );
     focus_ring(ui, &response);
@@ -1033,124 +1020,104 @@ pub fn text_line(
         .galley(pos, ui.painter().layout_job(job), color);
 }
 
-pub fn target(
-    ui: &mut egui::Ui,
-    value: &mut bool,
-    label: &str,
-    size: egui::Vec2,
-    draw: Icon,
-) -> egui::Response {
+/// Keep shape and coverage as independent radio groups. Allocate space by label
+/// width so translated choices still fit the narrow inspector.
+pub fn radios<T: Copy + Eq>(ui: &mut egui::Ui, value: &mut T, parts: &[(T, String)]) {
     let p = Palette::of(ui);
-    let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let font = FontId::proportional(13.);
+    let captions: Vec<_> = parts
+        .iter()
+        .map(|(_, text)| {
+            ui.painter()
+                .layout_no_wrap(text.clone(), font.clone(), p.body)
+        })
+        .collect();
+    let marker = 19.;
+    let used: f32 = captions.iter().map(|c| c.size().x + marker).sum();
+    let width = ui.available_width();
+    if used + 12. * parts.len() as f32 > width {
+        segmented(ui, value, parts);
+        return;
+    }
+    let (line, _) = ui.allocate_exact_size(egui::vec2(width, BUTTON_HEIGHT), egui::Sense::hover());
+    let column = width / 3.;
+    let aligned = captions.iter().all(|c| c.size().x + marker + 10. <= column);
+    let extra = (width - used) / parts.len() as f32;
+    let mut x = line.left();
+    for (i, ((v, text), caption)) in parts.iter().zip(captions).enumerate() {
+        let w = if aligned {
+            column
+        } else {
+            caption.size().x + marker + extra
+        };
+        let rect =
+            egui::Rect::from_min_size(egui::pos2(x, line.top()), egui::vec2(w, line.height()));
+        let response = ui.interact(
+            rect,
+            ui.make_persistent_id(("radio", i)),
+            egui::Sense::click(),
+        );
+        if response.clicked() {
+            *value = *v;
+        }
+        let checked = *value == *v;
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), checked, text)
+        });
+        let center = egui::pos2(x + 7., line.center().y);
+        let edge = if checked || response.hovered() {
+            p.text
+        } else {
+            p.disabled
+        };
+        ui.painter()
+            .circle_stroke(center, 6.3, Stroke::new(1., edge));
+        if checked {
+            ui.painter().circle_filled(center, 3.6, p.text);
+        }
+        ui.painter().galley(
+            egui::pos2(x + marker, center.y - caption.size().y / 2.),
+            caption,
+            p.body,
+        );
+        focus_ring(ui, &response);
+        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        x += w;
+    }
+}
+
+pub fn disclosure(ui: &mut egui::Ui, label: &str, open: &mut bool) -> egui::Response {
+    let p = Palette::of(ui);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.), egui::Sense::click());
     if response.clicked() {
-        *value = !*value;
-        response.mark_changed();
+        *open = !*open;
     }
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *value, label)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), *open, label)
     });
-    choice_surface(ui, &response, *value);
-    let fg = if *value { p.accent } else { p.body };
-    let center = rect.center().y;
-    draw(
-        ui.painter(),
-        egui::Rect::from_center_size(
-            egui::pos2(rect.left() + 19., center),
-            egui::Vec2::splat(18.),
-        ),
-        fg,
-    );
-    let text = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(13.), p.text);
-    ui.painter().galley(
-        egui::pos2(rect.left() + 35., center - text.size().y / 2.),
-        text,
-        p.text,
-    );
-    let mark = egui::Rect::from_center_size(
-        egui::pos2(rect.right() - 18., center),
+    let ink = if response.hovered() {
+        p.text
+    } else {
+        p.secondary
+    };
+    let arrow = egui::Rect::from_center_size(
+        rect.left_center() + egui::vec2(7., 0.),
         egui::Vec2::splat(15.),
     );
-    if *value {
-        ui.painter().rect_filled(mark, 4, p.text);
-        icon::check(ui.painter(), mark.shrink(1.), p.window);
+    let draw = if *open {
+        icon::chevron_down
     } else {
-        ui.painter().rect_stroke(
-            mark,
-            4,
-            Stroke::new(1., p.disabled),
-            egui::StrokeKind::Inside,
-        );
-    }
+        icon::next
+    };
+    draw(ui.painter(), arrow, ink);
+    ui.painter().text(
+        rect.left_center() + egui::vec2(20., 0.),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(13.),
+        ink,
+    );
     focus_ring(ui, &response);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-pub(crate) fn choice_surface(ui: &egui::Ui, response: &egui::Response, active: bool) {
-    let p = Palette::of(ui);
-    let (fill, border) = if active {
-        (p.selected, p.focus)
-    } else if response.hovered() {
-        (p.empty, p.secondary)
-    } else {
-        (p.window, p.border)
-    };
-    ui.painter().rect(
-        response.rect,
-        BUTTON_RADIUS,
-        fill,
-        Stroke::new(1., border),
-        egui::StrokeKind::Inside,
-    );
-}
-
-pub fn icon_choices<T: PartialEq + Copy>(
-    ui: &mut egui::Ui,
-    value: &mut T,
-    parts: &[(T, String, Icon)],
-) -> bool {
-    let p = Palette::of(ui);
-    let before = *value;
-    let width = ui.available_width();
-    let gap = 6.;
-    let cell = (width + gap) / parts.len() as f32 - gap;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for (choice, label, draw) in parts {
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(cell, 56.), egui::Sense::click());
-            if response.clicked() {
-                *value = *choice;
-            }
-            let active = *choice == *value;
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), active, label)
-            });
-            choice_surface(ui, &response, active);
-            let color = if active { p.accent } else { p.body };
-            draw(
-                ui.painter(),
-                egui::Rect::from_center_size(
-                    egui::pos2(rect.center().x, rect.top() + 17.),
-                    egui::Vec2::splat(21.),
-                ),
-                color,
-            );
-            ui.painter().text(
-                egui::pos2(rect.center().x, rect.bottom() - 16.),
-                egui::Align2::CENTER_CENTER,
-                label,
-                if active {
-                    medium(13.)
-                } else {
-                    FontId::proportional(13.)
-                },
-                color,
-            );
-            focus_ring(ui, &response);
-            response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        }
-    });
-    before != *value
 }

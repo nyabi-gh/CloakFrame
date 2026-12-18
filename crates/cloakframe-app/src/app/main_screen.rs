@@ -11,7 +11,7 @@ use fluent_bundle::FluentValue;
 use crate::i18n::Translator;
 use crate::run::{self, Board};
 use crate::settings::{Coverage, Method, Shape};
-use crate::style::{self, Palette, icon};
+use crate::style::{self, Palette};
 
 use super::{AppState, CustomImageCache, path_button, region};
 
@@ -47,12 +47,16 @@ impl AppState {
                     }
                 });
         }
-        self.models_needed(ui);
+        // Show terms for the chosen detectors in the context of an actual task.
+        let has_files = self.found.as_ref().is_some_and(|f| !f.files.is_empty());
+        if has_files {
+            self.models_needed(ui);
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 self.input_header(ui);
-                if self.found.as_ref().is_some_and(|f| !f.files.is_empty()) {
+                if has_files {
                     self.file_grid(ui, &ctx);
                 } else {
                     self.drop_here(ui, &ctx);
@@ -194,18 +198,18 @@ impl AppState {
         // The in-window menu on Linux takes space above the workspace. Fit the controls
         // to the inspector itself so the review checkbox stays above the fixed footer.
         let height = whole.height();
-        let compact = height < 590.;
+        let compact = height < 600.;
         let (range, margins, gaps) = if compact {
-            (460.0..=590., 3.0..=12., 3.0..=9.)
+            (460.0..=600., 3.0..=10., 3.0..=7.)
         } else {
-            (590.0..=720., 7.0..=14., 5.0..=9.)
+            (600.0..=730., 10.0..=21., 6.0..=12.)
         };
         let margin = egui::remap_clamp(height, range.clone(), margins).round() as i8;
         let gap = egui::remap_clamp(height, range, gaps).round();
-        let (padding, button_height) = if compact { (8., 36.) } else { (14., 40.) };
+        let (padding, button_height) = if compact { (6., 34.) } else { (14., 40.) };
         let footer_height = 2. * padding + 26. + button_height;
         let (top, footer) = whole.split_top_bottom_at_y(whole.bottom() - footer_height);
-        let mut sample = (0.0, 0.0);
+        let mut sample = None;
         let scroll = region(ui, top, |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("settings")
@@ -214,55 +218,26 @@ impl AppState {
                     ui.spacing_mut().item_spacing.y = 0.;
                     style::spaced_group(ui, margin, gap, |ui| {
                         style::group_title(ui, &tr.get("what"));
-                        let available = ui.available_width() - ui.spacing().item_spacing.x;
-                        let height = if compact { 34. } else { 42. };
-                        let plates = tr.get("plates");
-                        let text_width = ui
-                            .painter()
-                            .layout_no_wrap(plates.clone(), egui::FontId::proportional(13.), p.text)
-                            .size()
-                            .x;
-                        let plate_width =
-                            (text_width + 69.).max(available / 2.).min(available - 104.);
                         ui.horizontal(|ui| {
-                            style::target(
-                                ui,
-                                &mut self.settings.faces,
-                                &tr.get("faces"),
-                                egui::vec2(available - plate_width, height),
-                                icon::face,
-                            );
-                            style::target(
-                                ui,
+                            ui.spacing_mut().interact_size.y = 26.;
+                            ui.add(style::Check::new(&mut self.settings.faces, tr.get("faces")));
+                            ui.add_space(16.);
+                            ui.add(style::Check::new(
                                 &mut self.settings.plates,
-                                &plates,
-                                egui::vec2(plate_width, height),
-                                icon::plate,
-                            );
+                                tr.get("plates"),
+                            ));
                         });
                     });
                     style::spaced_group(ui, margin, gap, |ui| {
                         style::group_title(ui, &tr.get("how"));
                         let methods = [
-                            (
-                                Method::Fill,
-                                tr.get("method-fill"),
-                                icon::fill as style::Icon,
-                            ),
-                            (Method::Mosaic, tr.get("method-mosaic"), icon::mosaic),
-                            (Method::Blur, tr.get("method-blur"), icon::blur),
-                            (Method::Image, tr.get("method-image"), icon::drop_media),
+                            (Method::Fill, tr.get("method-fill")),
+                            (Method::Mosaic, tr.get("method-mosaic")),
+                            (Method::Blur, tr.get("method-blur")),
+                            (Method::Image, tr.get("method-image")),
                         ];
                         ui.push_id("method", |ui| {
-                            if compact {
-                                style::segmented(
-                                    ui,
-                                    &mut self.settings.method,
-                                    &methods.map(|(id, text, _)| (id, text)),
-                                );
-                            } else {
-                                style::icon_choices(ui, &mut self.settings.method, &methods);
-                            }
+                            style::segmented(ui, &mut self.settings.method, &methods);
                         });
                         self.sync_custom_image();
                         if self.settings.method == Method::Image {
@@ -272,7 +247,12 @@ impl AppState {
                         if self.settings.method == Method::Mosaic {
                             self.strength(ui, &tr);
                         }
-                        sample = self.sample_preview(ui);
+                        let label = tr.get("sample-toggle");
+                        let toggle = style::disclosure(ui, &label, &mut self.show_sample);
+                        toggle.on_hover_text(tr.get("sample-hint"));
+                        if self.show_sample {
+                            sample = Some(self.sample_preview(ui));
+                        }
                     });
                     style::spaced_group(ui, margin, gap, |ui| {
                         let title = tr.get("output-group");
@@ -291,7 +271,9 @@ impl AppState {
                     });
                 })
         });
-        self.fit_sample(ui.ctx(), &scroll, sample);
+        if let Some(size) = sample {
+            self.fit_sample(ui.ctx(), &scroll, size);
+        }
         region(ui, footer, |ui| {
             let blocker = self.start_blocker();
             let hint = blocker.unwrap_or(if self.settings.review {
@@ -321,7 +303,7 @@ impl AppState {
                     &tr.get("start"),
                     blocker.is_none(),
                     button.size(),
-                    Some(icon::forward),
+                    None,
                     true,
                 );
                 if response.clicked() {
@@ -410,7 +392,7 @@ impl AppState {
                     (Shape::Ellipse, tr.get("shape-ellipse")),
                 ];
                 ui.push_id("shape", |ui| {
-                    style::segmented(ui, &mut self.settings.shape, &shapes);
+                    style::radios(ui, &mut self.settings.shape, &shapes);
                 });
             });
         }
@@ -421,7 +403,7 @@ impl AppState {
                 (Coverage::Wide, tr.get("coverage-wide")),
             ];
             ui.push_id("coverage", |ui| {
-                style::segmented(ui, &mut self.settings.coverage, &coverages);
+                style::radios(ui, &mut self.settings.coverage, &coverages);
             });
         })
         .on_hover_text(tr.get("coverage-hint"));

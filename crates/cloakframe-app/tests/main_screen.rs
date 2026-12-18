@@ -116,6 +116,80 @@ fn drop_files(harness: &mut Harness<'_, AppState>, paths: &[PathBuf]) {
     harness.run_traced();
 }
 
+#[test]
+fn a_batch_can_be_inspected_without_running_or_changing_it() {
+    let dir = Dir::new("input-preview");
+    let a = dir.0.join("a.png");
+    let b = dir.0.join("b.png");
+    image::RgbImage::new(360, 180).save(&a).unwrap();
+    image::RgbImage::new(96, 192).save(&b).unwrap();
+    let c = dir.file("c.png");
+    let extra = dir.file("d.png");
+    let mut h = harness(Language::En, Settings::default());
+    h.set_size(egui::vec2(860., 580.));
+    let files = [a, b, c];
+    drop_files(&mut h, &files);
+    let settle = |h: &mut Harness<'_, AppState>| {
+        h.step();
+        let ctx = h.ctx.clone();
+        h.state_mut().wait_for_thumbnails(&ctx);
+        h.run_traced();
+    };
+    let picture = |h: &Harness<'_, AppState>, file: &str| {
+        let r = h.get_by_role_and_label(Role::Image, file).rect();
+        assert!(h.ctx.content_rect().contains_rect(r), "{r:?}");
+        r.width() / r.height()
+    };
+    h.get_by_role_and_label(Role::ListItem, "Photo a.png")
+        .click();
+    settle(&mut h);
+    assert!((picture(&h, "a.png") - 2.).abs() < 0.02);
+    h.get_by_label("1 / 3");
+    h.key_press(egui::Key::ArrowLeft);
+    settle(&mut h);
+    h.get_by_label("1 / 3");
+    h.key_press(egui::Key::ArrowRight);
+    settle(&mut h);
+    assert!((picture(&h, "b.png") - 0.5).abs() < 0.02);
+    h.state_mut().command(Command::Settings);
+    start_drop(&mut h, &[extra]);
+    h.run_traced();
+    assert!(!h.state().dialog_open);
+    h.get_by_role_and_label(Role::Button, "Next").click();
+    settle(&mut h);
+    h.get_by_label("Preview unavailable");
+    h.get_by_label("3 / 3");
+    h.key_press(egui::Key::Escape);
+    h.run_traced();
+    assert!(h.query_by_label("Preview original").is_none());
+    h.get_by_role_and_label(Role::Button, "List view").click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::ListItem, "Photo b.png")
+        .click();
+    settle(&mut h);
+    h.get_by_label("2 / 3");
+    h.get_by_role_and_label(Role::Button, "Close").click();
+    h.run_traced();
+    assert!(h.query_by_label("Preview original").is_none());
+    assert_eq!(
+        h.state()
+            .found
+            .as_ref()
+            .unwrap()
+            .files
+            .iter()
+            .map(|f| &f.path)
+            .collect::<Vec<_>>(),
+        files.iter().collect::<Vec<_>>()
+    );
+    assert!(h.state().board.is_none());
+    h.get_by_role_and_label(Role::Button, "Remove a.png")
+        .click();
+    h.run_traced();
+    assert_eq!(h.state().found.as_ref().unwrap().files.len(), 2);
+    assert!(h.query_by_label("Preview original").is_none());
+}
+
 /// Steps the frame that starts reading the saved sessions again, and settles once they are read.
 fn settle_with_sessions(harness: &mut Harness<'_, AppState>) {
     harness.step();
@@ -605,6 +679,15 @@ fn the_sample_photo_gives_way_to_the_output_folder() {
             .rect()
             .height()
     };
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "Anonymization style preview")
+            .is_none()
+    );
+    harness
+        .get_by_role_and_label(Role::Button, "Show example")
+        .click();
+    harness.run_traced();
     let tall = photo(&harness);
 
     harness.set_size(egui::vec2(1100.0, 720.0));
@@ -624,6 +707,15 @@ fn the_sample_photo_gives_way_to_the_output_folder() {
     harness.set_size(egui::vec2(1100.0, 760.0));
     harness.run_traced();
     assert_eq!(photo(&harness), tall);
+    harness
+        .get_by_role_and_label(Role::Button, "Show example")
+        .click();
+    harness.run_traced();
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "Anonymization style preview")
+            .is_none()
+    );
 }
 
 #[test]
@@ -639,26 +731,37 @@ fn resizing_keeps_the_review_checkbox_visible_and_clickable() {
         let tr = h.state().tr();
         let review = tr.get("review-first");
         let hint = tr.get("start-needs-files");
-        for height in [760., 720., 690., 680., 660., 610., 580., 760.] {
-            h.set_size(egui::vec2(860., height));
-            h.run_traced();
-            let texts = drawn_texts(&h);
-            let (_, _, clip) = texts.iter().find(|(t, _, _)| *t == review).unwrap();
-            let (_, footer, _) = texts.iter().find(|(t, _, _)| *t == hint).unwrap();
-            let checkbox = h.get_by_role_and_label(Role::CheckBox, &review);
-            let rect = checkbox.rect();
-            assert!(
-                clip.expand(0.5).contains_rect(rect) && rect.bottom() <= footer.top(),
-                "{language:?} at {height}: review {rect:?}, clip {clip:?}, hint {footer:?}"
-            );
-            let before = h.state().settings.review;
-            checkbox.click();
-            h.run_traced();
-            assert_ne!(
-                h.state().settings.review,
-                before,
-                "{language:?} at {height}"
-            );
+        let example = tr.get("sample-toggle");
+        h.run_traced();
+        for expand in [false, true] {
+            if expand {
+                h.get_by_role_and_label(Role::Button, &example).click();
+                h.run_traced();
+            }
+            // Include the panel height left after the Linux menu, then cross the compact breakpoint.
+            for height in [
+                760., 720., 690., 680., 665., 664., 663., 660., 610., 580., 560., 760.,
+            ] {
+                h.set_size(egui::vec2(860., height));
+                h.run_traced();
+                let texts = drawn_texts(&h);
+                let (_, _, clip) = texts.iter().find(|(t, _, _)| *t == review).unwrap();
+                let (_, footer, _) = texts.iter().find(|(t, _, _)| *t == hint).unwrap();
+                let checkbox = h.get_by_role_and_label(Role::CheckBox, &review);
+                let rect = checkbox.rect();
+                assert!(
+                    clip.expand(0.5).contains_rect(rect) && rect.bottom() <= footer.top(),
+                    "{language:?} at {height}: review {rect:?}, clip {clip:?}, hint {footer:?}"
+                );
+                let before = h.state().settings.review;
+                checkbox.click();
+                h.run_traced();
+                assert_ne!(
+                    h.state().settings.review,
+                    before,
+                    "{language:?} at {height}"
+                );
+            }
         }
     }
 }
@@ -2730,6 +2833,10 @@ fn settings_are_saved_and_run_with() {
         );
     harness.run_traced();
     assert!(harness.query_by_label("Remove audio from videos").is_none());
+    harness
+        .get_by_role_and_label(Role::Button, "Show example")
+        .click();
+    harness.run_traced();
     harness.get_by_role_and_label(Role::Image, "Anonymization style preview");
 
     harness

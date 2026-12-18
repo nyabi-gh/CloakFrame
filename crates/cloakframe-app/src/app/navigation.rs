@@ -123,21 +123,21 @@ impl AppState {
                 .load_texture("app-icon", pixels, egui::TextureOptions::LINEAR)
         });
         let logo = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + 36., rect.center().y),
-            egui::Vec2::splat(36.),
+            egui::pos2(rect.left() + 26., rect.center().y),
+            egui::Vec2::splat(27.),
         );
         egui::Image::new((icon.id(), logo.size())).paint_at(ui, logo);
         let name = ui.painter().text(
-            egui::pos2(logo.right() + 7., rect.center().y - 1.),
+            egui::pos2(logo.right() + 5., rect.center().y - 1.),
             egui::Align2::LEFT_CENTER,
             "CloakFrame",
-            style::medium(18.),
+            style::medium(15.),
             p.text,
         );
-        let divider = name.right() + 24.;
+        let divider = name.right() + 17.;
         ui.painter().vline(
             divider,
-            rect.y_range().shrink(20.),
+            rect.y_range().shrink(13.),
             egui::Stroke::new(1., p.separator),
         );
 
@@ -150,21 +150,13 @@ impl AppState {
         let mut row = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(egui::Rect::from_x_y_ranges(
-                    divider + 12.0..=rect.right() - 16.,
+                    divider + 12.0..=rect.right() - 10.,
                     rect.y_range(),
                 ))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         row.spacing_mut().item_spacing.x = 4.;
-        if navigation_item(
-            &mut row,
-            &task,
-            icon::layers,
-            self.review.is_none() && !reviews,
-            None,
-        )
-        .clicked()
-        {
+        if navigation_item(&mut row, &task, self.review.is_none() && !reviews, None).clicked() {
             if self.review.is_some() {
                 close = true;
             } else if reviews {
@@ -175,7 +167,6 @@ impl AppState {
         let shelf = navigation_item(
             &mut row,
             &tr.get("review-library"),
-            icon::history,
             reviews || self.review.is_some(),
             (n > 0).then_some(n),
         );
@@ -220,9 +211,6 @@ impl AppState {
                 ui.add_space(12.);
                 ui.label(egui::RichText::new(local).size(13.).color(p.secondary))
                     .on_hover_text(tr.get("local-hint"));
-                let (shield, _) =
-                    ui.allocate_exact_size(egui::Vec2::splat(17.), egui::Sense::hover());
-                icon::shield(ui.painter(), shield, p.saved);
             }
         });
         if close {
@@ -382,52 +370,40 @@ impl AppState {
 fn navigation_item(
     ui: &mut egui::Ui,
     text: &str,
-    draw: style::Icon,
     active: bool,
     count: Option<usize>,
 ) -> egui::Response {
     let p = Palette::of(ui);
-    let font = style::medium(14.);
     let color = if active { p.text } else { p.secondary };
-    let caption = ui.painter().layout_no_wrap(text.to_owned(), font, color);
-    let count = count.map(|n| {
-        ui.painter()
-            .layout_no_wrap(n.to_string(), style::medium(12.), p.accent)
-    });
-    let width = caption.size().x + 54. + count.as_ref().map_or(0., |c| c.size().x + 20.);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 40.), egui::Sense::click());
+    let paint = ui.painter();
+    let caption = paint.layout_no_wrap(text.to_owned(), style::medium(13.), color);
+    let count = count.map(|n| paint.layout_no_wrap(n.to_string(), style::medium(12.), p.accent));
+    let width = caption.size().x + 24. + count.as_ref().map_or(0., |c| c.size().x + 8.);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 29.), egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, text)
     });
-    let painter = ui.painter();
-    if response.hovered() {
-        painter.rect_filled(rect, style::BUTTON_RADIUS, p.sidebar);
+    let paint = ui.painter();
+    if active || response.hovered() {
+        paint.rect_filled(
+            rect,
+            style::BUTTON_RADIUS,
+            if active { p.sidebar } else { p.empty },
+        );
     }
-    let icon = egui::Rect::from_center_size(
-        egui::pos2(rect.left() + 22., rect.center().y),
-        egui::Vec2::splat(18.),
-    );
-    draw(painter, icon, if active { p.focus } else { color });
-    painter.galley(
-        egui::pos2(icon.right() + 8., rect.center().y - caption.size().y / 2.),
+    paint.galley(
+        egui::pos2(rect.left() + 12., rect.center().y - caption.size().y / 2.),
         caption,
         color,
     );
     if let Some(count) = count {
-        let size = count.size() + egui::vec2(12., 3.);
-        let badge = egui::Rect::from_center_size(
-            egui::pos2(rect.right() - 13. - size.x / 2., rect.center().y),
-            size,
-        );
-        painter.rect_filled(badge, 6, p.selected);
-        painter.galley(badge.center() - count.size() / 2., count, p.accent);
-    }
-    if active {
-        let y = ui.max_rect().bottom();
-        painter.rect_filled(
-            egui::Rect::from_x_y_ranges(rect.x_range().shrink(9.), y - 3.0..=y),
-            2,
-            p.primary,
+        paint.galley(
+            egui::pos2(
+                rect.right() - 12. - count.size().x,
+                rect.center().y - count.size().y / 2.,
+            ),
+            count,
+            p.accent,
         );
     }
     style::focus_ring(ui, &response);

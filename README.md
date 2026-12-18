@@ -17,10 +17,10 @@
 [한국어 사용 안내](docs/USAGE.ko.md) · [Documentation](docs/README.md) ·
 [2.0.0 release notes](docs/RELEASE_NOTES.md) · [Changelog](CHANGELOG.md#200)
 
-![New Task workspace with a drop area, mask controls and a sample photo before and after masking](docs/images/workspace-en.png)
+![A photo in New Task with face detection, mosaic strength and review before saving selected](docs/images/workspace-en.png)
 
-This guide covers **CloakFrame 2.0.0**. The example uses both detectors and
-**Mosaic**. A new setup starts with **Faces** and **Fill** selected.
+This guide covers **CloakFrame 2.0.0**. The screenshot shows a public NASA photo
+with **Mosaic** selected. New installations start with **Faces** and **Fill**.
 
 ## Download
 
@@ -51,13 +51,13 @@ notarized. Quit the preview before installing the DMG. Download future Mac updat
 ## How it works
 
 1. **Add files.** Drop photos, videos, or folders into the window, or use **Choose Files…** or
-   **Choose Folder…**. Use **Add…** to extend a batch. Switch between the grid and list to check
-   names and remove individual files. Select an audio or photo metadata notice to change what
-   the copies will keep.
+   **Choose Folder…**. Use **Add…** to extend a batch. Click a photo or video in the grid or list
+   to preview the original. Use `←` and `→` to browse and `Esc` to return. Videos show their first
+   frame. Select an audio or photo metadata notice to change what the copies will keep.
 2. **Choose what to hide.** Select faces, license plates, or both. Choose solid fill (the
-   default), mosaic, soft-edged blur, or your own image. The two sample pictures show how
-   shape, coverage, and strength affect the mask. If a model is missing, read its terms and
-   download it from the workspace.
+   default), mosaic, soft-edged blur, or your own image. Expand **Show example** to compare
+   the mask on a sample photo. When you add files, the workspace lists any missing models
+   and their terms. You can also get them in **Settings → Detection models**.
 3. **Check the output folder and press Start.** With **Review before saving** on by default,
    CloakFrame analyzes the inputs and saves **Reviews** for later. Keep the originals in place.
    With review off, it saves copies automatically when there are no unresolved problems.
