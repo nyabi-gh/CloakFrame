@@ -2,11 +2,12 @@
 
 ## Supported versions
 
-Fixes go into CloakFrame 2 on `main` and ship in the next release. Install the
-[latest stable version](https://github.com/nyabi-gh/CloakFrame/releases/latest) to receive fixes.
-CloakFrame 1.12.1 is the last release of the C++ implementation and no longer
-receives fixes. Reports about 1.12.1 are still welcome when the same problem may exist in
-CloakFrame 2. There are no maintenance branches.
+Fixes go into CloakFrame 2 on `main`. The [published preview](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0-preview.4) can lag behind
+the source tree. Include the exact version or commit when reporting a problem.
+
+[1.12.1](https://github.com/nyabi-gh/CloakFrame/releases/tag/v1.12.1) is the last stable C++ release. It no longer receives fixes.
+Reports about 1.12.1 are welcome when the same issue may affect CloakFrame 2.
+There are no maintenance branches.
 
 ## Reporting a vulnerability
 
@@ -25,8 +26,8 @@ handled incorrectly, reproduce it with a synthetic sample and describe the
 property of the original that mattered — resolution, codec, rotation, frame
 rate, or the position of the region that was missed.
 
-For an unexpected disclosure, say whether you saw it in the sample preview, the review
-editor or the saved file. Include the export choice, audio and metadata settings, and
+For an unexpected disclosure, say whether you saw it in the original viewer, the sample
+preview, the review editor, the comparison view or the saved file. Include the export choice, audio and metadata settings, and
 the affected frame or time range when relevant. The comparison view can show the original
 alongside the saved copy and displays only the first frame of a video. Verify the saved
 file separately. Remove private paths, thumbnails and file names from screenshots and logs.

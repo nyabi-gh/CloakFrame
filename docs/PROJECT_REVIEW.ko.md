@@ -3,7 +3,8 @@
 > 2026-12-18 갱신. `62f6116` 이후 작업 화면과 검토 흐름은 [최신 UI 분석](UI_UX_REDESIGN.ko.md)과
 > [사용 안내](USAGE.ko.md)에 정리했습니다. 4~8장의 코드 링크는 최초 점검 당시의 줄을 가리킵니다.
 > 현재 코드는 [작업 화면](../crates/cloakframe-app/src/app)과 [검토 편집기](../crates/cloakframe-app/src/editor)로 나뉩니다.
-> 2.0.0의 설치 방법은 [정식판 안내](RELEASE_NOTES.md), 남은 확인 항목은 [로드맵](ROADMAP.md)을 기준으로 합니다.
+> 공개 버전은 [1.12.1과 2.0.0-preview.4](USAGE.ko.md#설치와-첫-실행)입니다. 2.0.0은 개발 중입니다.
+> [패키지 검증 기록](M7_RELEASE.md)과 [남은 과제](ROADMAP.md)를 함께 확인하세요.
 
 - **작성일**: 2026-12-11
 - **최초 분석 기준**: `main` 브랜치 `b9c8ca8` (워크스페이스 버전 `2.0.0-preview.4`)
@@ -49,7 +50,7 @@
 ## 3. 배포와 후속 검증
 
 ### M7 마무리 (배포·업데이트)
-1. **macOS 배포**. [빌드](../tools/package/macos_bundle.sh)와 [Developer ID 서명·공증](../tools/package/macos_release.sh)을 분리합니다. 2.0.0은 DMG로 수동 설치하며 Sparkle 자동 업데이트는 후속 과제입니다.
+1. **macOS 배포**. [빌드](../tools/package/macos_bundle.sh)와 [Developer ID 서명·공증](../tools/package/macos_release.sh)을 분리합니다. 공개 프리뷰는 ZIP으로 설치합니다. 2.0.0은 DMG를 수동으로 설치하는 방식으로 준비 중이며 Sparkle 자동 업데이트는 후속 과제입니다.
 2. **실기기 및 최소 OS 검증**:
    - 깨끗한 **Windows 10 1903 VM**에서의 설치·오프라인 실행·업데이트·제거 확인.
    - **실제 Linux 데스크톱(Wayland/X11)** 및 구형 NVIDIA GPU에서의 AppImage 실행·업데이트·CUDA GPU 팩 검증.
@@ -262,16 +263,21 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
   - `16e23fb`: WebP `ICCP` 할당 전 검증, 원본 읽기 전 메모리 예약, 사용자 지정 이미지 작업 버퍼 예산 반영, 90° 회전하는 4:2:2 JPEG의 크로마 축 보정을 완료했다.
   - macOS Dock Quit은 `Waiting on upstream`으로 옮겼다. Dock 종료와 macOS 로그아웃은 종료 확인·세션 저장을 건너뛰며, `Cmd+Q`는 정상 동작한다.
 - [x] **거대 UI 파일 모듈 분리 (`79741ba`)**: `app.rs`(3,744줄)를 `app/{mod,main_screen,run_screen,settings_dialog}.rs`로, `editor.rs`(2,483줄)를 `editor/{mod,canvas,handles,inspector}.rs`로 동작 변경 없이 분할했다.
-- [x] **2.0 릴리스 문서 개정**: `README.md`, `CHANGELOG.md`(`## Unreleased`), `docs/PREVIEW_NOTES.md`, `docs/ROADMAP.md`를 CloakFrame 2 기준으로 현행화했다.
+- [x] **2.0 릴리스 문서 개정**: `README.md`, `CHANGELOG.md`의 2.0.0 개발 내역, `docs/PREVIEW_NOTES.md`, `docs/ROADMAP.md`를 CloakFrame 2 기준으로 현행화했다.
 
 ### 2단계: M7 완료 (배포 체계 완성)
-1. macOS 수동 설치 이후의 Sparkle 업데이트 통합과 검증.
+1. [배포 절차](RELEASING.md)에 따라 태그 빌드에서 서명과 공증을 확인하고, 게시 후 실제 다운로드와 업데이트를 검증한다. macOS의 Sparkle 통합은 후속 과제다.
 2. Windows 10 1903 VM 및 실제 Linux 데스크톱(Wayland) 검증.
 3. 배포본의 SBOM과 `manifests/native.toml` 검증, 모델 미러 구축.
 
 ### 3단계: M8 품질·기능·문서 검증
 1. **다음 1순위 — 1.12.1 대비 감지 품질·속도 비교** 및 장시간 실행·Windows DirectML(NVIDIA/Intel/AMD) 실기기 검증.
 2. **실제 OS 접근성·다국어 검수**: Windows Narrator/VoiceOver, CJK IME, HiDPI, 원격 데스크톱, `ja.ftl` 원어민 검수.
+
+### 현재 화면과 패키지의 확인 위치
+
+- [작업 화면](UI_UX_REDESIGN.ko.md)에서 첫 파일 선택, 원본 미리보기, 짧은 창의 검토 설정과 결과 비교를 다룬다.
+- [전체 테스트와 화면 캡처](../CONTRIBUTING.md#desktop-ui-and-screenshots)는 개발 빌드에서 재현할 수 있다. [패키지 기록](M7_RELEASE.md)에는 실제로 검사한 빌드와 아직 실행하지 않은 배포 단계를 구분한다.
 
 ### 다음 세션 시작 가이드
 - **먼저 확인할 것**: `gh run list --limit 5`로 최신 `CI` 및 `Benchmark` 워크플로 통과 여부 확인.

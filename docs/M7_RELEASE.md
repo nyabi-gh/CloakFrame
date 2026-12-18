@@ -1,6 +1,8 @@
-# M7: 릴리스 workflow(macOS preview·Windows)
+# M7 패키지 빌드와 배포 기록
 
-> macOS와 Windows 패키지를 처음 연결한 시점의 기록이다. Linux AppImage와 플랫폼별 SBOM이 추가된 현재 절차는 [배포 안내](RELEASING.md)에 있다.
+> [현재 배포 절차](RELEASING.md) · [공개 프리뷰](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0-preview.4) · [2.0.0 준비 상태](#200-개발-빌드-검증)
+
+아래 기록은 패키지와 배포 절차가 바뀐 순서대로 정리했다.
 
 작성 2026-10-30, 브랜치 `m7-release-windows`(main `a3e4c5f` 위). [ROADMAP](ROADMAP.md) M7 "Installers"·"Updates"의 릴리스 job 부분이다. 절차는 [RELEASING](RELEASING.md#release-process)에 있다.
 
@@ -72,6 +74,19 @@
 - 릴리스는 pre-release로 게시했고 Latest는 1.12.1 그대로다.
 - 설치된 preview.3이나 실제 Linux 데스크톱의 AppImage가 이 feed로 preview.4를 받는지는 확인하지 않았다.
 
+## 2.0.0 개발 빌드 검증
+
+2026-12-18에 확인한 최신 정식판은 [1.12.1](https://github.com/nyabi-gh/CloakFrame/releases/tag/v1.12.1)이다.
+2.0.0은 태그를 만들지 않은 개발 버전이다. [공개 업데이트 목록](M7_UPDATES.md)은 preview.4를 제공한다.
+
+| 확인 대상 | 결과와 범위 |
+| --- | --- |
+| `a028c52`의 [CI](https://github.com/nyabi-gh/CloakFrame/actions/runs/50228354590) | macOS 15, Ubuntu 24.04, Windows 2025에서 통과했다. [사진 감지](https://github.com/nyabi-gh/CloakFrame/actions/runs/50228354775)와 [영상 추적](https://github.com/nyabi-gh/CloakFrame/actions/runs/50228354689) 벤치마크, [퍼징](https://github.com/nyabi-gh/CloakFrame/actions/runs/50228389255)도 통과했다. |
+| 같은 커밋의 [수동 패키지 검사](https://github.com/nyabi-gh/CloakFrame/actions/runs/50228386241) | Windows 설치·실행·제거, Linux AppImage 실행, macOS Apple Silicon 번들 생성이 통과했다. 태그 전용 업데이트 서명과 릴리스 초안 생성은 건너뛰었다. |
+| 이후 첫 화면 수정 | [첫 화면과 설정 검사](UI_UX_REDESIGN.ko.md#확인-방법과-범위)에서 파일 선택 영역 중앙 정렬과 작은 창의 검토 설정을 확인했다. Mac에서 번들의 버전·아키텍처, 최소 OS, 아이콘, 고지 파일과 FFmpeg 도구를 대조했다. |
+| 공개 preview.4 피드 | Windows와 Linux 패키지에 고정된 공개키가 일치했다. 서명과 SHA-256 검사에 통과했고, 버전·채널·파일 이름을 바꾸면 검증에 실패했다. |
+
 ## 남은 것
 
-- DMG·Sparkle, 1903 VM. Linux AppImage는 [M7_LINUX](M7_LINUX.md).
+- 정식 배포 시에는 [태그 빌드와 공개 파일 검증](RELEASING.md#prepare-and-tag)을 별도로 진행한다. macOS Developer ID 서명과 Apple 공증, 실제 업데이트 설치는 위의 개발 빌드 검사에 포함되지 않는다.
+- Windows 10 1903 VM, [실제 Linux 데스크톱](M7_LINUX.md)과 최소 사양 Mac에서의 설치·업데이트 검증은 [로드맵](ROADMAP.md)에 남아 있다.

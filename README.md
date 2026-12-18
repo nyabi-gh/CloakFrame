@@ -15,45 +15,42 @@
 </p>
 
 [한국어 사용 안내](docs/USAGE.ko.md) · [Documentation](docs/README.md) ·
-[2.0.0 release notes](docs/RELEASE_NOTES.md) · [Changelog](CHANGELOG.md#200)
+[Preview notes](docs/PREVIEW_NOTES.md) · [Changelog](CHANGELOG.md#200)
+
+**[Download 1.12.1](https://github.com/nyabi-gh/CloakFrame/releases/tag/v1.12.1)** · [Try 2.0.0-preview.4](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0-preview.4) · [Build the current app](CONTRIBUTING.md#build-and-test)
+
+This guide shows **CloakFrame 2 on `main`**. The published preview predates the new workspace
+and original viewer. For the current stable release, see the [1.12.1 guide](https://github.com/nyabi-gh/CloakFrame/blob/v1.12.1/README.md).
 
 ![A photo in New Task with face detection, mosaic strength and review before saving selected](docs/images/workspace-en.png)
 
-This guide covers **CloakFrame 2.0.0**. The screenshot shows a public NASA photo
-with **Mosaic** selected. New installations start with **Faces** and **Fill**.
+The screenshot uses a public NASA photo with **Mosaic** selected. New installations start
+with **Faces**, **Fill** and **Review before saving**.
 
 ## Download
 
-Get [CloakFrame 2.0.0](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0) for your computer.
-[Verify a download](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/SHA256SUMS.txt)
+CloakFrame 2.0.0 is in development. These downloads are for **2.0.0-preview.4**.
 
-| Download | Requirements | Install |
+| Platform | Preview package | Installation |
 | --- | --- | --- |
-| [Windows Setup](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/CloakFrame-2.0.0-Windows-x64-Setup.exe) | Windows 10 version 1903 or later, 64-bit (x64) | Run the installer. SmartScreen may warn because the installer has no Authenticode signature. |
-| [macOS DMG](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/CloakFrame-2.0.0-macOS-arm64.dmg) | macOS 15 or later, Apple silicon | Drag **CloakFrame 2** to Applications. |
-| [Linux AppImage](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/CloakFrame-2.0.0-Linux-x86_64.AppImage) | x86_64 with glibc 2.39 or later, including Ubuntu 24.04, Debian 13 and Fedora 43 | Make the AppImage executable and run it. |
+| Windows 10 version 1903 or later, x64 | [Setup](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0-preview.4/CloakFrame-2.0.0-preview.4-Windows-x64-Setup.exe) | Run the installer. It has no Authenticode signature, so SmartScreen may warn. |
+| macOS 15 or later, Apple silicon | [ZIP](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0-preview.4/CloakFrame-Preview-2.0.0-preview.4-macOS-arm64.zip) | Extract **CloakFrame Preview** and move it to Applications. The preview is ad-hoc signed and has no Apple notarization. macOS may block its first launch. |
+| Linux x86_64, glibc 2.39 or later | [AppImage](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0-preview.4/CloakFrame-2.0.0-preview.4-Linux-x86_64.AppImage) | Make the file executable with `chmod +x CloakFrame-*-Linux-x86_64.AppImage`. Without FUSE, set `APPIMAGE_EXTRACT_AND_RUN=1` when launching it. |
 
-On Linux, make the AppImage executable first:
-`chmod +x CloakFrame-*-Linux-x86_64.AppImage`. On systems without FUSE, run it with
-`APPIMAGE_EXTRACT_AND_RUN=1`.
+Windows and Linux verify signed updates and install them only after you agree.
+On macOS, download and install each version manually.
 
-Windows and Linux check for signed updates and install them only after you agree.
-This includes updating from a 2.0 preview. The macOS app and DMG are Developer ID signed and
-notarized. Quit the preview before installing the DMG. Download future Mac updates manually.
-
-> [!NOTE]
-> **Coming from CloakFrame 1.x:** CloakFrame 1.x does not update to 2 — install CloakFrame 2 as
-> a new app. It installs alongside 1.12.1 without touching 1.12.1's settings or files. CloakFrame 2
-> starts with its own default settings and automatically reuses detection models that 1.12.1
-> already downloaded. See [docs/CHANGES_FROM_1.12.md](docs/CHANGES_FROM_1.12.md) for every
-> behavioral difference.
+**Coming from 1.x?** Install CloakFrame 2 separately. You can keep using 1.12.1.
+The new app starts with its own settings and reuses compatible detection models you
+already downloaded. See [changes from 1.12.1](docs/CHANGES_FROM_1.12.md).
 
 ## How it works
 
-1. **Add files.** Drop photos, videos, or folders into the window, or use **Choose Files…** or
-   **Choose Folder…**. Use **Add…** to extend a batch. Click a photo or video in the grid or list
-   to preview the original. Use `←` and `→` to browse and `Esc` to return. Videos show their first
-   frame. Select an audio or photo metadata notice to change what the copies will keep.
+1. **Add files.** Start in **New Task**. Use **Choose Files…** or **Choose Folder…** in the
+   center of the workspace, or drop files or folders anywhere in the window.
+   Use **Add…** to extend a batch. Click an item in the grid or list to preview the original.
+   Use `←` and `→` to browse and `Esc` to return. Videos show their first frame.
+   Select an audio or photo metadata notice to change what the copies will keep.
 2. **Choose what to hide.** Select faces, license plates, or both. Choose solid fill (the
    default), mosaic, soft-edged blur, or your own image. Expand **Show example** to compare
    the mask on a sample photo. When you add files, the workspace lists any missing models

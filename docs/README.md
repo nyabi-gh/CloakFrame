@@ -1,19 +1,19 @@
 # CloakFrame 문서
 
 [한국어 사용 안내](USAGE.ko.md) · [English guide](../README.md#how-it-works) ·
-[정식판 다운로드](https://github.com/nyabi-gh/CloakFrame/releases/latest) · [변경 기록](../CHANGELOG.md#200)
+[정식판 1.12.1](https://github.com/nyabi-gh/CloakFrame/releases/tag/v1.12.1) · [2.0.0-preview.4](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0-preview.4) · [변경 기록](../CHANGELOG.md#200)
 
 ## 사용과 설치
 
 | 하려는 일 | 읽을 문서 |
 | --- | --- |
 | 처음 실행하고 저장하기 | [설치부터 저장까지](USAGE.ko.md) · [지원 파일 형식](../README.md#supported-files) |
-| 설치와 업데이트 | [2.0.0 정식판 안내](RELEASE_NOTES.md) · [1.12.1과 달라진 동작](CHANGES_FROM_1.12.md) · [프리뷰 기록](PREVIEW_NOTES.md) |
+| 설치와 업데이트 | [공개 프리뷰 설치](USAGE.ko.md#설치와-첫-실행) · [프리뷰 이후 변경](PREVIEW_NOTES.md#since-preview4) · [1.12.1과 달라진 동작](CHANGES_FROM_1.12.md) |
 | 개인정보 확인하기 | [처리 위치와 네트워크 사용](../README.md#privacy) · [보안 문제 비공개 신고](../SECURITY.md) |
 | 화면 동작 이해하기 | [작업 공간과 검토 흐름](UI_UX_REDESIGN.ko.md) · [프로젝트 종합 검토](PROJECT_REVIEW.ko.md) |
 
-사용 안내와 화면은 2.0.0 정식판 기준입니다. 다른 버전에서 지원하는 기능과 설치 방법은
-[해당 버전의 배포 글](https://github.com/nyabi-gh/CloakFrame/releases)에서 확인하세요.
+사용 안내와 [첫 화면](images/start-ko.png)은 `main`의 2.0.0 개발 버전 기준입니다.
+아직 2.0.0 정식판은 게시되지 않았습니다. 설치한 버전의 기능은 [배포 목록](https://github.com/nyabi-gh/CloakFrame/releases)에서 확인하세요.
 
 ## 개발과 배포
 
@@ -21,7 +21,7 @@
 | --- | --- |
 | 빌드, 명령줄 사용, 테스트 | [기여 안내](../CONTRIBUTING.md) · [테스트 자료와 회귀 기준](../tests/fixtures/README.md) |
 | UI 수정 후 확인 | [화면 검사와 캡처](../CONTRIBUTING.md#desktop-ui-and-screenshots) · [앱 아이콘 생성](../CONTRIBUTING.md#app-icon) |
-| 출시 준비 | [남은 작업](ROADMAP.md) · [패키지와 업데이트 배포 절차](RELEASING.md) |
+| 출시 준비 | [남은 작업](ROADMAP.md) · [패키지와 업데이트 배포 절차](RELEASING.md) · [2.0.0 배포 글 초안](RELEASE_NOTES.md) |
 | 외부 구성 요소 확인 | [네이티브 의존성](../manifests/README.md) · [고정 버전과 해시](../manifests/native.toml) · [라이선스](../LICENSE) · [외부 구성 요소 고지](../THIRD_PARTY_NOTICES.txt) |
 
 ## 설계와 검증 기록

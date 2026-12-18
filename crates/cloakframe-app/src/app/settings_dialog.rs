@@ -240,16 +240,19 @@ impl AppState {
             tr.get("gpu"),
         ));
         dialog_hint(ui, tr.get("gpu-hint"));
-        dialog_section(ui, &tr.get("settings-startup"));
-        if ui
-            .add(style::Check::new(
-                &mut self.settings.check_updates,
-                tr.get("menu-check-updates-on-start"),
-            ))
-            .changed()
-            && !self.settings.check_updates
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         {
-            self.updates.forget_startup_check();
+            dialog_section(ui, &tr.get("settings-startup"));
+            if ui
+                .add(style::Check::new(
+                    &mut self.settings.check_updates,
+                    tr.get("menu-check-updates-on-start"),
+                ))
+                .changed()
+                && !self.settings.check_updates
+            {
+                self.updates.forget_startup_check();
+            }
         }
     }
 

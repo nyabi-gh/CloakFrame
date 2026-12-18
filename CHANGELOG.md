@@ -1,10 +1,10 @@
 # Changelog
 
-What changed in each CloakFrame release, written for the people using it. A version's section becomes the notes of its GitHub release. Releases before 1.12.0 list their changes on their release pages.
+For earlier versions, see [GitHub Releases](https://github.com/nyabi-gh/CloakFrame/releases).
 
 ## 2.0.0
 
-[Release notes and downloads](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0) · 2026-12-18
+**Unreleased** · [Latest preview](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0-preview.4) · [Changes since preview.4](docs/PREVIEW_NOTES.md#since-preview4)
 
 CloakFrame 2 is a full rewrite in Rust. See [docs/CHANGES_FROM_1.12.md](docs/CHANGES_FROM_1.12.md)
 for the complete technical list of behavioral changes from 1.12.1.
@@ -26,11 +26,14 @@ for the complete technical list of behavioral changes from 1.12.1.
   (detections, track summaries, and decisions — never source pixels), so you can close the app and
   resume reviewing later without re-analyzing. Keep the original files in place. Unapproved
   edits are temporary.
-- **Desktop workspace.** The grid fits whole photos into the available space. Click an item
+- **Desktop workspace.** New Task opens with a centered prompt and file and folder buttons.
+  The drop target appears as you drag files in. The grid shows whole photos. Click an item
   in the grid or list to see the original, use `←` and `→` to browse, and press `Esc` to return.
   Videos show their first frame. Expand **Show example** to check your settings on a sample.
   Audio and metadata notices open the relevant output settings. In short windows the example
   shrinks to keep the output folder and review checkbox visible above Start.
+- **Updates in Settings.** The startup check appears on Windows and Linux. macOS uses
+  manual updates and omits the inactive checkbox.
 - **Review tools.** Match numbered boxes to the list, zoom, preview masks and step through
   video frames. Use eight resize handles, `F6` to switch panes and `Cmd/Ctrl+Enter` to approve.
   The app asks before leaving unsaved edits or active renders.
@@ -82,12 +85,14 @@ for the complete technical list of behavioral changes from 1.12.1.
 - Release builds disable OS crash dumps, verify every pinned model by SHA-256 on load, restrict
   model downloads to GitHub allowlisted HTTPS hosts, and check cancellation after `sync_all` before
   publishing.
-- Windows and Linux verify signed updates (Ed25519) from the stable feed. The Linux cache is
+- Windows and Linux verify signed updates (Ed25519) before installation. The Linux cache is
   under `$XDG_CACHE_HOME/cloakframe/updates`. The Windows Setup installer has no Authenticode signature.
-- macOS ships as **CloakFrame 2** in a Developer ID signed and notarized DMG for Apple silicon.
-  Mac updates are manual. The app can coexist with 1.x and the preview.
-- Each distribution includes a platform-specific CycloneDX inventory on the release page
-  alongside the native dependency manifest, FFmpeg source and SHA-256 checksums.
+- The macOS packaging tools prepare a **CloakFrame 2** DMG for Developer ID signing and
+  notarization. The current [Mac preview](docs/PREVIEW_NOTES.md#installing-the-preview)
+  uses a ZIP. Mac updates are manual.
+- The package workflow produces a CycloneDX inventory for each platform. The
+  [release process](docs/RELEASING.md) covers the native dependency manifest, FFmpeg
+  source and SHA-256 checksums.
 
 ## 1.12.1
 

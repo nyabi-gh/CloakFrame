@@ -34,8 +34,7 @@ the build instead, so the CI checks below need NASM on PATH on x86
 distribution's `nasm` package on Linux).
 
 ```bash
-cargo build --workspace
-cargo test --workspace
+cargo build --workspace --locked
 ```
 
 The detector tests, the photo P-1 tests and the command-line photo tests run
@@ -53,7 +52,8 @@ export CLOAKFRAME_TEST_FFMPEG=$(python3 -I tools/fetch_native.py test-ffmpeg mac
 export ORT_DISABLE_TELEMETRY=1
 ```
 
-Without them those tests fail rather than skip. The engine runs `CLOAKFRAME_FFMPEG`, the build
+Once the variables are set, run `cargo test --workspace --locked --all-features`.
+The tests that use these files fail if the paths are missing. The engine runs `CLOAKFRAME_FFMPEG`, the build
 [tools/ffmpeg](tools/ffmpeg) makes with only what the engine reads ([record](docs/M7_FFMPEG.md)).
 The tests make their inputs and measure outputs with `CLOAKFRAME_TEST_FFMPEG`, a third-party
 build that has lavfi, libvpx and libopus and is never bundled. The video benchmark's clips are
@@ -124,7 +124,7 @@ A packaged app finds ONNX Runtime and FFmpeg next to its executable. A debug
 build also takes them from `CLOAKFRAME_ORT_LIBRARY`, `CLOAKFRAME_FFMPEG` and
 `CLOAKFRAME_FFPROBE`, so with the variables above it runs as is. It keeps its
 settings in `settings.toml` and its review sessions and models in the same app
-data folder the command-line tool uses. Install missing models from **New Task** or
+data folder the command-line tool uses. Add a file to see missing models in **New Task** or use
 **Settings → Detection models**. The fonts it bundles are cut by `tools/fonts/subset.sh`.
 
 ### Desktop UI and screenshots
@@ -143,17 +143,22 @@ CLOAKFRAME_SNAPSHOT_DIR="$PWD/target/ui-check" \
 Check the [interaction tests](crates/cloakframe-app/tests/main_screen.rs) and
 [rendered screens](crates/cloakframe-app/tests/screens.rs) at 860×580, 1100×760 and 1280×800.
 Inspect focus, disabled actions, text clipping and scrolling in English, Korean and Japanese,
-in light and dark themes. Check the source viewer in both grid and list views, keyboard
-navigation, first-frame labeling for videos, and the expanded example in a short window.
+in light and dark themes. At launch, the prompt and file actions should be centered in
+the space left of the inspector. Dragging files into the window should reveal the drop target.
+Check the original viewer from both grid and list views, keyboard navigation, first-frame
+labeling for videos, and the review checkbox below an expanded example in a short window.
+The Linux menu occupies space inside the window. Check that **Check for Updates on
+Startup** saves the choice on Windows and Linux and is absent on macOS.
 Verify the saved file after approval. Test native dialogs, window
 scaling and keyboard focus in the packaged app as a separate step.
 
-The guides use captures of the app with the public NASA astronaut sample from
+The guides show the empty workspace and use the public NASA astronaut sample from
 [the test assets](tools/fetch_test_assets.py). The video fixture pans and zooms over that photo.
 When the layout changes, review these captures before copying them into `docs/images/`.
 
 | Capture | Documentation file |
 | --- | --- |
+| `empty-1100-ko.png` | [start-ko.png](docs/images/start-ko.png) |
 | `ready-en.png` | [workspace-en.png](docs/images/workspace-en.png) |
 | `ready.png` | [workspace-ko.png](docs/images/workspace-ko.png) |
 | `video-editor.png` | [video-editor-ko.png](docs/images/video-editor-ko.png) |

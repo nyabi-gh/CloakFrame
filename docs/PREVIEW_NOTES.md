@@ -1,5 +1,6 @@
-> Archived notes for the 2.0 preview series, including development after preview.4.
-> For the stable release, see [CloakFrame 2.0.0](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0).
+> [2.0.0-preview.4](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0-preview.4) is the latest public preview.
+> **Since preview.4** describes changes in `main`. The installation instructions below
+> apply to the published preview.
 
 The CloakFrame 2 previews for macOS, Windows and Linux process photos and videos on your computer.
 Check every saved copy before sharing. For video, watch the entire file and listen to the audio.
@@ -11,11 +12,13 @@ Check every saved copy before sharing. For video, watch the entire file and list
 ## Since preview.4
 
 - **New Task** has one area for files and a panel for detectors, mask previews and saving.
-  Drop a folder, use **Add…** to extend the batch and switch between grid and list.
+  Choose files or a folder in the center, or drag them into the window. Use **Add…** to
+  extend a batch. In grid or list view, click an item to preview the original. Use `←` and `→`
+  to browse, and `Esc` to return. Videos show their first frame.
   Download missing models after reviewing their terms. Open **Settings** at the top right.
   The black icon with a cream C and orange bar also appears in the workspace.
 - **Mask styles** include Fill, Mosaic, Blur and Image. Mosaic strength increases from 1 to 9.
-  The sample works with license plates alone. A custom image works in photo and video tasks,
+  Expand **Show example** to compare the original and masked sample. It also works with plates alone. A custom image works in photo and video tasks,
   previews, saved sessions and the CLI (`--method image --image FILE`).
 - **Reviews** lets you return to pending items. Keep the original media in place.
   From the current results, **Start Review** opens a single pending file directly.
@@ -32,11 +35,14 @@ Check every saved copy before sharing. For video, watch the entire file and list
   Video tracking can reconnect moving subjects across larger gaps. Coarse-view checks on video
   tiles now use the photo thresholds. The reader limits oversized WebP profiles and early reads,
   rotated 4:2:2 JPEGs adjust their chroma axis and release builds disable crash dumps.
-  Windows opens files using `ShellExecuteW` directly.
+  Windows opens files using `ShellExecuteW` directly. Only Windows and Linux show the
+  startup update check in Settings. Mac users install updates manually.
 - **Command line.** The CLI also accepts `--method`, `--image`, `--mosaic-strength`,
   `--sensitivity` and `--remove-audio`. Mosaic uses a cell count of 4–12 on the command line.
 
 ## Installing the preview
+
+[Get the preview packages](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0-preview.4). In preview.4, open Settings from the gear at the foot of the sidebar or from the menu.
 
 **Coming from 1.x?** Install CloakFrame 2 separately. You can keep using 1.12.1.
 The new app starts with its own settings and reuses models it finds from the earlier installation.

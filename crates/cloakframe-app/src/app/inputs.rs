@@ -192,16 +192,21 @@ impl AppState {
             .max(108.);
         let gap = 9.;
         let stack = width * 2. + gap > inner.width();
-        let room = inner.height() - if stack { 44. } else { 0. };
-        let mark = room >= 215.;
+        let extra_row = if stack { 34. + gap } else { 0. };
+        let room = inner.height() - extra_row;
         let hint = room >= 142.;
         let formats =
             room >= 280. && inner.width() >= style::text_width(ui, &tr.get("drop-formats"));
-        let height: f32 = 80.
-            + if mark { 78. } else { 0. }
-            + if hint { 26. } else { 0. }
-            + if stack { 44. } else { 0. };
+        let height = if hint { 108. } else { 72. } + extra_row;
         let start = inner.center().y - height.min(inner.height()) / 2.;
+        // Scanning should not move the file and folder buttons.
+        if scanning && hovering == 0 && room >= 215. {
+            let center = egui::pos2(inner.center().x, start - 32.);
+            egui::Spinner::new().color(p.body).paint_at(
+                ui,
+                egui::Rect::from_center_size(center, egui::Vec2::splat(30.)),
+            );
+        }
         if formats {
             ui.painter().text(
                 inner.center_bottom() - egui::vec2(0., 8.),
@@ -220,19 +225,6 @@ impl AppState {
                     ui.vertical_centered(|ui| {
                         ui.set_width(ui.available_width());
                         ui.spacing_mut().item_spacing.y = 0.;
-                        if mark {
-                            let (rect, _) = ui
-                                .allocate_exact_size(egui::Vec2::splat(58.), egui::Sense::hover());
-                            if scanning {
-                                egui::Spinner::new()
-                                    .size(30.)
-                                    .color(p.body)
-                                    .paint_at(ui, rect);
-                            } else {
-                                icon::redaction(ui.painter(), rect, p.text, p.primary);
-                            }
-                            ui.add_space(20.);
-                        }
                         ui.label(
                             egui::RichText::new(title)
                                 .font(style::medium(if inner.width() < 360. { 17. } else { 20. }))
