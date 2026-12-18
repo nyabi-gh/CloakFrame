@@ -237,12 +237,12 @@
   {
     "release": "v1.12.1",
     "name": "CloakFrame-1.12.1-Linux-x86_64.AppImage",
-    "downloads": 53
+    "downloads": 54
   },
   {
     "release": "v1.12.1",
     "name": "CloakFrame-1.12.1-macOS-arm64.dmg",
-    "downloads": 18
+    "downloads": 19
   },
   {
     "release": "v1.12.1",
@@ -482,7 +482,7 @@
   {
     "release": "v2.0.0-preview.4",
     "name": "CloakFrame-2.0.0-preview.4-Windows-x64-Setup.exe",
-    "downloads": 9
+    "downloads": 10
   },
   {
     "release": "v2.0.0-preview.4",
