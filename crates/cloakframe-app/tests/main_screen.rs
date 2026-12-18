@@ -534,11 +534,19 @@ fn the_settings_choose_the_language_and_theme() {
     );
 
     let initial = harness.state().settings.check_updates;
-    harness
-        .get_by_role_and_label(Role::CheckBox, "Check for Updates on Startup")
-        .click();
-    harness.run_traced();
-    assert_eq!(harness.state().settings.check_updates, !initial);
+    let startup = "Check for Updates on Startup";
+    let expected = if cfg!(any(target_os = "windows", target_os = "linux")) {
+        harness
+            .get_by_role_and_label(Role::CheckBox, startup)
+            .click();
+        harness.run_traced();
+        !initial
+    } else {
+        assert!(harness.query_by_label(startup).is_none());
+        assert!(harness.query_by_label("Startup").is_none());
+        initial
+    };
+    assert_eq!(harness.state().settings.check_updates, expected);
 
     harness
         .get_by_role_and_label(Role::ComboBox, "Language")
@@ -558,7 +566,7 @@ fn the_settings_choose_the_language_and_theme() {
     assert!(notices.is_empty(), "{notices:?}");
     assert_eq!(saved.language, Some(Language::Ko));
     assert_eq!(saved.theme, Theme::Dark);
-    assert_eq!(saved.check_updates, !initial);
+    assert_eq!(saved.check_updates, expected);
 }
 
 /// Every text the last frame drew, with the rectangle it is laid out in and the rectangle it is
@@ -583,6 +591,35 @@ fn drawn_texts(harness: &Harness<'_, AppState>) -> Vec<(String, egui::Rect, egui
         walk(&clipped.shape, clipped.clip_rect, &mut texts);
     }
     texts
+}
+
+#[test]
+fn empty_workspace_centers_the_prompt_and_file_actions() {
+    use cloakframe_app::style;
+
+    for language in Language::ALL {
+        let mut h = harness(language, Settings::default());
+        for size in [egui::vec2(860., 580.), egui::vec2(1100., 760.)] {
+            h.set_size(size);
+            h.run_traced();
+            let tr = h.state().tr();
+            let button = |key| h.get_by_role_and_label(Role::Button, &tr.get(key)).rect();
+            let mut workspace = h.ctx.content_rect().shrink(8.);
+            workspace.min.y = button("settings-title").center().y + style::TOOLBAR_HEIGHT / 2.;
+            workspace.max.x -= style::INSPECTOR_WIDTH;
+            let title = tr.get("drop-title");
+            let (_, prompt, _) = drawn_texts(&h)
+                .into_iter()
+                .find(|(t, _, _)| *t == title)
+                .unwrap();
+            let actions = button("choose-files").union(button("choose-input-folder"));
+            let group = prompt.union(actions);
+            assert!(
+                group.center().distance(workspace.center()) <= 4.,
+                "{language:?}: {group:?} is off center in {workspace:?}"
+            );
+        }
+    }
 }
 
 /// In every language, the settings panel keeps text inside the margins and out of
@@ -3161,7 +3198,10 @@ fn last_settings_controls_stay_above_the_footer_at_minimum_size() {
         h.run_traced();
         let tr = Translator::new(language);
         for (role, key) in [
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             (Role::CheckBox, "menu-check-updates-on-start"),
+            #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+            (Role::CheckBox, "gpu"),
             (Role::ComboBox, "video-codec"),
         ] {
             if role == Role::ComboBox {

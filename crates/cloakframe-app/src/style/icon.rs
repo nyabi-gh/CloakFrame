@@ -295,35 +295,3 @@ pub fn eye(p: &Painter, r: Rect, c: Color32) {
     );
     p.circle_stroke(r.center(), r.width() * 0.15, Stroke::new(1.6, c));
 }
-
-/// A cropped portrait with the same redaction bar as the app icon.
-pub fn redaction(p: &Painter, rect: Rect, ink: Color32, bar: Color32) {
-    let center = rect.center();
-    let edge = Stroke::new(1.6, ink);
-    for x in [-1., 1.] {
-        for y in [-1., 1.] {
-            let corner = center + vec2(26. * x, 25. * y);
-            p.add(Shape::line(
-                vec![
-                    corner - vec2(x * 10., 0.),
-                    corner,
-                    corner - vec2(0., y * 10.),
-                ],
-                edge,
-            ));
-        }
-    }
-    p.circle_filled(center - vec2(0., 6.), 10., ink);
-    let shoulders = (0..=32)
-        .map(|i| {
-            let t = std::f32::consts::PI * i as f32 / 32.;
-            center + vec2(16. * t.cos(), 18. - 10. * t.sin())
-        })
-        .collect();
-    p.add(Shape::convex_polygon(shoulders, ink, Stroke::NONE));
-    p.rect_filled(
-        Rect::from_center_size(center - vec2(0., 7.), vec2(33., 7.)),
-        0,
-        bar,
-    );
-}
