@@ -224,7 +224,7 @@ version = "=1.2.161"
 default-features = false
 features = ["public-utils"]
 # Windows·Linux 설치본의 설치·업데이트·제거 hook. vpk 도구도 같은 1.2.161(tools/package/windows.ps1).
-# zip 8의 권고 8건과 derivative는 deny.toml 예외로 두고 zip 9를 쓰는 안정판에서 올린다.
+# 이 SDK에만 남은 zip 8의 권고 8건과 derivative는 deny.toml에 근거를 기록했다. zip 9를 쓰는 안정판으로 옮길 때 정리한다.
 targets = ["windows", "linux"]
 evidence = "docs/M7_WINDOWS.md"
 
@@ -259,7 +259,7 @@ default-features = false
 evidence = "crates/cloakframe-engine/src/gpu_pack.rs"
 
 [crates.zip]
-version = "=8.6.0"
+version = "=9.10.0"
 default-features = false
 features = ["deflate-flate2-zlib-rs"]
 # GPU 팩의 ZIP은 extract() 대신 필요한 항목만 직접 읽는다.

@@ -48,15 +48,14 @@ ignore = [
     { id = "RUSTSEC-2026-0371", reason = "zbus_names, merged into zbus 6; AccessKit and rfd still on zbus 5" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, merged into zbus 6; AccessKit and rfd still on zbus 5" },
     # Velopack 1.2.161 pins zip 8, and its SDK copies entries itself instead of calling extract().
-    # The engine's GPU pack reads named entries into files it creates the same way
-    # (src/gpu_pack.rs). Remove these with a stable Velopack on zip 9 (2026-10-30 decision).
-    { id = "RUSTSEC-2026-0367", reason = "zip extract() keeps SUID bits; neither Velopack SDK nor the GPU pack calls extract()" },
-    { id = "RUSTSEC-2026-0368", reason = "zip extract() follows symlinks; neither Velopack SDK nor the GPU pack calls extract()" },
-    { id = "RUSTSEC-2026-0369", reason = "zip extract() sets permissions through symlinks; neither Velopack SDK nor the GPU pack calls extract()" },
-    { id = "RUSTSEC-2026-0429", reason = "zip extract() sizes a symlink target from the declared size; neither Velopack SDK nor the GPU pack calls extract()" },
-    { id = "RUSTSEC-2026-0545", reason = "zip AES authentication check; neither Velopack SDK nor the GPU pack uses AES-encrypted entries or enables aes-crypto" },
-    { id = "RUSTSEC-2026-0546", reason = "zip extract() symlink traversal; neither Velopack SDK nor the GPU pack calls extract()" },
-    { id = "RUSTSEC-2026-0547", reason = "zip legacy Shrink/Reduce/Implode preallocation; both Velopack SDK and the GPU pack verify pinned SHA-256 before opening archives" },
-    { id = "RUSTSEC-2026-0548", reason = "ZipStreamReader local-header mismatch; neither Velopack SDK nor the GPU pack uses ZipStreamReader" },
+    # Only the Windows/Linux updater still uses zip 8. Remove these with a stable SDK on zip 9.
+    { id = "RUSTSEC-2026-0367", reason = "zip extract() keeps SUID bits; the Velopack SDK never calls extract()" },
+    { id = "RUSTSEC-2026-0368", reason = "zip extract() follows symlinks; the Velopack SDK never calls extract()" },
+    { id = "RUSTSEC-2026-0369", reason = "zip extract() sets permissions through symlinks; the Velopack SDK never calls extract()" },
+    { id = "RUSTSEC-2026-0429", reason = "zip extract() sizes a symlink target from the declared size; the Velopack SDK never calls extract()" },
+    { id = "RUSTSEC-2026-0545", reason = "zip AES authentication check; the Velopack SDK does not use AES-encrypted entries or enable aes-crypto" },
+    { id = "RUSTSEC-2026-0546", reason = "zip extract() symlink traversal; the Velopack SDK never calls extract()" },
+    { id = "RUSTSEC-2026-0547", reason = "zip legacy Shrink/Reduce/Implode preallocation; the updater checks full packages against their signed SHA-256" },
+    { id = "RUSTSEC-2026-0548", reason = "ZipStreamReader local-header mismatch; the Velopack SDK does not use ZipStreamReader" },
     { id = "RUSTSEC-2024-0388", reason = "derivative is unmaintained; a proc-macro of Velopack 1.2, gone in 1.3" },
 ]

@@ -23,6 +23,9 @@ close it. Check the caller and the full scope before recording a change of state
   pinned key and package hash. Stable and preview builds share the feed, which now
   publishes only stable versions. On macOS plan and test signed Sparkle updates.
   For 2.0.0, install the DMG manually.
+- **Velopack dependencies.** Upgrade the SDK and vpk together when a stable version
+  drops `zip 8` and `derivative`. Recheck both installer and update paths, then retire
+  their [advisory exceptions](M7_WINDOWS.md). The engine and fuzz targets use `zip 9`.
 - **GPU acceleration on Linux.** An NVIDIA GPU pack the user downloads after accepting NVIDIA's
   terms (ONNX Runtime's CUDA build and NVIDIA's libraries, 1.2 GB) runs detection on CUDA
   ([record](M7_ACCELERATORS.md)). It still needs a run on a real Linux machine and an older GPU,

@@ -222,7 +222,7 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
    - `manifests/rust.toml` 누락 크레이트 7개: `base64`, `ring`, `flate2`, `tar`, `zip`, `semver`, `fluent-syntax`.
    - 버전 불일치 1건: `rustix`가 `crates/cloakframe-engine/Cargo.toml:56`에서는 `=1.1.6`(`4ef5e02` 보안 패치)이나 `manifests/rust.toml:132`는 `=1.1.5`로 표기.
    - Feature 불일치 2건: `ort`의 Linux `cuda` feature, `velopack`의 `public-utils` feature 누락.
-2. **`deny.toml` 예외**: 라이선스 예외 1건(`webpki-roots`), 보안 권고 무시 8건(`zbus 5` 관련 3건, `zip 8.6.0` `extract()` 관련 4건, `derivative` 1건). `velopack` 1.3 안정판 출시 시 `zip 9` 전환으로 5건 정리 가능.
+2. **`deny.toml` 예외** (2026-12-18 갱신) · 라이선스 예외 1건(`webpki-roots`), 보안 권고 예외 12건(`zbus 5` 관련 3건, Windows·Linux의 Velopack에 남은 `zip 8.6.0` 관련 8건과 `derivative` 1건). 엔진과 퍼징 도구는 `zip 9.10.0`을 사용한다. [SDK 재점검 기록](M7_WINDOWS.md)
 3. **문서 불일치**:
    - [`README.md`](../README.md): 1.12.1 기준 설명 다수 잔존(Windows 10 `1903` 하한 누락, `Fedora 40` vs 실제 테스트 `Fedora 43`, 사용자 이미지/SCRFD/Redactly 설정 이전 설명, "3종 네트워크 요청"에 Linux GPU 팩 누락, 업데이트 설정 위치 "Settings" vs 실제 Help 메뉴).
    - [`CHANGELOG.md`](../CHANGELOG.md): `## Unreleased` 비어 있음.
