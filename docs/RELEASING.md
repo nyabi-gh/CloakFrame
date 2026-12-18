@@ -1,73 +1,102 @@
 # Releasing CloakFrame
 
-Maintainer notes for publishing CloakFrame 2. Contributors do not need any of this; see
-[CONTRIBUTING.md](../CONTRIBUTING.md) to build and test.
+Use this guide to publish CloakFrame 2 from `main`. For a development build, see
+[CONTRIBUTING.md](../CONTRIBUTING.md). The 1.x release process is archived at `v1.12.1`.
 
-CloakFrame 2 has no stable release yet. M7 of the [plan](RUST_PORT_PLAN.md) (8, 10) builds
-the installers, signing and the update feed; so far the releases are previews for macOS,
-Windows and, from 2.0.0-preview.4, Linux. The `release.yml` workflow that released 1.12.1 and earlier, with the CMake build
-and the deleted `CloakFrame-updates` repository, is kept at the `v1.12.1` tag, and its notes
-are in this file's history: `git show 78bff36:docs/RELEASING.md`.
+## Release process
 
-## Preview
+The [release workflow](../.github/workflows/release.yml) builds three packages. Only a
+matching `v*` tag signs the Windows and Linux update packages and creates a draft.
+A manual run on `main` exercises packaging without access to the signing key.
 
-The [release workflow](../.github/workflows/release.yml) builds three packages, each with the
-ffmpeg and ffprobe that `native.toml` pins (see [FFmpeg builds](#ffmpeg-builds)):
+- [Windows x64](../tools/package/windows.ps1) uses Velopack Setup. The workflow installs,
+  opens and uninstalls it and runs the bundled ffmpeg and ffprobe. There is no Authenticode
+  signature, so document the possible SmartScreen warning. Omit the portable ZIP.
+- [Linux x86_64](../tools/package/linux.sh) uses a Velopack AppImage built on Ubuntu 24.04
+  with glibc 2.39. The workflow checks the window and startup on
+  [several distributions](M7_LINUX.md).
+- [macOS arm64](../tools/package/macos_bundle.sh) requires Apple silicon and macOS 15.
+  Actions produces an ad-hoc signed ZIP. For a stable version this ZIP stays in Actions.
+  The public download is a Developer ID signed and notarized DMG. Mac updates are manual.
 
-- The macOS arm64 app in a zip ([macos_preview.sh](../tools/package/macos_preview.sh)),
-  ad-hoc signed and not notarized.
-- The Windows x64 Velopack installer ([windows.ps1](../tools/package/windows.ps1)). It is not
-  Authenticode signed (decision 2026-10-30, no budget), so SmartScreen warns on its first
-  run. The portable zip vpk also writes is not released.
-- The Linux x86_64 AppImage ([linux.sh](../tools/package/linux.sh)), which is Velopack's package
-  on Linux. Built on Ubuntu 24.04, so it runs where glibc is 2.39 or newer
-  ([M7_LINUX](M7_LINUX.md)).
+### Prepare and tag
 
-On a pull request that changes the packaging, and when run by hand, the workflow only builds
-them, installs, opens and uninstalls the Windows app, running its ffmpeg and ffprobe, and opens
-the AppImage, there and on four other distributions. On a
-`v*` tag it also signs the update packages and drafts the pre-release. Publishing the draft
-publishes the update feed.
-
-1. Set the workspace version in `Cargo.toml` to the preview version, such as
-   `2.0.0-preview.1`. The macOS bundle versions take its numbers only (`2.0.0`).
-2. Review [PREVIEW_NOTES.md](PREVIEW_NOTES.md) against the previous tag. It becomes the release
-   description. Keep its links absolute. Check the platform requirements, upgrade paths,
-   FFmpeg source filename and [unreleased changes](../CHANGELOG.md#unreleased).
-   Confirm that the [English](../README.md) and [Korean](USAGE.ko.md) guides show the build
-   being tagged. Update [the screenshots](../CONTRIBUTING.md#desktop-ui-and-screenshots)
-   when the controls change.
-3. Tag the commit on `main` and push the tag. The `release` environment deploys only from
-   `v*` tags, so the tag comes before the workflow, which checks that it matches the version:
+1. Set the workspace version in `Cargo.toml`. Check both the workspace and fuzz lockfiles.
+   Review the [changelog](../CHANGELOG.md), [English](../README.md) and
+   [Korean](USAGE.ko.md) guides, [screenshots](../CONTRIBUTING.md#desktop-ui-and-screenshots)
+   and [release notes](RELEASE_NOTES.md). Use absolute GitHub URLs in the notes. Match the
+   upgrade instructions, system requirements, file names and FFmpeg source to this build.
+2. Push the reviewed commit to `main`. Check CI and the packaging run. Confirm the commit,
+   the version and that the tag is unused. Create a single tag on that exact commit.
+   For example, for 2.0.0, after fetching and verifying `origin/main`:
 
    ```bash
-   git tag v2.0.0-preview.1 origin/main
-   git push origin v2.0.0-preview.1
+   git tag v2.0.0 origin/main
+   git push origin refs/tags/v2.0.0
    ```
 
-4. The workflow signs the update packages and drafts the pre-release with the zip, the
-   installer, the AppImage and the corresponding source of their FFmpeg, under the name it has on its
-   FFmpeg pre-release. The draft also includes the tagged `manifests/native.toml` and one
-   CycloneDX 1.5 JSON inventory per platform. Each covers the app's locked normal and build
-   dependencies with release features, bundled native inputs and codecs compiled from source.
-   Native hashes refer to the original downloads. The inventory excludes optional downloads,
-   packaging tools and the planned Sparkle integration. To reproduce it after a Windows build,
-   run `python -I tools/package/sbom.py windows-x64 target` from the repository root.
-5. Before publishing, download the draft assets and compare `native.toml` with the tagged
-   file. Check the version and platform in each `CloakFrame-<version>-<platform>.cdx.json`
-   and confirm the corresponding FFmpeg source is present. Open each package as described
-   in the release notes. Verify the icon in the launcher and the workspace (ICNS for macOS,
-   ICO for Windows, 512 px PNG for Linux). Add a public sample, approve it and open the saved
-   copy. Resume a pending review after restarting. Publish the draft after these checks.
-6. Publishing starts [publish-feed.yml](../.github/workflows/publish-feed.yml). It takes the
-   signed packages from the tag's release run, uploads the release's FFmpeg source, the packages
-   and their `.sig` to the `updates` pre-release, and then `releases.win.json` and
-   `releases.linux.json`, which installed apps read
-   ([M7_UPDATES](M7_UPDATES.md)). Every version goes to the one channel of its platform, `win`
-   or `linux`, so an installed preview updates to the next one. If it fails, re-run it from the Actions tab.
+3. Check the **Release** run for the tag, including **Sign the update packages** and the draft.
+   The stable draft starts with Setup, AppImage, the [FFmpeg source](#ffmpeg-builds),
+   `native.toml` and three CycloneDX 1.5 inventories. Leave it unpublished during validation.
 
-The README links to the full releases page for previews. The stable badge uses
-`/releases/latest` and continues to point to 1.x until a stable 2.x release is published.
+### Sign the Mac build
+
+On the signing Mac, use a clean checkout of the tag, Python 3.11+, Xcode tools, a
+Developer ID Application identity in Keychain and `asc` authenticated for the same team.
+With more than one identity, set `DEVELOPER_ID_APPLICATION` to the certificate fingerprint.
+Set `run` to the successful tag run ID and use a new work directory.
+
+```bash
+tag=v2.0.0
+work=$(mktemp -d)
+gh run download "$run" -n macos -D "$work/mac"
+gh release download "$tag" -D "$work/dist"
+tools/package/macos_release.sh "$work/mac/CloakFrame-${tag#v}-macOS-arm64.zip" "$work/dist"
+```
+
+[macos_release.sh](../tools/package/macos_release.sh) checks the bundle identity, version,
+architecture and icon. It signs the runtime, FFmpeg tools and app with hardened runtime,
+notarizes and staples the app, then signs, notarizes and staples the DMG. Check Gatekeeper
+and the stapled ticket again on a copy from the mounted image. Confirm the Applications
+link, launch the app, and keep the signed file unchanged for upload.
+
+### Verify and publish
+
+1. Compare `native.toml` with the tag and the FFmpeg archive hash with its manifest pin.
+   Inspect each `CloakFrame-<version>-<platform>.cdx.json` for app version, target, components
+   and native inputs. To reproduce the Windows inventory from the checkout, run
+   `python -I tools/package/sbom.py windows-x64 target`. Native hashes identify source
+   downloads. Optional downloads and packaging tools are outside these inventories.
+2. Check both `windows-feed-signed` and `linux-feed-signed` artifacts against the
+   [pinned update key](#signing-keys), including versions, filenames and package hashes.
+   Check startup, the icon and bundled tools on each available platform. With a public
+   sample, check review, export, reopening and session recovery. Record the environments
+   actually tested and any remaining hardware or upgrade checks in [M7_RELEASE](M7_RELEASE.md).
+3. Confirm there are eight files in `dist`, including the DMG. Generate checksums once in
+   the clean directory, then upload only the two missing files. Verify the draft body,
+   tag, nine assets and digests. Publish when the release is approved.
+
+   ```bash
+   (cd "$work/dist" && LC_ALL=C shasum -a 256 * > SHA256SUMS.txt)
+   gh release upload "$tag" "$work/dist/CloakFrame-${tag#v}-macOS-arm64.dmg" "$work/dist/SHA256SUMS.txt"
+   gh release view "$tag" --json isDraft,isPrerelease,tagName,assets,body
+   gh release edit "$tag" --draft=false --prerelease=false --latest
+   ```
+
+4. Publishing starts [publish-feed.yml](../.github/workflows/publish-feed.yml). It finds
+   the successful release run for the same tag and commit, checks each full package, then
+   uploads the source, packages and signatures to `updates` before replacing
+   `releases.win.json` and `releases.linux.json`. Check the run, public feeds, signatures,
+   downloads, checksums and GitHub's latest release. If an upload fails, inspect the error
+   and re-run the failed job. See [M7_UPDATES](M7_UPDATES.md) for the client checks.
+
+### Previews
+
+Use a version such as `2.1.0-preview.1` and replace the [preview notes](PREVIEW_NOTES.md)
+for that version. The draft is a pre-release and includes the ad-hoc signed **CloakFrame
+Preview** ZIP. Keep it marked as a pre-release. Publishing it leaves the stable feed and
+latest release unchanged. Earlier 2.0 previews shared the feed and can update to 2.0.0
+on Windows and Linux.
 
 ## FFmpeg builds
 
@@ -104,16 +133,15 @@ update packages (plan 10.1).
 ## Signing keys
 
 CloakFrame 2 does not update from 1.x (plan 0.1), so it does not trust the 1.x update
-keys. M7 creates a new Sparkle key for macOS and a new update key for Windows and Linux,
-and 2.0 pins only those (decision 2026-10-29). The 1.x keys were repository secrets that a
+keys. Windows and Linux pin the new Velopack update key. The Mac app has no Sparkle feed. The 1.x keys were repository secrets that a
 workflow on any branch could read, and no 1.x release follows 1.12.1, so they are retired.
 
 - The eight repository secrets the 1.x release used (`CLOAKFRAME_UPDATE_PRIVATE_KEY`,
   `SPARKLE_ED_PRIVATE_KEY`, `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`,
   `APPLE_DEVELOPER_ID`, `MACOS_NOTARY_KEY`, `MACOS_NOTARY_KEY_ID` and
   `MACOS_NOTARY_ISSUER_ID`) and the repository variables `CLOAKFRAME_UPDATE_PUBLIC_KEY`
-  and `SPARKLE_ED_PUBLIC_KEY` were deleted on 2026-10-30. M7 sets the Apple certificate and
-  a notary key again, in the `release` environment, where the release workflow needs them.
+  and `SPARKLE_ED_PUBLIC_KEY` were deleted on 2026-10-30. Keep Developer ID and
+  notarization credentials on the signing Mac.
 - Create each new key pair on a machine that is not a CI runner, keep an offline copy,
   and delete the exported private key from that machine. Losing a private key means
   installed clients reject every later update, so it has to outlive the machine that
@@ -123,7 +151,7 @@ workflow on any branch could read, and no 1.x release follows 1.12.1, so they ar
   the `CLOAKFRAME2_UPDATE_PUBLIC_KEY` variable, which every Windows and Linux release build
   needs ([M7_UPDATES](M7_UPDATES.md)).
   [sign_updates.py](../tools/package/sign_updates.py) signs the full packages a feed lists.
-- Store every signing secret in the `release` environment, never in the repository.
+- Store the CI signing key in the `release` environment, never as a repository secret.
   Environment protection, which limits deployments to `v*` tags, applies only to
   environment secrets; a repository secret can be read by a workflow pushed to any
   branch. Only the signing job declares `environment: release`; the build jobs, which run

@@ -1,4 +1,7 @@
-CloakFrame 2 is a **preview** for macOS, Windows and Linux. It processes photos and videos on your computer.
+> Archived notes for the 2.0 preview series, including development after preview.4.
+> For the stable release, see [CloakFrame 2.0.0](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0).
+
+The CloakFrame 2 previews for macOS, Windows and Linux process photos and videos on your computer.
 Check every saved copy before sharing. For video, watch the entire file and listen to the audio.
 
 [한국어 사용 안내](https://github.com/nyabi-gh/CloakFrame/blob/main/docs/USAGE.ko.md) ·

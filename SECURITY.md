@@ -2,11 +2,11 @@
 
 ## Supported versions
 
-Fixes go into CloakFrame 2, the Rust rewrite on `main`, and ship in its next preview or
-release. CloakFrame 1.12.1 is the last release of the C++ implementation and no longer
+Fixes go into CloakFrame 2 on `main` and ship in the next release. Install the
+[latest stable version](https://github.com/nyabi-gh/CloakFrame/releases/latest) to receive fixes.
+CloakFrame 1.12.1 is the last release of the C++ implementation and no longer
 receives fixes. Reports about 1.12.1 are still welcome when the same problem may exist in
-CloakFrame 2. There are no maintenance branches, so upgrading is the supported way to
-receive a fix.
+CloakFrame 2. There are no maintenance branches.
 
 ## Reporting a vulnerability
 

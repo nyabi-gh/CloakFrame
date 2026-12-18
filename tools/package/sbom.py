@@ -55,7 +55,7 @@ def crates(target):
 
 
 def native_components(platform):
-    # Sparkle is pinned for a future macOS package, but the preview zip omits it.
+    # macOS uses manual updates. Sparkle is pinned but absent from the app.
     runtime = "windows-ml" if platform == "windows-x64" else "onnxruntime"
     expected = {runtime, "ffmpeg", "libjpeg-turbo", "libwebp", "noto-sans-kr",
                 "noto-sans-kr-medium", "noto-sans-jp", "noto-sans-jp-medium"}

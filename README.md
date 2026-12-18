@@ -15,31 +15,31 @@
 </p>
 
 [한국어 사용 안내](docs/USAGE.ko.md) · [Documentation](docs/README.md) ·
-[Preview notes](docs/PREVIEW_NOTES.md) · [Changelog](CHANGELOG.md#unreleased)
+[2.0.0 release notes](docs/RELEASE_NOTES.md) · [Changelog](CHANGELOG.md#200)
 
 ![New Task workspace with a drop area, mask controls and a sample photo before and after masking](docs/images/workspace-en.png)
 
-This guide shows the development version on `main`. The example uses both detectors and
+This guide covers **CloakFrame 2.0.0**. The example uses both detectors and
 **Mosaic**. A new setup starts with **Faces** and **Fill** selected.
 
 ## Download
 
-Choose a **CloakFrame 2 preview** on the [releases page](https://github.com/nyabi-gh/CloakFrame/releases).
-The stable release badge may point to 1.x. Published previews may have an earlier layout.
+Get [CloakFrame 2.0.0](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0) for your computer.
+[Verify a download](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/SHA256SUMS.txt)
 
-| Platform | Requires |
-| --- | --- |
-| **Windows** | Windows 10 version 1903 or later, 64-bit (x64). Run the Setup installer. |
-| **macOS** | macOS 15 or later, Apple silicon. Extract the ZIP and move **CloakFrame Preview** to Applications. |
-| **Linux** | x86_64 with glibc 2.39 or later, such as Ubuntu 24.04, Debian 13, Fedora 43, or Arch. Download the AppImage. |
+| Download | Requirements | Install |
+| --- | --- | --- |
+| [Windows Setup](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/CloakFrame-2.0.0-Windows-x64-Setup.exe) | Windows 10 version 1903 or later, 64-bit (x64) | Run the installer. SmartScreen may warn because the installer has no Authenticode signature. |
+| [macOS DMG](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/CloakFrame-2.0.0-macOS-arm64.dmg) | macOS 15 or later, Apple silicon | Drag **CloakFrame 2** to Applications. |
+| [Linux AppImage](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/CloakFrame-2.0.0-Linux-x86_64.AppImage) | x86_64 with glibc 2.39 or later, including Ubuntu 24.04, Debian 13 and Fedora 43 | Make the AppImage executable and run it. |
 
 On Linux, make the AppImage executable first:
 `chmod +x CloakFrame-*-Linux-x86_64.AppImage`. On systems without FUSE, run it with
 `APPIMAGE_EXTRACT_AND_RUN=1`.
 
 Windows and Linux check for signed updates and install them only after you agree.
-The macOS preview is ad-hoc signed, has no notarization and requires a manual download for
-each update. See [preview installation notes](docs/PREVIEW_NOTES.md).
+This includes updating from a 2.0 preview. The macOS app and DMG are Developer ID signed and
+notarized. Quit the preview before installing the DMG. Download future Mac updates manually.
 
 > [!NOTE]
 > **Coming from CloakFrame 1.x:** CloakFrame 1.x does not update to 2 — install CloakFrame 2 as

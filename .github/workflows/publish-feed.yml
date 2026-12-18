@@ -15,7 +15,9 @@ permissions:
 jobs:
   publish:
     name: Publish the update feed
-    if: startsWith(github.event.release.tag_name, 'v')
+    # Preview and stable installations share the same feed. A future preview must
+    # not replace a stable update on users' machines.
+    if: startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -27,14 +29,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           run=$(gh run list -R "$GITHUB_REPOSITORY" -w release.yml -e push -b "$TAG" -s success \
-            -L 1 --json databaseId --jq '.[0].databaseId')
+            --commit "$GITHUB_SHA" -L 1 --json databaseId --jq '.[0].databaseId')
           if [ -z "$run" ]; then
             echo "::error::No successful release workflow run for $TAG"
             exit 1
           fi
           gh run download "$run" -R "$GITHUB_REPOSITORY" -n windows-feed-signed -D "$RUNNER_TEMP/feed"
           gh run download "$run" -R "$GITHUB_REPOSITORY" -n linux-feed-signed -D "$RUNNER_TEMP/feed"
+          for channel in win linux; do
+            feed="$RUNNER_TEMP/feed/releases.$channel.json"
+            file="CloakFrameApp-${TAG#v}"
+            if [[ "$channel" == linux ]]; then file="$file-linux"; fi
+            file="$file-full.nupkg"
+            test -s "$RUNNER_TEMP/feed/$file.sig"
+            digest=$(sha256sum "$RUNNER_TEMP/feed/$file" | cut -d ' ' -f1)
+            jq -e --arg version "${TAG#v}" --arg file "$file" --arg digest "$digest" \
+              '[.Assets[] | select(.Type == "Full")] as $full |
+               ($full | length) == 1 and $full[0].Version == $version and
+               $full[0].FileName == $file and ($full[0].SHA256 | ascii_downcase) == $digest' "$feed"
+          done
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*-source.tar' -D "$RUNNER_TEMP/source"
 
       # The feeds go last, so that they never list a package that is not there yet.

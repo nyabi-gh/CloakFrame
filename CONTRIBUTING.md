@@ -254,7 +254,7 @@ measurements; see their records in `docs/M0_*.md`.
 3. When a change makes the app behave differently from 1.12.1, add a line to
    `docs/CHANGES_FROM_1.12.md` (1.12.1 behavior, new behavior, reason).
 4. Keep the [English guide](README.md), [Korean guide](docs/USAGE.ko.md),
-   [changelog](CHANGELOG.md#unreleased) and [preview notes](docs/PREVIEW_NOTES.md) in sync
+   [changelog](CHANGELOG.md) and [release notes](docs/RELEASE_NOTES.md) in sync
    with changes to the workflow. Add new guides to the [documentation index](docs/README.md).
    Update all three translations when adding or renaming a control.
 

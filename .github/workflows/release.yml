@@ -1,10 +1,7 @@
 name: Release
 
-# Builds the macOS preview zip, the Windows installer and the Linux AppImage. On a v* tag it also
-# signs the update packages in the `release` environment and drafts the pre-release with the
-# corresponding source of the FFmpeg the packages bundle (plan 10.1); publishing the draft puts the
-# update feed on the `updates` release (publish-feed.yml, docs/RELEASING.md). Elsewhere it only
-# builds and checks the packages.
+# The tag selects stable or preview. Stable macOS ZIPs stay in Actions for Developer ID
+# signing and notarization on the release Mac. Upload the resulting DMG before publishing.
 on:
   push:
     tags: ["v*"]
@@ -51,7 +48,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   macos:
-    name: macOS arm64 preview
+    name: macOS arm64 bundle
     needs: version
     runs-on: macos-15
     timeout-minutes: 30
@@ -77,7 +74,7 @@ jobs:
       - name: Package
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: tools/package/macos_preview.sh "$VERSION" target/release/cloakframe "$ORT" "$FFMPEG" "$RUNNER_TEMP/dist"
+        run: tools/package/macos_bundle.sh "$VERSION" target/release/cloakframe "$ORT" "$FFMPEG" "$RUNNER_TEMP/dist"
 
       - name: Inventory the macOS build
         run: python3 -I tools/package/sbom.py macos-arm64 "$RUNNER_TEMP/dist"
@@ -264,7 +261,7 @@ jobs:
           if-no-files-found: error
 
   draft:
-    name: Draft the pre-release
+    name: Draft the release
     needs: [version, macos, windows, linux, sign-updates]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
@@ -277,7 +274,7 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: macos
-          path: ${{ runner.temp }}/dist
+          path: ${{ runner.temp }}/macos
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
@@ -300,7 +297,12 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          test -s "$RUNNER_TEMP/dist/CloakFrame-Preview-$VERSION-macOS-arm64.zip"
+          cp "$RUNNER_TEMP/macos/CloakFrame-$VERSION-macos-arm64.cdx.json" "$RUNNER_TEMP/dist/"
+          if [[ "$VERSION" == *-* ]]; then
+            cp "$RUNNER_TEMP/macos/CloakFrame-Preview-$VERSION-macOS-arm64.zip" "$RUNNER_TEMP/dist/"
+          else
+            test -s "$RUNNER_TEMP/macos/CloakFrame-$VERSION-macOS-arm64.zip"
+          fi
           test -s "$RUNNER_TEMP/dist/CloakFrame-$VERSION-Windows-x64-Setup.exe"
           test -s "$RUNNER_TEMP/dist/CloakFrame-$VERSION-Linux-x86_64.AppImage"
           for platform in macos-arm64 windows-x64 linux-x86_64; do
@@ -313,5 +315,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* --draft --prerelease --verify-tag \
-            --title "CloakFrame $VERSION" --notes-file docs/PREVIEW_NOTES.md
+          options=(--notes-file docs/RELEASE_NOTES.md)
+          if [[ "$VERSION" == *-* ]]; then
+            options=(--prerelease --notes-file docs/PREVIEW_NOTES.md)
+          fi
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/* --draft --verify-tag \
+            --title "CloakFrame $VERSION" "${options[@]}"

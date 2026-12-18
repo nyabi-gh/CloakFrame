@@ -2,7 +2,9 @@
 
 What changed in each CloakFrame release, written for the people using it. A version's section becomes the notes of its GitHub release. Releases before 1.12.0 list their changes on their release pages.
 
-## Unreleased
+## 2.0.0
+
+[Release notes and downloads](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0) · 2026-12-18
 
 CloakFrame 2 is a full rewrite in Rust. See [docs/CHANGES_FROM_1.12.md](docs/CHANGES_FROM_1.12.md)
 for the complete technical list of behavioral changes from 1.12.1.
@@ -80,8 +82,12 @@ for the complete technical list of behavioral changes from 1.12.1.
 - Release builds disable OS crash dumps, verify every pinned model by SHA-256 on load, restrict
   model downloads to GitHub allowlisted HTTPS hosts, and check cancellation after `sync_all` before
   publishing.
-- Signed updates (Ed25519) read from this repository's `updates` feed and store Linux update caches
-  under `$XDG_CACHE_HOME/cloakframe/updates` rather than `/var/tmp`.
+- Windows and Linux verify signed updates (Ed25519) from the stable feed. The Linux cache is
+  under `$XDG_CACHE_HOME/cloakframe/updates`. The Windows Setup installer has no Authenticode signature.
+- macOS ships as **CloakFrame 2** in a Developer ID signed and notarized DMG for Apple silicon.
+  Mac updates are manual. The app can coexist with 1.x and the preview.
+- Each distribution includes a platform-specific CycloneDX inventory on the release page
+  alongside the native dependency manifest, FFmpeg source and SHA-256 checksums.
 
 ## 1.12.1
 

@@ -1,18 +1,18 @@
 # CloakFrame 문서
 
 [한국어 사용 안내](USAGE.ko.md) · [English guide](../README.md#how-it-works) ·
-[다운로드](https://github.com/nyabi-gh/CloakFrame/releases) · [변경 기록](../CHANGELOG.md#unreleased)
+[정식판 다운로드](https://github.com/nyabi-gh/CloakFrame/releases/latest) · [변경 기록](../CHANGELOG.md#200)
 
 ## 사용과 설치
 
 | 하려는 일 | 읽을 문서 |
 | --- | --- |
 | 처음 실행하고 저장하기 | [설치부터 저장까지](USAGE.ko.md) · [지원 파일 형식](../README.md#supported-files) |
-| 배포된 프리뷰 설치하기 | [프리뷰 설치 및 변경 안내](PREVIEW_NOTES.md) · [1.12.1과 달라진 동작](CHANGES_FROM_1.12.md) |
+| 설치와 업데이트 | [2.0.0 정식판 안내](RELEASE_NOTES.md) · [1.12.1과 달라진 동작](CHANGES_FROM_1.12.md) · [프리뷰 기록](PREVIEW_NOTES.md) |
 | 개인정보 확인하기 | [처리 위치와 네트워크 사용](../README.md#privacy) · [보안 문제 비공개 신고](../SECURITY.md) |
 | 화면 동작 이해하기 | [작업 공간과 검토 흐름](UI_UX_REDESIGN.ko.md) · [프로젝트 종합 검토](PROJECT_REVIEW.ko.md) |
 
-사용 안내와 화면은 `main` 개발판 기준입니다. 특정 버전에서 지원하는 기능과 설치 방법은
+사용 안내와 화면은 2.0.0 정식판 기준입니다. 다른 버전에서 지원하는 기능과 설치 방법은
 [해당 버전의 배포 글](https://github.com/nyabi-gh/CloakFrame/releases)에서 확인하세요.
 
 ## 개발과 배포

@@ -3,7 +3,7 @@
 > 2026-12-16 갱신. `62f6116` 이후 작업 화면과 검토 흐름은 [최신 UI 분석](UI_UX_REDESIGN.ko.md)과
 > [사용 안내](USAGE.ko.md)에 정리했습니다. 4~8장의 코드 링크는 최초 점검 당시의 줄을 가리킵니다.
 > 현재 코드는 [작업 화면](../crates/cloakframe-app/src/app)과 [검토 편집기](../crates/cloakframe-app/src/editor)로 나뉩니다.
-> 출시 전 확인할 항목은 [로드맵](ROADMAP.md)을 기준으로 합니다.
+> 2.0.0의 설치 방법은 [정식판 안내](RELEASE_NOTES.md), 남은 확인 항목은 [로드맵](ROADMAP.md)을 기준으로 합니다.
 
 - **작성일**: 2026-12-11
 - **최초 분석 기준**: `main` 브랜치 `b9c8ca8` (워크스페이스 버전 `2.0.0-preview.4`)
@@ -46,14 +46,14 @@
 
 ---
 
-## 3. 남은 작업 (2.0.0 Stable 출시 기준)
+## 3. 배포와 후속 검증
 
 ### M7 마무리 (배포·업데이트)
-1. **macOS 정식 패키징 및 자동 업데이트**: [`tools/package/macos_preview.sh`](../tools/package/macos_preview.sh)는 현재 ad-hoc 서명 zip만 생성합니다. Developer ID 서명·공증(Notarization)된 DMG 및 **Sparkle 2.9.4 통합**(새 EdDSA 키, `SURequireSignedFeed`, `SUVerifyUpdateBeforeExtraction`)이 남아 있습니다. [`packaging/macos/entitlements.plist`](../packaging/macos/entitlements.plist)도 아직 스크립트에 연결되어 있지 않습니다.
+1. **macOS 배포**. [빌드](../tools/package/macos_bundle.sh)와 [Developer ID 서명·공증](../tools/package/macos_release.sh)을 분리합니다. 2.0.0은 DMG로 수동 설치하며 Sparkle 자동 업데이트는 후속 과제입니다.
 2. **실기기 및 최소 OS 검증**:
    - 깨끗한 **Windows 10 1903 VM**에서의 설치·오프라인 실행·업데이트·제거 확인.
    - **실제 Linux 데스크톱(Wayland/X11)** 및 구형 NVIDIA GPU에서의 AppImage 실행·업데이트·CUDA GPU 팩 검증.
-3. **릴리스 산출물 검증**. [릴리스 워크플로](../.github/workflows/release.yml)는 `62f6116` 기준으로 플랫폼별 CycloneDX 1.5 목록 세 개와 태그의 `manifests/native.toml`을 초안에 첨부합니다. 다음 태그의 [배포 절차](RELEASING.md)에서 파일과 버전을 확인해야 합니다. 정식 릴리스 경로는 별도 과제입니다.
+3. **배포 검증**. [배포 절차](RELEASING.md)에 따라 플랫폼별 CycloneDX 1.5 목록, 태그의 `manifests/native.toml`, FFmpeg 대응 소스, 배포 파일 해시와 업데이트 서명을 확인합니다.
 4. **모델 미러 구축**: 현재 모든 모델이 GitHub 단일 URL에 의존([`crates/cloakframe-engine/src/model_files/mod.rs:50-92`](../crates/cloakframe-engine/src/model_files/mod.rs))하여 GitHub 504 장애 시 앱에서 모델을 받을 수 없습니다.
 5. **법률 검토**: Linux CUDA GPU 팩의 NVIDIA 약관 동의 흐름 및 AppImage 런타임 정적 링크 `libfuse`(LGPL) 고지 적정성 확인.
 
@@ -265,14 +265,14 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
 - [x] **2.0 릴리스 문서 개정**: `README.md`, `CHANGELOG.md`(`## Unreleased`), `docs/PREVIEW_NOTES.md`, `docs/ROADMAP.md`를 CloakFrame 2 기준으로 현행화했다.
 
 ### 2단계: M7 완료 (배포 체계 완성)
-1. macOS Developer ID 서명·공증 DMG + Sparkle 2.9.4 통합.
+1. macOS 수동 설치 이후의 Sparkle 업데이트 통합과 검증.
 2. Windows 10 1903 VM 및 실제 Linux 데스크톱(Wayland) 검증.
-3. 다음 배포본의 SBOM과 `manifests/native.toml` 검증, 정식 릴리스 경로 정비, 모델 미러 구축.
+3. 배포본의 SBOM과 `manifests/native.toml` 검증, 모델 미러 구축.
 
-### 3단계: M8 품질·기능·문서 완성 (2.0.0 Stable)
+### 3단계: M8 품질·기능·문서 검증
 1. **다음 1순위 — 1.12.1 대비 감지 품질·속도 비교** 및 장시간 실행·Windows DirectML(NVIDIA/Intel/AMD) 실기기 검증.
 2. **실제 OS 접근성·다국어 검수**: Windows Narrator/VoiceOver, CJK IME, HiDPI, 원격 데스크톱, `ja.ftl` 원어민 검수.
 
 ### 다음 세션 시작 가이드
 - **먼저 확인할 것**: `gh run list --limit 5`로 최신 `CI` 및 `Benchmark` 워크플로 통과 여부 확인.
-- **권장 시작 작업**: M7 외부 배포 과제(macOS Developer ID 서명·Sparkle, 배포 파일 검증·정식 릴리스 경로, 모델 미러) 또는 실기기 검증(1.12.1 비교, Windows 10 1903 VM, Linux 데스크톱).
+- **권장 시작 작업**: M7 외부 배포 과제(macOS 자동 업데이트, 배포 파일 검증, 모델 미러) 또는 실기기 검증(1.12.1 비교, Windows 10 1903 VM, Linux 데스크톱).

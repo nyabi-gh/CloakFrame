@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Plan M6 stage 5: the macOS arm64 preview, an ad-hoc signed app in a zip. It is not notarized;
-# the DMG, signing and notarization are M7's. The app finds ONNX Runtime, ffmpeg and ffprobe next
-# to its executable (crates/cloakframe-app/src/tools.rs). Its name and identifier differ from
-# 1.12.1's so that both can sit in Applications while the preview is tried.
+# Build without access to the Developer ID. Only previews distribute this ad-hoc ZIP.
+# A stable build goes to macos_release.sh for signing, notarization and a DMG.
+# Separate names and identifiers let 1.x, previews and 2.x coexist in Applications.
 #
 # ffmpeg and ffprobe are the build tools/ffmpeg makes, as manifests/native.toml pins it. It is
 # GPL-2.0-or-later, so its licenses and build information go in Resources/FFmpeg, and the release
@@ -12,8 +11,7 @@
 # (tools/about), which has to be installed. ONNX Runtime's license and its own third-party
 # notices come from its release archive, beside the lib folder that holds the library.
 #
-# Usage: macos_preview.sh <version> <cloakframe> <libonnxruntime.dylib> <ffmpeg> <out>
-# Writes <out>/CloakFrame-Preview-<version>-macOS-arm64.zip and prints its path.
+# Usage: macos_bundle.sh <version> <cloakframe> <libonnxruntime.dylib> <ffmpeg> <out>
 set -euo pipefail
 
 version=$1
@@ -26,10 +24,23 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 # CFBundleShortVersionString and CFBundleVersion take numbers only: 2.0.0-preview.1 is 2.0.0
 # there.
 short=${version%%-*}
+if [[ ! "$short" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Unsupported bundle version: $version" >&2
+    exit 1
+fi
+if [[ "$version" = "$short" ]]; then
+    name="CloakFrame 2"
+    identifier=com.cloakframe.app.v2
+    prefix=CloakFrame
+else
+    name="CloakFrame Preview"
+    identifier=com.cloakframe.app.preview
+    prefix=CloakFrame-Preview
+fi
 ort_root=$(cd "$(dirname "$ort")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-app="$work/CloakFrame Preview.app"
+app="$work/$name.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/FFmpeg"
 
 cp "$exe" "$app/Contents/MacOS/cloakframe"
@@ -52,13 +63,13 @@ cat >"$app/Contents/Info.plist" <<EOF
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>CloakFrame Preview</string>
+    <string>$name</string>
     <key>CFBundleExecutable</key>
     <string>cloakframe</string>
     <key>CFBundleIconFile</key>
     <string>CloakFrame</string>
     <key>CFBundleIdentifier</key>
-    <string>com.cloakframe.app.preview</string>
+    <string>$identifier</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleLocalizations</key>
@@ -68,7 +79,7 @@ cat >"$app/Contents/Info.plist" <<EOF
         <string>ja</string>
     </array>
     <key>CFBundleName</key>
-    <string>CloakFrame Preview</string>
+    <string>$name</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -96,7 +107,7 @@ codesign --verify --strict --deep "$app"
 "$app/Contents/MacOS/ffprobe" -hide_banner -version >/dev/null
 
 mkdir -p "$out"
-zip="$(cd "$out" && pwd)/CloakFrame-Preview-$version-macOS-arm64.zip"
+zip="$(cd "$out" && pwd)/$prefix-$version-macOS-arm64.zip"
 rm -f "$zip"
 ditto -c -k --keepParent "$app" "$zip"
 echo "$zip"

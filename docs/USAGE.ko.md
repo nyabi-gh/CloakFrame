@@ -4,19 +4,21 @@
 가장 먼저 **저장하기 전에 검토**를 켠 채 사진 한 장을 처리해 보세요.
 저장한 사본을 원본과 비교하면 누락된 영역과 가림 강도를 확인할 수 있습니다.
 
-이 안내와 화면은 `main` 개발판 기준입니다. [배포된 프리뷰](https://github.com/nyabi-gh/CloakFrame/releases)는
-화면 배치와 기능이 다를 수 있습니다. [영문 안내](../README.md) · [문서 목록](README.md)
+이 안내와 화면은 [CloakFrame 2.0.0 정식판](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0) 기준입니다.
+[영문 안내](../README.md) · [문서 목록](README.md) · [다운로드 검증용 SHA-256](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/SHA256SUMS.txt)
 
 ## 설치와 첫 실행
 
 | 운영체제 | 설치 방법 |
 | --- | --- |
-| Windows 10 1903 이상, x64 | Setup 설치 파일을 실행합니다. 현재 사용자 계정에 **CloakFrame 2**가 설치됩니다. |
-| macOS 15 이상, Apple Silicon | ZIP을 풀어 **CloakFrame Preview**를 응용 프로그램 폴더로 옮깁니다. 이 프리뷰는 공증을 받지 않았으며 새 버전도 직접 내려받습니다. |
-| Linux x86_64, glibc 2.39 이상 | AppImage에 실행 권한을 부여합니다. FUSE가 없으면 `APPIMAGE_EXTRACT_AND_RUN=1`을 지정해 실행합니다. |
+| Windows 10 1903 이상, x64 | [설치 파일](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/CloakFrame-2.0.0-Windows-x64-Setup.exe)을 실행합니다. 현재 계정에 **CloakFrame 2**가 설치됩니다. 설치 파일에 Authenticode 서명이 없어 SmartScreen 경고가 나타날 수 있습니다. |
+| macOS 15 이상, Apple Silicon | [DMG](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/CloakFrame-2.0.0-macOS-arm64.dmg)를 열고 **CloakFrame 2**를 응용 프로그램 폴더로 옮깁니다. 앱과 DMG 모두 Developer ID 서명과 Apple 공증을 거칩니다. |
+| Linux x86_64, glibc 2.39 이상 | [AppImage](https://github.com/nyabi-gh/CloakFrame/releases/download/v2.0.0/CloakFrame-2.0.0-Linux-x86_64.AppImage)에 실행 권한을 부여합니다. FUSE가 없으면 `APPIMAGE_EXTRACT_AND_RUN=1`을 지정해 실행합니다. |
 
 1.x를 쓰고 있다면 2를 따로 설치하세요. 두 버전은 설정을 따로 저장하고, 이미 받은 감지 모델은 재사용할 수 있습니다.
-자세한 내용은 [프리뷰 안내](PREVIEW_NOTES.md)와 [1.12.1과 달라진 점](CHANGES_FROM_1.12.md)에 있습니다.
+Windows와 Linux의 2.0 프리뷰에서는 앱에서 서명을 확인한 뒤 정식판으로 업데이트할 수 있습니다.
+Mac에서는 **CloakFrame Preview**를 종료한 후 DMG로 새 앱을 설치합니다. 이후 버전도 수동으로 설치합니다.
+[정식판 안내](RELEASE_NOTES.md) · [1.12.1과 달라진 점](CHANGES_FROM_1.12.md)
 
 ## 1. 파일과 가림 방식 선택
 
