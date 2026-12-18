@@ -1,6 +1,6 @@
 # 버전·네이티브 manifest
 
-Rust 재작성이 쓰는 외부 구성 요소의 정확한 버전과 출처다. [계획](../docs/RUST_PORT_PLAN.md) 3장·10장의 "임의 최신 판을 받지 않는다"를 지키는 기준이다.
+Rust 구현과 패키지 도구가 참조하는 버전과 출처를 관리한다. [계획](../docs/RUST_PORT_PLAN.md) 3장·10장의 "임의 최신 판을 받지 않는다"를 지키는 기준이다.
 
 | 파일 | 내용 | 읽는 쪽 |
 | --- | --- | --- |
@@ -14,3 +14,10 @@ Rust 재작성이 쓰는 외부 구성 요소의 정확한 버전과 출처다. 
 - `use = "source"` 항목(FFmpeg, x264, x265, NVENC 헤더, libvpl)은 [`tools/ffmpeg`](../tools/ffmpeg)가 FFmpeg를 빌드하는 소스다. 받은 파일을 그대로 대응 소스 묶음에 넣는다([기록](../docs/M7_FFMPEG.md)).
 - [`tools/fetch_native.py`](../tools/fetch_native.py) `<id> <platform> <dest>`가 항목을 해시로 받아 풀고 `library` 경로를 출력한다. CI의 engine 시험(`ci.yml`)과 ORT workflow가 쓴다.
 - 2026-10-17에 `native.toml`의 모든 URL을, 2026-10-18에 추가한 두 crate 파일을 내려받아 SHA-256이 적힌 값과 같음을 확인했다.
+
+## 플랫폼별 빌드 구성 목록
+
+[생성 도구](../tools/package/sbom.py)는 `Cargo.lock`과 플랫폼별 의존성 트리, `native.toml`의 빌드·번들 항목으로 CycloneDX 파일을 만든다. 네이티브 항목의 해시는 내려받은 원본 아카이브를 가리킨다. 감지 모델, 선택 설치하는 GPU 팩, 패키지 도구는 별도로 추적한다.
+
+- macOS는 수동 업데이트만 지원한다. `native.toml`에 기록된 Sparkle은 앱과 구성 목록에 들어가지 않는다.
+- 엔진과 퍼징 도구는 `zip 9.10.0`을 쓴다. Windows·Linux 앱에는 Velopack 1.2.161이 사용하는 `zip 8.6.0`도 포함된다. [의존성 점검 기록](../docs/M7_WINDOWS.md)을 참고한다.

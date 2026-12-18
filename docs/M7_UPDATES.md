@@ -1,10 +1,16 @@
 # M7: Windows·Linux 업데이트
 
-작성 2026-10-30, 브랜치 `m7-updates`(main `d12d2f6` 위). [ROADMAP](ROADMAP.md) M7 "Updates"의 Velopack 부분과 결함 P-7([계획](RUST_PORT_PLAN.md) 3.2)이다. macOS Sparkle, 실제 키 생성, 릴리스 workflow는 남았다.
+작성 2026-10-30, 브랜치 `m7-updates`(main `d12d2f6` 위). [ROADMAP](ROADMAP.md) M7 "Updates"의 Velopack 부분과 결함 P-7([계획](RUST_PORT_PLAN.md) 3.2)이다. 아래 시험은 당시의 설치본과 테스트 키로 진행했다.
+
+## 현재 상태(2026-12-18)
+
+- Windows·Linux의 `설정 → 일반 → 시작 시 업데이트 확인`은 시작할 때의 검사 여부를 저장한다. 해당 기능이 없는 macOS에서는 같은 항목을 표시하지 않는다. [메뉴](../crates/cloakframe-app/src/menu.rs)와 [설정](../crates/cloakframe-app/src/app/settings_dialog.rs)이 같은 플랫폼에서 업데이트를 제공한다.
+- 공개된 [Windows 목록](https://github.com/nyabi-gh/CloakFrame/releases/download/updates/releases.win.json)과 [Linux 목록](https://github.com/nyabi-gh/CloakFrame/releases/download/updates/releases.linux.json)은 모두 `2.0.0-preview.4`다. 두 패키지의 해시와 서명을 [검증 코드](../crates/cloakframe-engine/src/update.rs)로 확인했다.
+- [게시 절차](RELEASING.md#verify-and-publish)에서는 정식 릴리스를 게시한 뒤에만 이 목록을 갱신한다. 브랜치를 머지하거나 패키지 시험만 실행하면 기존 사용자의 업데이트 대상은 유지된다.
 
 ## 동작
 
-- **확인:** 앱이 시작할 때(설정 `check_updates`, 기본 켬) 또는 도움말 메뉴의 "업데이트 확인…"으로 feed를 읽는다. 시작할 때의 확인은 새 버전이 있거나 업데이트를 거부했을 때만 알린다. 끄는 메뉴 항목 "시작 시 업데이트 확인"은 진행 중인 시작 시 확인의 답도 버린다(계획 10장). macOS에는 메뉴 항목이 없다(Sparkle은 남은 일).
+- **확인:** 앱이 시작할 때(설정 `check_updates`, 기본 켬) 또는 도움말 메뉴의 "업데이트 확인…"으로 feed를 읽는다. 시작할 때의 확인은 새 버전이 있거나 업데이트를 거부했을 때만 알린다. "시작 시 업데이트 확인"을 끄면 진행 중인 시작 시 확인의 답도 버린다(계획 10장). macOS에는 메뉴 항목이 없다(Sparkle은 남은 일).
 - **알림:** 파일 목록 위의 비모달 줄(계획 10장 "시작 시 모달 금지")에 "업데이트"·"나중에"를 둔다. 받는 동안 진행 막대, 받은 뒤 "지금 다시 시작"·"나중에". 작업(실행, 검토의 렌더)이 진행 중이면 다시 시작 버튼을 막는다. 문구는 1.12.1의 번역을 가져왔고 새 문구의 일본어는 `## needs review`에 둔다.
 - **feed:** `https://github.com/nyabi-gh/CloakFrame/releases/download/updates/`의 `releases.<channel>.json`, 패키지, `<패키지>.sig`. 앱의 HTTPS 클라이언트(engine `model_files::download::Https`, OS 인증서 저장소, GitHub 호스트 allowlist)로 읽는다. Velopack의 `HttpSource`는 feed 요청마다 설치된 버전과 무작위 사용자 ID를 붙이므로 쓰지 않는다. feed 4 MiB, 서명 1 KiB를 넘으면 읽지 않고, 파일 이름은 영숫자와 `.-_`만 받는다(feed가 packages 폴더 밖을 가리키지 못함).
 - **서명:** 1.12.1과 같은 v2 텍스트(`CloakFrame update v2`, channel, version, file, sha256)에 대한 Ed25519 서명을 build가 고정한 공개 키로 확인한다(`cloakframe-engine/src/update.rs`). 1.12.1 시험 기록(`tests/fixtures/legacy/update_signature_tests`)의 호출 30개를 그대로 재생해 같은 답을 내고, 1.12.1이 통과시키던 키 없는 빌드(`unpinned`)는 거부한다.

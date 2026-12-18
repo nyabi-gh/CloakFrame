@@ -19,14 +19,24 @@ A manual run on `main` exercises packaging without access to the signing key.
   Actions produces an ad-hoc signed ZIP. For a stable version this ZIP stays in Actions.
   The public download is a Developer ID signed and notarized DMG. Mac updates are manual.
 
+### Check a build without publishing
+
+Merge the reviewed changes, check the resulting commit on `main` and run **Release**
+manually on that branch. Compare the run's commit with `git rev-parse origin/main`.
+Inspect the packages, window captures and inventories in the run's artifacts.
+The tag-only signing and draft jobs stay skipped. The public downloads and `updates`
+feeds stay at their last published versions.
+
 ### Prepare and tag
 
 1. Set the workspace version in `Cargo.toml`. Check both the workspace and fuzz lockfiles.
    Review the [changelog](../CHANGELOG.md), [English](../README.md) and
    [Korean](USAGE.ko.md) guides, [screenshots](../CONTRIBUTING.md#desktop-ui-and-screenshots)
-   and [release notes](RELEASE_NOTES.md). Use absolute GitHub URLs in the notes. Match the
-   upgrade instructions, system requirements, file names and FFmpeg source to this build.
-2. Push the reviewed commit to `main`. Check CI and the packaging run. Confirm the commit,
+   and [release notes](RELEASE_NOTES.md). The draft job uses that file verbatim. Update
+   the planned-package wording and the changelog's release status. Pin guide links to
+   the release tag, and link each package, checksum list and FFmpeg source archive with
+   absolute GitHub URLs. Match the file names and requirements to the build.
+2. Merge the reviewed changes into `main`. Check CI and the packaging run. Confirm the commit,
    the version and that the tag is unused. Create a single tag on that exact commit.
    For example, for 2.0.0, after fetching and verifying `origin/main`:
 
@@ -87,7 +97,10 @@ link, launch the app, and keep the signed file unchanged for upload.
    the successful release run for the same tag and commit, checks each full package, then
    uploads the source, packages and signatures to `updates` before replacing
    `releases.win.json` and `releases.linux.json`. Check the run, public feeds, signatures,
-   downloads, checksums and GitHub's latest release. If an upload fails, inspect the error
+   downloads, checksums and GitHub's latest release. Refresh the download links in
+   both guides and the [documentation index](README.md), then record the published
+   version and verification results in [M7_RELEASE](M7_RELEASE.md).
+   If an upload fails, inspect the error
    and re-run the failed job. See [M7_UPDATES](M7_UPDATES.md) for the client checks.
 
 ### Previews
@@ -95,8 +108,8 @@ link, launch the app, and keep the signed file unchanged for upload.
 Use a version such as `2.1.0-preview.1` and replace the [preview notes](PREVIEW_NOTES.md)
 for that version. The draft is a pre-release and includes the ad-hoc signed **CloakFrame
 Preview** ZIP. Keep it marked as a pre-release. Publishing it leaves the stable feed and
-latest release unchanged. Earlier 2.0 previews shared the feed and can update to 2.0.0
-on Windows and Linux.
+latest release unchanged. Earlier 2.0 previews share the feed and can update to 2.0.0
+on Windows and Linux once it is published.
 
 ## FFmpeg builds
 

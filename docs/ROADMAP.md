@@ -12,6 +12,11 @@ close it. Check the caller and the full scope before recording a change of state
 
 ## Packages and updates (M7)
 
+- **2.0.0 publication.** The [published preview](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0-preview.4)
+  predates the redesigned workspace. The manual [packaging run](M7_RELEASE.md) checks
+  the development build. The [tagged release](RELEASING.md#prepare-and-tag), signed
+  packages, Apple notarization, publication and public update checks are still ahead.
+
 - **Clean installs and upgrades.** Repeat offline launch, update and removal on the
   minimum supported systems, including a Windows 10 1903 VM, a physical Wayland desktop
   and macOS 15. The [release process](RELEASING.md#release-process) covers Windows
@@ -20,9 +25,9 @@ close it. Check the caller and the full scope before recording a change of state
 - **Updates.** Check the signed Windows and Linux feeds from an installed preview to the
   stable build on physical machines. Previous [Windows](M7_RELEASE.md) and
   [Linux](M7_LINUX.md) trials used earlier builds. The [client](M7_UPDATES.md) checks the
-  pinned key and package hash. Stable and preview builds share the feed, which now
-  publishes only stable versions. On macOS plan and test signed Sparkle updates.
-  For 2.0.0, install the DMG manually.
+  pinned key and package hash. The shared feed currently offers preview.4. The new
+  workflow only replaces it on stable publication. macOS 2.0.0 is planned as a manual
+  DMG install. Plan and test signed Sparkle updates separately.
 - **Velopack dependencies.** Upgrade the SDK and vpk together when a stable version
   drops `zip 8` and `derivative`. Recheck both installer and update paths, then retire
   their [advisory exceptions](M7_WINDOWS.md). The engine and fuzz targets use `zip 9`.

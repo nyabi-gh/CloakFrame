@@ -7,7 +7,7 @@
 ## 0. 요약
 
 - **레거시 정책:** 1.12.1이 C++ 구현의 마지막 릴리스다. 기존 코드는 수정·릴리스하지 않고, 새 구현이 대체할 동작의 근거로만 쓴다. 기존 코드 참조는 `v1.12.1` 태그 기준이다.
-- **스택:** Rust stable, UI는 egui/eframe, 추론은 ort + ONNX Runtime, 이미지는 `image` + `moxcms` + 자체 EXIF writer, 영상은 번들 FFmpeg/ffprobe 외부 프로세스, 업데이트는 Velopack(Windows·Linux)과 Sparkle(macOS).
+- **스택:** Rust stable, UI는 egui/eframe, 추론은 ort + ONNX Runtime, 이미지는 `image` + `moxcms` + 자체 EXIF writer, 영상은 번들 FFmpeg/ffprobe 외부 프로세스, Windows·Linux 업데이트는 Velopack을 사용한다. macOS는 수동 설치하며 Sparkle은 후속 과제다.
 - **순서:** headless engine과 CLI를 먼저 완성하고(M1–M5), 새 UX의 desktop 앱을 붙이고(M6), 배포(M7), 검증·전환(M8)을 거쳐 stable 직후 HEIC·HDR 입력(M9)을 추가한다.
 - **라이선스:** Apache-2.0(2026-10-16 결정, 10.1).
 - **원칙:** 제품 계약(원본 불변, 덮어쓰기 금지, 미해결 결과 비공개, 메타데이터 최소화)은 지킨다. 방어 장치는 위협 모델에 맞춰 줄이고, 1인 유지보수 규모를 넘는 장치는 측정된 필요가 생겼을 때 추가한다.
@@ -79,7 +79,7 @@
 | P-4 | 출력 영상을 게시 전에 검사하지 않음 | mux 후 stream·duration·frame 수·metadata 확인과 전체 decode | M4 |
 | P-5 | 홀수 크기 crop, 오디오 trim 근사 | 홀수 크기는 pad, 오디오는 영상 구간에 맞춰 정확히 trim | M4 |
 | P-6 | 평활화가 보간 box를 줄일 수 있음, 연속 장면 전환 누락 | 관측·보간 box 모두 보호 영역을 줄이지 않음, 확인 대기 중 새 spike 평가 | M5 |
-| P-7 | 공개 키 없는 빌드가 업데이트를 무검증 수락 | 키 없는 빌드는 업데이트를 거부하고 공식 빌드는 키 없이 성공하지 않음. Sparkle 서명 feed 필수 | M7 |
+| P-7 | 공개 키 없는 빌드가 업데이트를 무검증 수락 | Windows·Linux에서 키 없는 빌드는 업데이트를 거부하고 키 없는 릴리스 빌드는 실패한다. 향후 macOS 자동 업데이트에도 서명된 목록이 필요하다 | M7 |
 
 ## 3. 기술 스택
 
@@ -95,7 +95,7 @@
 | 다국어 | `fluent-bundle` | 기존 `.ts` 번역을 스크립트로 `.ftl`로 이전 |
 | 네트워크·무결성 | `ureq`(동기) + rustls(ring) + `rustls-platform-verifier`(OS 인증서 저장소), `sha2`, `ed25519-dalek` | 모델·업데이트 URL allowlist. reqwest 대신 ureq(2026-10-19 결정: 의존성 114개 → 33개, Tokio 없음, [기록](M3_MODELS.md#http-crate)) |
 | 파일시스템 | `rustix`(Unix), `windows-sys` | no-replace rename과 identity 조회에만 사용 |
-| 업데이트·패키징 | Velopack Rust SDK(Windows·Linux), Sparkle(macOS, `objc2` 어댑터) | feed는 이 저장소의 고정 태그 `updates` 릴리스(1.x에서 넘어오는 경로 없음, 0.1) |
+| 업데이트·패키징 | Velopack Rust SDK(Windows·Linux), 앱 번들과 수동 설치(macOS) | feed는 이 저장소의 고정 태그 `updates` 릴리스(1.x에서 넘어오는 경로 없음, 0.1) |
 
 **추론 EP 정책**
 
@@ -206,7 +206,7 @@ crates/
 | 영상 부가 정보 | subtitle·data·attachment·chapter·위치·컨테이너 metadata 제거, 오디오 언어 코드만 재기록 |
 | FFmpeg | shell 없이 인자 배열, `-protocol_whitelist file`과 `file:` 입력, 앱 번들의 실행 파일만 사용(릴리스 빌드는 PATH 탐색 안 함) |
 | 모델 | 해시 고정, 해시한 바이트로 세션 생성, ONNX external data 거부 |
-| 업데이트 | Velopack 업데이트는 기존 v2 Ed25519 payload(channel·version·filename·digest) 검증 유지, Sparkle은 EdDSA + `SURequireSignedFeed` + `SUVerifyUpdateBeforeExtraction`. 최고 설치 버전을 기록해 downgrade 차단 |
+| 업데이트 | Velopack은 Ed25519 서명(채널·버전·파일 이름·SHA-256)을 확인하고 현재 설치된 버전보다 높은 버전만 제안한다. Sparkle 도입 시에는 EdDSA와 `SURequireSignedFeed`, `SUVerifyUpdateBeforeExtraction`을 적용할 계획이다 |
 | 크래시·로그 | 릴리스 빌드 크래시 덤프 차단, 기본 로그는 단계·오류 코드·수치만. 상세 로그는 opt-in |
 | 네트워크 | 모델 다운로드와 업데이트만. 앱 telemetry 없음, ORT telemetry 끔(3장). 업데이트 확인을 끄면 진행 중인 요청과 타이머에도 즉시 반영. Windows ML·DirectML 약관의 데이터 수집 조항(OS 진단 데이터 경로)은 정보 창과 개인정보 안내에 적는다 |
 
@@ -475,13 +475,14 @@ CI에서 모델과 FFmpeg는 해시로 고정해 받고, `cargo-deny`로 의존�
 | 플랫폼 | 패키지 | 포함할 것 |
 | --- | --- | --- |
 | Windows | Velopack 설치본 | Windows ML 런타임 DLL, FFmpeg, 앱. 실행 파일은 `+crt-static`으로 빌드한다(VC++ 런타임 없는 PC에서 시작 실패를 막음, M0 확인). `System32`에 OS의 오래된 ORT·DirectML이 있으므로 `ort::init_from`에 앱 폴더의 절대 경로를 준다. DLL 검색 경로를 앱 폴더로 제한. `packId`는 `CloakFrameApp`(설치 `%LocalAppData%\CloakFrameApp`)이고 사용자 데이터는 그 밖의 `%LocalAppData%\CloakFrameData`에 둔다. 1.12.1(`packId` `CloakFrame`)과 따로 설치·제거되고, 2.0 제거·재설치가 세션·모델을 지우지 않는다(2026-10-29 결정, [재검토](M0_M6_REVIEW.md) 10번). Authenticode 확보 여부는 운영 결정(ROADMAP) |
-| macOS | app bundle + DMG | Developer ID 서명과 공증, Sparkle 2.9.x, ORT dylib, FFmpeg |
+| macOS | 공개 프리뷰는 ZIP, 2.0.0은 DMG 예정 | ORT dylib, FFmpeg, 수동 설치. 정식판은 Developer ID 서명과 Apple 공증을 거친다 |
 | Linux | AppImage(Ubuntu 24.04에서 빌드) + Velopack | CPU ORT, FFmpeg |
 
 - 네이티브 manifest 하나에 플랫폼별 버전·URL·아카이브 해시·라이선스·소스 위치를 적는다. 빌드가 임의 최신 ORT·FFmpeg를 내려받지 않게 한다.
-- 릴리스 흐름: 빌드 → 패키지 실행 시험 → 보호된 release 환경에서 서명(서명 비밀은 environment secret으로) → 게시. 업데이트 패키지와 목록은 이 저장소의 고정 태그 `updates` prerelease에, 버전 릴리스에는 설치 파일만 둔다(0.1).
-- 1.x 사용자는 자동 업데이트로 넘어오지 않으므로 README와 릴리스 설명에 새로 설치하라는 안내를 둔다. preview에서는 README의 2.0 절과 [PREVIEW_NOTES](PREVIEW_NOTES.md)에 두고, stable에서는 README를 2.0 기준으로 다시 쓰고 CHANGELOG에 둔다(2026-10-29 결정).
-- 2.0은 1.x 업데이트 키를 믿지 않는다. M7에서 Sparkle 키와 Velopack 업데이트 키를 새로 만들어 처음부터 `release` environment 비밀로만 두고, 아무 브랜치에서 읽힐 수 있던 1.x 저장소 비밀·변수는 지운다(2026-10-29 결정, [RELEASING](RELEASING.md#signing-keys)).
+- [릴리스 흐름](RELEASING.md)은 수동 패키지 검사, 태그 빌드와 초안, 실제 게시를 구분한다. Windows·Linux의 업데이트 패키지는 태그 빌드에서 서명한다. Mac의 정식판은 서명용 Mac에서 앱과 DMG를 서명하고 공증한다.
+- 정식 릴리스에는 설치 파일, 플랫폼별 CycloneDX 구성 목록, `native.toml`, FFmpeg 대응 소스와 SHA-256 목록을 함께 제공할 계획이다. 정식판 게시 후 `updates`에 패키지와 서명을 먼저 올리고 마지막으로 Windows·Linux 업데이트 목록을 교체한다.
+- 1.x 사용자는 2.0을 별도로 설치한다. [현재 설치 안내](USAGE.ko.md#설치와-첫-실행), [프리뷰 기록](PREVIEW_NOTES.md)과 [2.0.0 변경 내역](../CHANGELOG.md#200)을 구분한다.
+- Windows·Linux용 2.0 업데이트 서명 키는 1.x와 별도로 관리한다. [키 관리 절차](RELEASING.md#signing-keys)는 Windows·Linux의 태그 전용 서명 키와 Mac의 로컬 서명 자격 증명을 분리한다.
 
 ### 10.1 라이선스: Apache-2.0 (2026-10-16 결정)
 
@@ -515,9 +516,9 @@ CloakFrame 소스는 Apache License 2.0으로 배포한다. 저장소의 `LICENS
 
 ## 12. stable 전환 체크리스트
 
-> 아래는 포팅 계획에서 정한 검증 목표다. 2.0.0의 [배포 범위](RELEASE_NOTES.md)와
-> [릴리스 검증 기록](M7_RELEASE.md)을 별도로 관리한다. macOS는 서명·공증한 DMG를 수동으로
-> 설치한다. Sparkle과 최소 사양 실기기 검증 등은 [후속 작업](ROADMAP.md)에 남아 있다.
+> 아래는 포팅 계획에서 정한 검증 목표다. 2.0.0의 [배포 계획](RELEASE_NOTES.md)과
+> [릴리스 검증 기록](M7_RELEASE.md)을 별도로 관리한다. macOS 정식판은 서명·공증한 DMG를 수동으로
+> 설치할 예정이다. Sparkle과 최소 사양 실기기 검증 등은 [후속 작업](ROADMAP.md)에 남아 있다.
 
 - [ ] 1.1의 모든 제품 계약에 구현과 시험 근거가 있고, 바뀐 동작은 `CHANGES_FROM_1.12.md`에 있다.
 - [ ] 2장의 D1–D12, P-1–P-7 시험이 모두 통과한다.
