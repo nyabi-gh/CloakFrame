@@ -23,15 +23,22 @@ pub fn bar(ui: &mut egui::Ui, state: &mut AppState) {
                 tr.get("menu-check-updates-on-start"),
             )
         };
+        let on_main = state.is_main_screen();
         ui.menu_button(file, |ui| {
             if ui
-                .add(egui::Button::new(add_files).shortcut_text("Ctrl+O"))
+                .add_enabled(
+                    on_main,
+                    egui::Button::new(add_files).shortcut_text("Ctrl+O"),
+                )
                 .clicked()
             {
                 state.command(Command::AddFiles);
             }
             if ui
-                .add(egui::Button::new(add_folder).shortcut_text("Ctrl+Shift+O"))
+                .add_enabled(
+                    on_main,
+                    egui::Button::new(add_folder).shortcut_text("Ctrl+Shift+O"),
+                )
                 .clicked()
             {
                 state.command(Command::AddFolder);

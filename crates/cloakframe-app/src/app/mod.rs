@@ -98,6 +98,13 @@ struct CustomImageCache {
     result: Result<Arc<Overlay>, String>,
 }
 
+struct RemovedInputs {
+    inputs: Vec<PathBuf>,
+    removed: BTreeSet<PathBuf>,
+    found: Option<ScanResult>,
+    count: usize,
+}
+
 pub struct AppState {
     /// Shared so that drawing can hold the words while it changes the rest of the state.
     tr: Rc<Translator>,
@@ -107,6 +114,7 @@ pub struct AppState {
     pub inputs: Vec<PathBuf>,
     /// Files the user took out of the list that a folder in `inputs` would bring back.
     removed: BTreeSet<PathBuf>,
+    last_removed: Option<RemovedInputs>,
     scanning: Option<Scanning>,
     pub found: Option<ScanResult>,
     pub about_open: bool,
@@ -157,6 +165,9 @@ pub struct AppState {
     list_view: bool,
     result_filter: run_screen::ResultFilter,
     compare_original: bool,
+    compare_split: f32,
+    compare_mode: result_preview::CompareMode,
+    compare_modal: Option<result_preview::CompareModal>,
     icon: Option<egui::TextureHandle>,
 }
 
@@ -173,6 +184,7 @@ impl AppState {
             notices,
             inputs: Vec::new(),
             removed: BTreeSet::new(),
+            last_removed: None,
             scanning: None,
             found: None,
             about_open: false,
@@ -209,6 +221,9 @@ impl AppState {
             list_view: false,
             result_filter: Default::default(),
             compare_original: false,
+            compare_split: 0.5,
+            compare_mode: result_preview::CompareMode::Split,
+            compare_modal: None,
             icon: None,
         };
         app.sync_custom_image();
@@ -256,6 +271,7 @@ impl AppState {
             }
         }
         if self.inputs.len() != before || restored {
+            self.last_removed = None;
             self.rescan(ctx);
         }
     }
@@ -263,13 +279,19 @@ impl AppState {
     /// Takes one file out of the list; with the last one the list starts over, unless a scan is
     /// still running and may find more.
     pub fn remove_input(&mut self, path: &Path) {
+        self.last_removed = Some(RemovedInputs {
+            inputs: self.inputs.clone(),
+            removed: self.removed.clone(),
+            found: self.found.clone(),
+            count: 1,
+        });
         self.input_preview = None;
         self.inputs.retain(|input| input != path);
         self.removed.insert(path.to_path_buf());
         if let Some(found) = &mut self.found {
             found.files.retain(|f| f.path != path);
             if found.files.is_empty() && self.scanning.is_none() {
-                self.clear_inputs();
+                self.reset_inputs();
             }
         }
     }
@@ -279,19 +301,52 @@ impl AppState {
         found.files.retain(|f| !self.removed.contains(&f.path));
         // A scan that found nothing keeps its result, which says what it passed over.
         if scanned > 0 && found.files.is_empty() {
-            self.clear_inputs();
+            self.reset_inputs();
         } else {
             self.found = Some(found);
         }
     }
 
     pub fn clear_inputs(&mut self) {
+        let count = self
+            .found
+            .as_ref()
+            .map_or(self.inputs.len(), |f| f.files.len());
+        if count > 0 {
+            self.last_removed = Some(RemovedInputs {
+                inputs: self.inputs.clone(),
+                removed: self.removed.clone(),
+                found: self.found.clone(),
+                count,
+            });
+        }
+        self.reset_inputs();
+    }
+
+    fn reset_inputs(&mut self) {
         self.inputs.clear();
         self.removed.clear();
         self.scanning = None;
         self.found = None;
         self.input_preview = None;
         self.thumbnails = None;
+    }
+
+    pub fn undo_remove_inputs(&mut self, ctx: &egui::Context) {
+        let Some(prev) = self.last_removed.take() else {
+            return;
+        };
+        self.inputs = prev.inputs;
+        self.removed = prev.removed;
+        self.found = prev.found;
+        self.thumbnails = None;
+        if self.found.is_none() && !self.inputs.is_empty() {
+            self.rescan(ctx);
+        }
+    }
+
+    pub fn is_main_screen(&self) -> bool {
+        self.screen() == Screen::Main
     }
 
     fn rescan(&mut self, ctx: &egui::Context) {
@@ -471,6 +526,12 @@ impl AppState {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.window(ui));
         self.show_input_preview(&ctx);
+        if let Some(modal) = &mut self.compare_modal
+            && modal.show(&ctx, &self.tr)
+        {
+            self.compare_modal = None;
+            ctx.request_repaint();
+        }
         crate::about::window(&ctx, self);
         self.settings_dialog(&ctx);
         self.discard_dialog(&ctx);
@@ -481,14 +542,12 @@ impl AppState {
     fn any_modal_open(&self) -> bool {
         self.about_open
             || self.input_preview.is_some()
+            || self.compare_modal.is_some()
             || self.dialog_open
             || self.discarding.is_some()
             || self.leaving.is_some()
             || self.quit != Quit::No
-            || self
-                .review
-                .as_ref()
-                .is_some_and(|r| r.confirm.is_some() || r.editor.as_ref().is_some_and(|e| e.help))
+            || self.review.as_ref().is_some_and(ReviewScreen::has_modal)
     }
 
     fn screen(&self) -> Screen {

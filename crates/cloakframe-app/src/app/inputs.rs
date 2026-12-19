@@ -12,6 +12,7 @@ use super::{AppState, Command, SettingsTab, region};
 impl AppState {
     pub(super) fn input_header(&mut self, ui: &mut egui::Ui) {
         if self.inputs.is_empty() {
+            self.undo_remove_bar(ui);
             return;
         }
         let p = *Palette::of(ui);
@@ -121,6 +122,53 @@ impl AppState {
                     }
                 }
             });
+        self.undo_remove_bar(ui);
+    }
+
+    fn undo_remove_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(removed) = &self.last_removed else {
+            return;
+        };
+        let count = removed.count;
+        let p = *Palette::of(ui);
+        let tr = self.tr.clone();
+        let mut undo = false;
+        let mut dismiss = false;
+        let bar = egui::Frame::NONE
+            .fill(p.window)
+            .inner_margin(egui::Margin::symmetric(18, 7))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(tr.with(
+                            "inputs-removed-undo",
+                            &[("count", FluentValue::from(count))],
+                        ))
+                        .size(13.)
+                        .color(p.body),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if style::icon_button(ui, &tr.get("close"), icon::close).clicked() {
+                            dismiss = true;
+                        }
+                        if style::small(ui, &tr.get("editor-undo"), false).clicked() {
+                            undo = true;
+                        }
+                    });
+                });
+            });
+        ui.painter().hline(
+            bar.response.rect.x_range(),
+            bar.response.rect.bottom() - 0.5,
+            egui::Stroke::new(1., p.faint_line),
+        );
+        if undo {
+            let ctx = ui.ctx().clone();
+            self.undo_remove_inputs(&ctx);
+        } else if dismiss {
+            self.last_removed = None;
+        }
     }
 
     fn input_actions(&mut self, ui: &mut egui::Ui, has_files: bool) {
@@ -182,8 +230,10 @@ impl AppState {
             return;
         }
         if hovering > 0 {
-            ui.painter().rect_filled(inner, 4, p.selected);
+            ui.painter().rect_filled(inner, 8, p.selected);
             drop_outline(ui.painter(), inner, p.focus);
+        } else {
+            drop_outline(ui.painter(), inner.shrink(6.), p.border);
         }
         let file = tr.get("choose-files");
         let folder = tr.get("choose-input-folder");
@@ -571,14 +621,48 @@ impl InputTiles<'_> {
                 media_icon(ui.painter(), glyph, p.secondary);
                 label.x += 21.;
             }
-            style::text_line(
-                ui,
-                &name,
-                label,
-                rect.right() - label.x,
-                egui::FontId::proportional(13.),
-                p.text,
-            );
+            if single {
+                let kind_text = tr.get(match file.kind {
+                    MediaKind::Image => "file-photo",
+                    MediaKind::Video => "file-video",
+                });
+                let mut meta = kind_text;
+                if let Some(ext) = file.path.extension() {
+                    meta.push_str(&format!(" · {}", ext.to_string_lossy().to_uppercase()));
+                }
+                if let Some(seconds) = seconds {
+                    meta.push_str(&format!(" · {}", duration(seconds)));
+                }
+                let meta_width = style::text_width(ui, &meta);
+                let name_width = (rect.right() - label.x - meta_width - 12.).max(60.);
+                style::text_line(
+                    ui,
+                    &name,
+                    label,
+                    name_width,
+                    egui::FontId::proportional(13.),
+                    p.text,
+                );
+                if picture.right() - (label.x + name_width) >= meta_width {
+                    style::text_line(
+                        ui,
+                        &meta,
+                        egui::pos2(picture.right() - meta_width, label.y + 1.),
+                        meta_width,
+                        egui::FontId::proportional(12.),
+                        p.secondary,
+                    );
+                }
+            } else {
+                style::text_line(
+                    ui,
+                    &name,
+                    label,
+                    rect.right() - label.x,
+                    egui::FontId::proportional(13.),
+                    p.text,
+                );
+            }
             if hovered || out.has_focus() {
                 paint_remove_button(ui, &out);
             }

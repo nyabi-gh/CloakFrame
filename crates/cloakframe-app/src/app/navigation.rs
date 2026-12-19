@@ -78,8 +78,8 @@ impl AppState {
         region(ui, middle, |ui| {
             if !editor {
                 self.updates.bar(ui, &self.tr, self.working());
-                self.notices_band(ui);
             }
+            self.notices_band(ui);
             match screen {
                 Screen::Main => self.main_middle(ui),
                 Screen::Run => self.run_view(ui),
@@ -156,18 +156,17 @@ impl AppState {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         row.spacing_mut().item_spacing.x = 4.;
-        if navigation_item(&mut row, &task, self.review.is_none() && !reviews, None).clicked() {
-            if self.review.is_some() {
-                close = true;
-            } else if reviews {
-                self.reviews_visible = Some(false);
-            }
+        if navigation_item(&mut row, &task, self.review.is_none(), false, None).clicked()
+            && self.review.is_some()
+        {
+            close = true;
         }
         let n = self.sessions.list.len();
         let shelf = navigation_item(
             &mut row,
             &tr.get("review-library"),
-            reviews || self.review.is_some(),
+            self.review.is_some(),
+            reviews && self.review.is_none(),
             (n > 0).then_some(n),
         );
         if shelf
@@ -180,6 +179,7 @@ impl AppState {
         {
             self.reviews_visible = Some(!reviews);
         }
+        let mut open_output = false;
         row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let label = tr.get("settings-title");
             let width = style::text_width(ui, &label) + 46.;
@@ -200,7 +200,8 @@ impl AppState {
                 },
             );
             let local = tr.get("local-only");
-            if ui.available_width() >= style::text_width(ui, &local) + 65. {
+            let pill_width = style::text_width(ui, &local) + 34.;
+            if ui.available_width() >= pill_width + 36. {
                 ui.add_space(10.);
                 let (line, _) = ui.allocate_exact_size(egui::vec2(1., 20.), egui::Sense::hover());
                 ui.painter().vline(
@@ -208,11 +209,47 @@ impl AppState {
                     line.y_range(),
                     egui::Stroke::new(1., p.separator),
                 );
-                ui.add_space(12.);
-                ui.label(egui::RichText::new(local).size(13.).color(p.secondary))
-                    .on_hover_text(tr.get("local-hint"));
+                ui.add_space(8.);
+                let button = privacy_pill(ui, &local).on_hover_text(tr.get("local-hint"));
+                let opts = self.settings.advanced;
+                egui::Popup::menu(&button).show(|ui| {
+                    ui.set_max_width(280.);
+                    ui.spacing_mut().item_spacing.y = 6.;
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(tr.get("local-hint")).color(p.body))
+                            .wrap(),
+                    );
+                    ui.separator();
+                    let photo_policy = if opts.keep_metadata {
+                        if opts.keep_gps {
+                            ("gps-kept", p.needs_review)
+                        } else {
+                            ("metadata-kept", p.needs_review)
+                        }
+                    } else {
+                        ("privacy-metadata-stripped", p.saved)
+                    };
+                    let audio_policy = if opts.remove_audio {
+                        ("audio-removed", p.saved)
+                    } else {
+                        ("audio-kept", p.needs_review)
+                    };
+                    for (key, color) in [photo_policy, audio_policy] {
+                        ui.horizontal(|ui| {
+                            style::status_dot(ui, color);
+                            ui.label(egui::RichText::new(tr.get(key)).size(13.).color(p.text));
+                        });
+                    }
+                    ui.add_space(2.);
+                    if style::small(ui, &tr.get("privacy-open-output"), false).clicked() {
+                        open_output = true;
+                    }
+                });
             }
         });
+        if open_output {
+            self.open_settings(Some(super::SettingsTab::Output), ui.ctx());
+        }
         if close {
             self.sidebar_act(Some(SidebarAct::Close), ui);
         }
@@ -371,25 +408,41 @@ fn navigation_item(
     ui: &mut egui::Ui,
     text: &str,
     active: bool,
+    drawer_open: bool,
     count: Option<usize>,
 ) -> egui::Response {
     let p = Palette::of(ui);
-    let color = if active { p.text } else { p.secondary };
+    let color = if active || drawer_open {
+        p.text
+    } else {
+        p.secondary
+    };
     let paint = ui.painter();
     let caption = paint.layout_no_wrap(text.to_owned(), style::medium(13.), color);
     let count = count.map(|n| paint.layout_no_wrap(n.to_string(), style::medium(12.), p.accent));
     let width = caption.size().x + 24. + count.as_ref().map_or(0., |c| c.size().x + 8.);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 29.), egui::Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, text)
+        egui::WidgetInfo::selected(
+            egui::Role::Button,
+            ui.is_enabled(),
+            active || drawer_open,
+            text,
+        )
     });
     let paint = ui.painter();
-    if active || response.hovered() {
-        paint.rect_filled(
+    if active {
+        paint.rect_filled(rect, style::BUTTON_RADIUS, p.sidebar);
+    } else if drawer_open {
+        paint.rect(
             rect,
             style::BUTTON_RADIUS,
-            if active { p.sidebar } else { p.empty },
+            p.empty,
+            egui::Stroke::new(1., p.border),
+            egui::StrokeKind::Inside,
         );
+    } else if response.hovered() {
+        paint.rect_filled(rect, style::BUTTON_RADIUS, p.empty);
     }
     paint.galley(
         egui::pos2(rect.left() + 12., rect.center().y - caption.size().y / 2.),
@@ -406,6 +459,38 @@ fn navigation_item(
             p.accent,
         );
     }
+    style::focus_ring(ui, &response);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn privacy_pill(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let p = Palette::of(ui);
+    let caption = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::proportional(13.),
+        p.secondary,
+    );
+    let width = caption.size().x + 32.;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, style::BUTTON_RADIUS, p.empty);
+    }
+    let shield = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 14., rect.center().y),
+        egui::Vec2::splat(15.),
+    );
+    icon::shield(ui.painter(), shield, p.saved);
+    ui.painter().galley(
+        egui::pos2(shield.right() + 5., rect.center().y - caption.size().y / 2.),
+        caption,
+        if response.hovered() {
+            p.text
+        } else {
+            p.secondary
+        },
+    );
     style::focus_ring(ui, &response);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

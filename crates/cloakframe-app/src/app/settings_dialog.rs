@@ -262,14 +262,12 @@ impl AppState {
         style::group_title(ui, &tr.get("settings-detector"));
         ui.label(tr.get("face-model"));
         ui.scope(|ui| {
-            ui.add_enabled_ui(faces, |ui| {
-                let models = [
-                    (FaceModel::Accurate, tr.get("face-model-accurate")),
-                    (FaceModel::Fast, tr.get("face-model-fast")),
-                ];
-                ui.push_id("face-model", |ui| {
-                    style::segmented(ui, &mut advanced.face_model, &models);
-                });
+            let models = [
+                (FaceModel::Accurate, tr.get("face-model-accurate")),
+                (FaceModel::Fast, tr.get("face-model-fast")),
+            ];
+            ui.push_id("face-model", |ui| {
+                style::segmented(ui, &mut advanced.face_model, &models);
             });
             if !faces {
                 ui.add_space(4.0);
@@ -287,8 +285,13 @@ impl AppState {
         dialog_section(ui, &tr.get("settings-accuracy"));
         ui.scope(|ui| {
             advanced.sensitivity = advanced.sensitivity.clamp(1, 5);
+            let label_reserve = SENSITIVITY_LEVELS
+                .iter()
+                .map(|key| style::text_width(ui, &tr.get(key)))
+                .fold(72.0_f32, f32::max)
+                + 16.0;
             ui.horizontal(|ui| {
-                let width = ui.available_width() - 90.0;
+                let width = (ui.available_width() - label_reserve).max(80.0);
                 let slider = style::slider(ui, &mut advanced.sensitivity, 1..=5, width);
                 let level = tr.get(SENSITIVITY_LEVELS[usize::from(advanced.sensitivity) - 1]);
                 slider.widget_info(|| {
@@ -402,7 +405,9 @@ impl AppState {
     }
 
     fn model_settings(&mut self, ui: &mut egui::Ui, tr: &Translator) {
-        self.models.rows(ui, tr);
+        if let Some(folder) = self.models.rows(ui, tr) {
+            self.show(&folder, true);
+        }
         if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
             dialog_section(ui, &tr.get("gpu-pack-title"));
             let restart = crate::run::loaded_accelerator()

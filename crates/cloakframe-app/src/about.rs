@@ -31,6 +31,7 @@ pub fn window(ctx: &egui::Context, state: &mut AppState) {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
                 node.set_role(egui::accesskit::Role::Dialog);
+                node.set_label(title.as_str());
             });
             egui::Frame::NONE
                 .inner_margin(egui::Margin::symmetric(24, 12))

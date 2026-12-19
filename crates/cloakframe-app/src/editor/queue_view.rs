@@ -17,6 +17,15 @@ use super::{ReviewScreen, ScreenAct, file_name, folder_name, row, saved_label, t
 
 const TILE_MIN_WIDTH: f32 = 175.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum QueueFilter {
+    #[default]
+    All,
+    Problems,
+    Ready,
+    Saved,
+}
+
 impl ReviewScreen {
     pub(super) fn queue_toolbar(
         &mut self,
@@ -35,13 +44,29 @@ impl ReviewScreen {
             .iter()
             .find(|i| review.is_open(i.item))
             .map(|i| i.item);
+        let ready_count = review
+            .order
+            .iter()
+            .filter(|i| {
+                review.is_open(i.item)
+                    && review
+                        .drafts
+                        .get(&i.item)
+                        .is_some_and(|d| d.unresolved() == 0)
+            })
+            .count();
+        let approve_ready = (!complete && ready_count >= 2).then(|| tr.get("review-approve-ready"));
         let discard = (!complete && !review.is_rendering()).then(|| tr.get("review-discard"));
         let primary = tr.get(if complete { "done" } else { "review-continue" });
+        let spacing = ui.spacing().item_spacing.x;
         let width = style::button_width(ui, &primary, true)
             + 25.
-            + discard.as_ref().map_or(0., |s| {
-                style::button_width(ui, s, false) + ui.spacing().item_spacing.x
-            });
+            + approve_ready
+                .as_ref()
+                .map_or(0., |s| style::button_width(ui, s, false) + spacing)
+            + discard
+                .as_ref()
+                .map_or(0., |s| style::button_width(ui, s, false) + spacing);
         let inner = bar.shrink2(egui::vec2(24., 0.));
         let (title, actions) = inner.split_left_right_at_x(inner.right() - width);
         let title = egui::Rect::from_x_y_ranges(
@@ -94,11 +119,17 @@ impl ReviewScreen {
         }
 
         let mut act = None;
+        let mut ask_approve_ready = false;
         row(ui, actions, |ui| {
             if let Some(text) = discard
                 && style::plain(ui, text).clicked()
             {
                 act = Some(ScreenAct::Discard);
+            }
+            if let Some(text) = approve_ready
+                && style::outlined(ui, text).clicked()
+            {
+                ask_approve_ready = true;
             }
             let icon = if complete {
                 style::icon::check
@@ -122,6 +153,9 @@ impl ReviewScreen {
                 }
             }
         });
+        if ask_approve_ready {
+            self.confirm_approve_ready = true;
+        }
         act
     }
 
@@ -141,6 +175,7 @@ impl ReviewScreen {
         }
         let review = &self.review;
         let thumbnails = &mut self.thumbnails;
+        let filter = &mut self.queue_filter;
         let mut open = None;
         egui::ScrollArea::vertical()
             .id_salt("review-queue")
@@ -178,9 +213,87 @@ impl ReviewScreen {
                         for problem in &review.problems {
                             note(ui, &wording::run_note(problem, |_| String::new(), tr));
                         }
-                        ui.add_space(10.0);
-                        let (waiting, kept): (Vec<&SessionItem>, Vec<&SessionItem>) =
+                        let (waiting_all, kept_all): (Vec<&SessionItem>, Vec<&SessionItem>) =
                             review.order.iter().partition(|i| to_review(review, i));
+                        let problems_count = waiting_all
+                            .iter()
+                            .filter(|i| {
+                                review
+                                    .drafts
+                                    .get(&i.item)
+                                    .is_some_and(|d| d.unresolved() > 0)
+                            })
+                            .count();
+                        let ready_count = waiting_all.len().saturating_sub(problems_count);
+                        let filter_choices: Vec<_> = [
+                            (QueueFilter::All, review.order.len(), "result-all"),
+                            (
+                                QueueFilter::Problems,
+                                problems_count,
+                                "review-filter-problems",
+                            ),
+                            (QueueFilter::Ready, ready_count, "review-filter-ready"),
+                            (QueueFilter::Saved, kept_all.len(), "result-saved"),
+                        ]
+                        .into_iter()
+                        .filter(|(_, count, _)| *count > 0)
+                        .collect();
+                        if filter_choices.len() <= 2
+                            || !filter_choices.iter().any(|(choice, _, _)| choice == filter)
+                        {
+                            *filter = QueueFilter::All;
+                        }
+                        if filter_choices.len() > 2 {
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 5.;
+                                for (choice, count, key) in filter_choices {
+                                    let selected = *filter == choice;
+                                    let label = format!("{}  {count}", tr.get(key));
+                                    let text = egui::RichText::new(&label)
+                                        .font(style::medium(13.))
+                                        .color(if selected { p.accent } else { p.secondary });
+                                    let button = ui
+                                        .add(
+                                            egui::Button::selectable(selected, text)
+                                                .min_size(egui::vec2(0., 28.))
+                                                .corner_radius(style::BUTTON_RADIUS),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    style::focus_ring(ui, &button);
+                                    if button.clicked() {
+                                        *filter = choice;
+                                    }
+                                }
+                            });
+                        }
+                        ui.add_space(10.0);
+                        let waiting: Vec<&SessionItem> = match *filter {
+                            QueueFilter::All => waiting_all,
+                            QueueFilter::Problems => waiting_all
+                                .into_iter()
+                                .filter(|i| {
+                                    review
+                                        .drafts
+                                        .get(&i.item)
+                                        .is_some_and(|d| d.unresolved() > 0)
+                                })
+                                .collect(),
+                            QueueFilter::Ready => waiting_all
+                                .into_iter()
+                                .filter(|i| {
+                                    review
+                                        .drafts
+                                        .get(&i.item)
+                                        .is_none_or(|d| d.unresolved() == 0)
+                                })
+                                .collect(),
+                            QueueFilter::Saved => Vec::new(),
+                        };
+                        let kept: Vec<&SessionItem> = match *filter {
+                            QueueFilter::All | QueueFilter::Saved => kept_all,
+                            QueueFilter::Problems | QueueFilter::Ready => Vec::new(),
+                        };
                         let title = tr.get("review-queue");
                         if waiting.is_empty() {
                             if review.is_done() {

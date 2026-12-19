@@ -85,7 +85,7 @@ impl Thumbnails {
                             .and_then(|tools| first_frame(tools, &path, side, &token))
                             .map_or((None, None), |(picture, seconds)| (Some(picture), seconds)),
                     };
-                    if send.send((path, picture, seconds)).is_err() {
+                    if token.is_cancelled() || send.send((path, picture, seconds)).is_err() {
                         return;
                     }
                     repaint.request_repaint();

@@ -11,7 +11,7 @@ use crate::i18n::Translator;
 use crate::style::{self, Palette};
 
 use super::{
-    CanvasAct, Editor, Go, Handle, Mark, View, behind_modal, hit_handle, paint_handles, paint_mark,
+    CanvasTool, Editor, Handle, Mark, View, behind_modal, hit_handle, paint_handles, paint_mark,
     resize_rect, uncertain_tag,
 };
 
@@ -38,7 +38,7 @@ pub(super) enum Drawn {
     Remove,
 }
 
-/// The photo with its boxes; returns what the keys asked for.
+/// The photo with its boxes; returns whether the canvas holds keyboard focus.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn canvas(
     ui: &mut egui::Ui,
@@ -49,12 +49,13 @@ pub(super) fn canvas(
     options: &crate::run::RunOptions,
     overlay: Option<Arc<Overlay>>,
     open: bool,
-    can_approve: bool,
     suppress_focus: bool,
-) -> (CanvasAct, bool) {
+    prev_hovered: Option<Pick>,
+    next_hovered: &mut Option<Pick>,
+) -> bool {
     let Some(picture) = &mut editor.picture else {
         ui.label(tr.get("editor-loading"));
-        return (CanvasAct::None, false);
+        return false;
     };
     if let Some(e) = &picture.error {
         ui.colored_label(
@@ -64,14 +65,14 @@ pub(super) fn canvas(
                 &[("error", FluentValue::from(e.as_str()))],
             ),
         );
-        return (CanvasAct::None, false);
+        return false;
     }
     let Some((width, height)) = picture.size else {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(tr.get("editor-loading"));
         });
-        return (CanvasAct::None, false);
+        return false;
     };
     let size = egui::vec2(width as f32, height as f32);
     let (rect, response) =
@@ -179,8 +180,10 @@ pub(super) fn canvas(
     let boxes_drawn = !editor.previewing
         && !editor.controls.preview
         && !(focused && ui.input(|i| i.key_down(egui::Key::Space)));
+    let pan_tool = editor.tool == CanvasTool::Pan;
     if open
         && boxes_drawn
+        && !pan_tool
         && response.clicked_by(egui::PointerButton::Primary)
         && let Some(at) = response.interact_pointer_pos()
     {
@@ -196,7 +199,7 @@ pub(super) fn canvas(
         && let Some(at) = ui.input(|i| i.pointer.press_origin())
     {
         let middle = ui.input(|i| i.pointer.middle_down() || i.pointer.secondary_down());
-        editor.drag = Some(if middle || !open || !boxes_drawn {
+        editor.drag = Some(if middle || pan_tool || !open || !boxes_drawn {
             Drag::Panning
         } else if let Some((index, handle, original)) = selected_handle(view, at, draft) {
             draft.begin_gesture();
@@ -280,12 +283,16 @@ pub(super) fn canvas(
         && boxes_drawn
         && let Some(at) = response.hover_pos()
     {
-        let icon = if !open {
+        let hovered_pick = hit(view, at, draft);
+        if !pan_tool {
+            *next_hovered = hovered_pick;
+        }
+        let icon = if !open || pan_tool {
             egui::CursorIcon::Grab
         } else if let Some((_, handle, _)) = selected_handle(view, at, draft) {
             handle.cursor()
         } else {
-            match hit(view, at, draft) {
+            match hovered_pick {
                 Some(Pick::Added(_)) => egui::CursorIcon::Grab,
                 Some(Pick::Detection(_) | Pick::Problem(_)) => egui::CursorIcon::PointingHand,
                 _ => egui::CursorIcon::Crosshair,
@@ -294,38 +301,32 @@ pub(super) fn canvas(
         ui.ctx().set_cursor_icon(icon);
     }
 
-    let mut act = CanvasAct::None;
     if focused {
         let open = open && boxes_drawn;
         let events = ui.input(|i| i.events.clone());
         let step = |m: egui::Modifiers| if m.shift { 10.0 } else { 1.0 };
         for event in events {
-            match event {
-                egui::Event::Text(t) if t == "?" => editor.help = !editor.help,
-                egui::Event::Key {
-                    key,
-                    pressed: true,
-                    repeat,
-                    modifiers: m,
-                    ..
-                } => match key {
+            if let egui::Event::Key {
+                key,
+                pressed: true,
+                repeat,
+                modifiers: m,
+                ..
+            } = event
+            {
+                match key {
                     egui::Key::Escape if !repeat && editor.help => editor.help = false,
                     egui::Key::Escape if !repeat && editor.controls.preview => {
                         editor.controls.preview = false
                     }
                     egui::Key::Escape if !repeat => draft.selected = None,
-                    egui::Key::Enter
-                        if !repeat
-                            && m.command
-                            && open
-                            && can_approve
-                            && draft.unresolved() == 0 =>
-                    {
-                        act = CanvasAct::Approve;
+                    egui::Key::H if !repeat && !m.command && !m.alt => {
+                        editor.tool = if editor.tool == CanvasTool::Pan {
+                            CanvasTool::Edit
+                        } else {
+                            CanvasTool::Pan
+                        };
                     }
-                    egui::Key::Z if open && m.command && m.shift => draft.redo(),
-                    egui::Key::Z if open && m.command => draft.undo(),
-                    egui::Key::Y if open && m.command => draft.redo(),
                     egui::Key::Tab => {
                         draft.selected = cycle(draft, detections.len(), !m.shift);
                     }
@@ -369,18 +370,15 @@ pub(super) fn canvas(
                         };
                     }
                     egui::Key::Num1 => zoom_at(view, 1.0 / ppp / view.scale, rect.center()),
-                    egui::Key::PageDown if !repeat => act = CanvasAct::Go(Go::Step(1)),
-                    egui::Key::PageUp if !repeat => act = CanvasAct::Go(Go::Step(-1)),
                     _ => {}
-                },
-                _ => {}
+                }
             }
         }
     }
     editor.previewing =
         editor.controls.preview || (focused && ui.input(|i| i.key_down(egui::Key::Space)));
 
-    let masked = if editor.previewing {
+    let masked = if editor.previewing || editor.live_mask {
         let generation = match &editor.previewed {
             Some((doc, n)) if *doc == draft.doc => *n,
             previous => {
@@ -406,20 +404,22 @@ pub(super) fn canvas(
     picture.paint(&painter, origin(&view), view.scale, masked);
     if editor.previewing {
         super::preview_badge(&painter, rect, tr);
-        return (act, response.has_focus());
+        return response.has_focus();
     }
     let p = *Palette::of(ui);
+    let active_hover = next_hovered.or(prev_hovered);
     let problems = draft.problems().to_vec();
     for (i, problem) in problems.iter().enumerate() {
         if let Problem::WeakCandidate { bbox, .. } = problem {
             let open = draft.doc.resolutions[i] == Resolution::Unresolved;
             let at = to_screen(&view, *bbox);
             let selected = draft.selected == Some(Pick::Problem(i));
+            let hovered = active_hover == Some(Pick::Problem(i));
             if open {
-                paint_mark(&painter, at, Mark::Uncertain, selected, &p);
+                paint_mark(&painter, at, Mark::Uncertain, selected, hovered, &p);
                 uncertain_tag(&painter, at, &tr.get("editor-track-weak"), &p);
             } else {
-                paint_mark(&painter, at, Mark::Unmasked, selected, &p);
+                paint_mark(&painter, at, Mark::Unmasked, selected, hovered, &p);
             }
         }
     }
@@ -430,16 +430,16 @@ pub(super) fn canvas(
             Mark::Masked
         };
         let selected = draft.selected == Some(Pick::Detection(i));
+        let hovered = active_hover == Some(Pick::Detection(i));
         let screen = to_screen(&view, d.bbox());
-        paint_mark(&painter, screen, mark, selected, &p);
-        if selected {
-            super::selection_number(&painter, screen, i, &p);
-        }
+        paint_mark(&painter, screen, mark, selected, hovered, &p);
+        super::selection_number(&painter, screen, i, selected || hovered, &p);
     }
     for (i, area) in draft.doc.edits.added.iter().enumerate() {
         let selected = draft.selected == Some(Pick::Added(i));
+        let hovered = active_hover == Some(Pick::Added(i));
         let screen = to_screen(&view, *area);
-        paint_mark(&painter, screen, Mark::Masked, selected, &p);
+        paint_mark(&painter, screen, Mark::Masked, selected, hovered, &p);
         if selected && open {
             paint_handles(&painter, screen, &p);
         }
@@ -449,9 +449,9 @@ pub(super) fn canvas(
             origin(&view) + from.to_vec2() * view.scale,
             origin(&view) + to.to_vec2() * view.scale,
         );
-        paint_mark(&painter, screen, Mark::Masked, false, &p);
+        paint_mark(&painter, screen, Mark::Masked, false, false, &p);
     }
-    (act, response.has_focus())
+    response.has_focus()
 }
 
 /// The next (or previous) box a Tab selects: detections, then added areas, then weak candidates.

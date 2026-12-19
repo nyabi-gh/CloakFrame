@@ -447,32 +447,35 @@ impl Draft {
     /// Makes `k` the first frame of manual track `track` (`start`) or its last. The box it showed
     /// nearest `k` becomes a keyframe there, and keyframes left outside go.
     pub fn trim(&mut self, track: usize, k: FrameIndex, start: bool) {
-        if k >= self.footage.frames {
+        let frames = self.footage.frames;
+        self.change(|doc, _| Self::trim_track(doc, track, k, start, frames));
+    }
+
+    pub fn trim_track(doc: &mut Doc, track: usize, k: FrameIndex, start: bool, frames: u64) {
+        if k >= frames {
             return;
         }
-        self.change(|doc, _| {
-            let Some(manual) = doc.video.added_tracks.get_mut(track) else {
-                return;
-            };
-            let held = manual.rect_at(k.clamp(manual.first, manual.last));
-            let Some(bbox) = held else {
-                return;
-            };
-            if start {
-                manual.first = k;
-                manual.last = manual.last.max(k);
-            } else {
-                manual.last = k;
-                manual.first = manual.first.min(k);
-            }
-            let (first, last) = (manual.first, manual.last);
-            manual
-                .keyframes
-                .retain(|f| f.frame >= first && f.frame <= last);
-            if let Err(at) = manual.keyframes.binary_search_by_key(&k, |f| f.frame) {
-                manual.keyframes.insert(at, Keyframe { frame: k, bbox });
-            }
-        });
+        let Some(manual) = doc.video.added_tracks.get_mut(track) else {
+            return;
+        };
+        let held = manual.rect_at(k.clamp(manual.first, manual.last));
+        let Some(bbox) = held else {
+            return;
+        };
+        if start {
+            manual.first = k;
+            manual.last = manual.last.max(k);
+        } else {
+            manual.last = k;
+            manual.first = manual.first.min(k);
+        }
+        let (first, last) = (manual.first, manual.last);
+        manual
+            .keyframes
+            .retain(|f| f.frame >= first && f.frame <= last);
+        if let Err(at) = manual.keyframes.binary_search_by_key(&k, |f| f.frame) {
+            manual.keyframes.insert(at, Keyframe { frame: k, bbox });
+        }
     }
 
     /// Removes manual track `track`'s keyframe at `k`, unless it is the track's only one.

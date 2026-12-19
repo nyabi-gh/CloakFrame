@@ -100,6 +100,8 @@ impl AppState {
             board: Some(board),
             result_filter,
             compare_original,
+            compare_split,
+            compare_mode,
             thumbnails,
             tr,
             ..
@@ -154,6 +156,7 @@ impl AppState {
                             None => {}
                             Some(RowAct::Cancel) => act = Act::CancelItem(*item),
                             Some(RowAct::Show(path, open)) => act = Act::Show(path, open),
+                            Some(RowAct::Compare(orig, copy)) => act = Act::Compare(orig, copy),
                             Some(RowAct::Review) => {
                                 if let Some(session) = &session {
                                     act = Act::Review(session.clone(), Some(*item));
@@ -164,7 +167,16 @@ impl AppState {
                 });
                 if let Some(thumbnails) = thumbnails {
                     let room = height - ROW_HEIGHT - ui.spacing().item_spacing.y;
-                    super::result_preview::show(ui, board, thumbnails, compare_original, tr, room);
+                    super::result_preview::show(
+                        ui,
+                        board,
+                        thumbnails,
+                        compare_original,
+                        compare_split,
+                        compare_mode,
+                        tr,
+                        room,
+                    );
                 }
             });
         let list_bottom = ui.min_rect().bottom();
@@ -194,9 +206,17 @@ impl AppState {
                 self.board = None;
                 self.result_filter = ResultFilter::All;
                 self.compare_original = false;
+                self.compare_modal = None;
             }
             Act::Models => self.command(Command::Models),
             Act::Show(path, open) => self.show(&path, open),
+            Act::Compare(original, copy) => {
+                let video = self.tools.ffmpeg.clone().zip(self.tools.ffprobe.clone());
+                match super::result_preview::CompareModal::open(original, copy, video, ctx) {
+                    Ok(modal) => self.compare_modal = Some(modal),
+                    Err(e) => self.notices.push(e),
+                }
+            }
             Act::Review(id, item) => self.open_review(id, item, ctx),
         }
     }
@@ -284,12 +304,26 @@ impl AppState {
         }
         let (fraction, left) = board.measure(Instant::now());
         self.progress_line = Some(fraction);
+        let done_count = board
+            .states
+            .values()
+            .filter(|s| s.is_terminal() || **s == ItemState::NeedsReview)
+            .count();
+        let total_count = board.items.len();
         let percent = FluentValue::from((fraction * 100.0).floor() as u64);
-        let detail = format!(
-            "{} · {}",
-            tr.with("progress-percent", &[("percent", percent)]),
-            time_left(tr, left)
-        );
+        let detail = if total_count > 1 {
+            format!(
+                "{done_count} / {total_count} · {} · {}",
+                tr.with("progress-percent", &[("percent", percent)]),
+                time_left(tr, left)
+            )
+        } else {
+            format!(
+                "{} · {}",
+                tr.with("progress-percent", &[("percent", percent)]),
+                time_left(tr, left)
+            )
+        };
         (tr.get("running"), Some(detail))
     }
 
@@ -299,17 +333,30 @@ impl AppState {
         };
         let tr = &self.tr;
         if board.is_over() {
+            let has_saved = board
+                .items
+                .iter()
+                .any(|(item, _)| board.saved_path(*item).is_some());
+            let mut buttons = Vec::new();
+            if has_saved {
+                buttons.push((
+                    tr.get("run-open-output"),
+                    ToolbarButton::Plain,
+                    Act::Show(board.output.clone(), true),
+                ));
+            }
             match board.finished.as_ref().and_then(|f| f.session.clone()) {
-                Some(session) => vec![
-                    (tr.get("new-task"), ToolbarButton::Plain, Act::NewRun),
-                    (
+                Some(session) => {
+                    buttons.push((tr.get("new-task"), ToolbarButton::Plain, Act::NewRun));
+                    buttons.push((
                         tr.get("review-all"),
                         ToolbarButton::Primary,
                         Act::Review(session, board.only_reviewable()),
-                    ),
-                ],
-                None => vec![(tr.get("new-task"), ToolbarButton::Primary, Act::NewRun)],
+                    ));
+                }
+                None => buttons.push((tr.get("new-task"), ToolbarButton::Primary, Act::NewRun)),
             }
+            buttons
         } else if self.quit == Quit::AfterRun {
             vec![(tr.get("quit-waiting"), ToolbarButton::Text, Act::None)]
         } else {
@@ -384,6 +431,7 @@ enum Act {
     Models,
     /// Show in the file manager, or open with `true`.
     Show(PathBuf, bool),
+    Compare(PathBuf, PathBuf),
     /// Open the session for review, at an item if given.
     Review(SessionId, Option<ItemId>),
 }
@@ -440,6 +488,7 @@ enum RowAct {
     Review,
     /// Show in the file manager, or open with `true`.
     Show(PathBuf, bool),
+    Compare(PathBuf, PathBuf),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -566,6 +615,14 @@ impl RunRow {
         if let Some(o) = outcome {
             match o.state {
                 ItemState::Published(_) => {
+                    if board.items.len() > 1 {
+                        buttons.push(RowButton {
+                            label: tr.get("item-compare"),
+                            act: RowAct::Compare(input.to_path_buf(), o.destination.clone()),
+                            icon: false,
+                            plain: true,
+                        });
+                    }
                     buttons.push(RowButton {
                         label: tr.get("item-reveal"),
                         act: RowAct::Show(o.destination.clone(), false),
@@ -785,6 +842,7 @@ fn run_row(
         RowAct::Cancel => RowAct::Cancel,
         RowAct::Review => RowAct::Review,
         RowAct::Show(path, open) => RowAct::Show(path.clone(), *open),
+        RowAct::Compare(orig, copy) => RowAct::Compare(orig.clone(), copy.clone()),
     })
 }
 

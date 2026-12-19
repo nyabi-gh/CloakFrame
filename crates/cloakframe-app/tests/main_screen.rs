@@ -941,7 +941,7 @@ fn the_about_window_draws_in_every_language() {
         harness.state_mut().graphics = Some("wgpu, metal, Apple M4".to_owned());
         harness.run_traced();
         let title = harness.state().tr().get("about-title");
-        harness.get_by_label(&title);
+        harness.get_by_role_and_label(Role::Dialog, &title);
         harness.get_by_label_contains("wgpu, metal, Apple M4");
     }
 }
@@ -1286,7 +1286,7 @@ fn global_shortcuts_do_not_open_settings_or_quit_behind_shortcuts_help() {
     let mut harness = photo_review(&dir, vec![]);
     harness.event(egui::Event::Text("?".into()));
     harness.run();
-    harness.get_by_label("Shortcuts");
+    harness.get_by_role_and_label(Role::Dialog, "Shortcuts");
     let command_down = |harness: &Harness<'_, AppState>, key| {
         harness.event(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
         harness.event(egui::Event::Key {
@@ -1397,7 +1397,7 @@ fn closing_with_unsaved_review_edits_asks_before_quitting() {
     close(&mut harness);
     assert!(commands(&harness).contains(&egui::ViewportCommand::CancelClose));
     harness.step();
-    harness.get_by_label("Leave this review?");
+    harness.get_by_role_and_label(Role::Dialog, "Leave this review?");
     harness.get_by_role_and_label(Role::Button, "Stay").click();
     harness.step();
     assert!(!commands(&harness).contains(&egui::ViewportCommand::Close));
@@ -1590,7 +1590,7 @@ fn reviews_kept_by_earlier_runs_are_listed_opened_and_discarded() {
         .get_by_role_and_label(Role::Button, "New Task")
         .click();
     harness.run_traced();
-    harness.get_by_label("Leave this review?");
+    harness.get_by_role_and_label(Role::Dialog, "Leave this review?");
     harness.get_by_role_and_label(Role::Button, "Stay").click();
     harness.run_traced();
     assert!(harness.state().review.is_some());
@@ -1856,7 +1856,7 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
     harness.event(egui::Event::Text("?".to_owned()));
     harness.step();
     harness.run_traced();
-    harness.get_by_label("Shortcuts");
+    harness.get_by_role_and_label(Role::Dialog, "Shortcuts");
     harness.get_by_label("Preview the masking");
     harness.get_by_role_and_label(Role::Button, "Close").click();
     harness.run_traced();
@@ -3369,4 +3369,193 @@ fn dragging_a_handle_resizes_an_added_area() {
         .edits
         .added[0];
     assert_eq!(undone, before);
+}
+
+#[test]
+fn inspector_focus_still_handles_undo_redo_and_pan_tool() {
+    use cloakframe_app::editor::CanvasTool;
+    let dir = Dir::new("inspector-shortcuts");
+    let mut h = photo_review(&dir, Vec::new());
+    let excluded = |h: &Harness<'_, AppState>| {
+        h.state().review.as_ref().unwrap().review.drafts[&ItemId(0)].is_excluded(0)
+    };
+    assert!(!excluded(&h));
+    // Toggle the detection in the inspector and move keyboard focus to the inspector via F6.
+    h.get_by_role_and_label(Role::CheckBox, "Face, 90%").click();
+    h.run_traced();
+    assert!(excluded(&h));
+    h.key_press(egui::Key::F6);
+    h.run_traced();
+    assert!(!h.get_by_label("Photo editor").is_focused());
+
+    // Undo and Redo must work while focus is in the inspector.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_traced();
+    assert!(
+        !excluded(&h),
+        "Cmd+Z should undo even when inspector has focus"
+    );
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::Z,
+    );
+    h.run_traced();
+    assert!(
+        excluded(&h),
+        "Cmd+Shift+Z should redo even when inspector has focus"
+    );
+
+    // Pan tool and live mask toggles in the toolbar work cleanly.
+    h.get_by_role_and_label(Role::Button, "Pan view (H)")
+        .click();
+    h.run_traced();
+    assert_eq!(
+        h.state()
+            .review
+            .as_ref()
+            .unwrap()
+            .editor
+            .as_ref()
+            .unwrap()
+            .tool,
+        CanvasTool::Pan
+    );
+    h.get_by_role_and_label(Role::Button, "Show mask while editing")
+        .click();
+    h.run_traced();
+    assert!(
+        h.state()
+            .review
+            .as_ref()
+            .unwrap()
+            .editor
+            .as_ref()
+            .unwrap()
+            .live_mask
+    );
+}
+
+#[test]
+fn navigation_keeps_new_task_active_when_review_drawer_opens() {
+    let mut h = harness(Language::En, Settings::default());
+    h.run_traced();
+    assert_eq!(
+        h.get_by_role_and_label(Role::Button, "New Task")
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
+    h.get_by_role_and_label(Role::Button, "Reviews").click();
+    h.run_traced();
+    assert_eq!(
+        h.get_by_role_and_label(Role::Button, "New Task")
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True),
+        "opening the reviews drawer should not deactivate New Task"
+    );
+    assert_eq!(
+        h.get_by_role_and_label(Role::Button, "Reviews")
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
+}
+
+#[test]
+fn removing_inputs_can_be_undone_and_restores_the_list() {
+    let dir = Dir::new("undo-remove");
+    let a = dir.file("a.jpg");
+    let b = dir.file("b.jpg");
+    let mut h = harness(Language::En, Settings::default());
+    drop_files(&mut h, &[a.clone(), b.clone()]);
+    assert_eq!(h.state().found.as_ref().unwrap().files.len(), 2);
+
+    h.get_by_role_and_label(Role::Button, "Remove All").click();
+    h.run_traced();
+    assert!(h.state().found.is_none());
+    h.get_by_label("Removed 2 files from the list.");
+    h.get_by_role_and_label(Role::Button, "Undo").click();
+    h.run_traced();
+    assert_eq!(h.state().found.as_ref().unwrap().files.len(), 2);
+}
+
+#[test]
+fn input_preview_supports_zoom_and_removing_current_file() {
+    let dir = Dir::new("preview-zoom-remove");
+    let a = dir.0.join("a.png");
+    let b = dir.0.join("b.png");
+    image::RgbImage::new(240, 160).save(&a).unwrap();
+    image::RgbImage::new(240, 160).save(&b).unwrap();
+    let mut h = harness(Language::En, Settings::default());
+    drop_files(&mut h, &[a, b]);
+    h.get_by_role_and_label(Role::ListItem, "Photo a.png")
+        .click();
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut().wait_for_thumbnails(&ctx);
+    h.run_traced();
+
+    let before = h.get_by_role_and_label(Role::Image, "a.png").rect();
+    assert!(h.query_by_role_and_label(Role::Button, "Fit").is_none());
+    h.get_by_role_and_label(Role::Button, "Zoom in").click();
+    h.run_traced();
+    let zoomed = h.get_by_role_and_label(Role::Image, "a.png").rect();
+    assert!(
+        zoomed.height() >= before.height(),
+        "{before:?} vs {zoomed:?}"
+    );
+    h.get_by_role_and_label(Role::Button, "Fit").click();
+    h.run_traced();
+    assert!(h.query_by_role_and_label(Role::Button, "Fit").is_none());
+    let reset = h.get_by_role_and_label(Role::Image, "a.png").rect();
+    assert!(
+        (reset.width() - before.width()).abs() < 1.0,
+        "{before:?} vs {reset:?}"
+    );
+
+    h.get_by_role_and_label(Role::Button, "Remove").click();
+    h.step();
+    h.state_mut().wait_for_thumbnails(&ctx);
+    h.run_traced();
+    assert_eq!(h.state().found.as_ref().unwrap().files.len(), 1);
+    h.get_by_role_and_label(Role::Image, "b.png");
+}
+
+#[test]
+fn face_model_can_be_changed_even_when_faces_is_off() {
+    use cloakframe_app::settings::FaceModel;
+    let mut h = harness(
+        Language::En,
+        Settings {
+            faces: false,
+            plates: true,
+            ..Settings::default()
+        },
+    );
+    h.run_traced();
+    h.get_by_role_and_label(Role::Button, "Settings").click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::Button, "Detection").click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::RadioButton, "Fast · YuNet")
+        .click();
+    h.run_traced();
+    assert_eq!(h.state().settings.advanced.face_model, FaceModel::Fast);
+}
+
+#[test]
+fn privacy_pill_opens_policy_summary_and_jumps_to_output_settings() {
+    let mut h = harness(Language::En, Settings::default());
+    h.run_traced();
+    h.get_by_role_and_label(Role::Button, "On-device processing")
+        .click();
+    h.run_traced();
+    h.get_by_label("Photo metadata will be removed");
+    h.get_by_label("Video audio will be kept");
+    h.get_by_role_and_label(Role::Button, "Output settings…")
+        .click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::Dialog, "Settings");
+    h.get_by_role_and_label(Role::CheckBox, "Remove audio from videos");
 }

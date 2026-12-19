@@ -158,6 +158,7 @@ pub(crate) fn paint_mark(
     rect: egui::Rect,
     mark: Mark,
     selected: bool,
+    hovered: bool,
     p: &Palette,
 ) {
     if matches!(mark, Mark::Masked | Mark::Between) {
@@ -165,6 +166,8 @@ pub(crate) fn paint_mark(
     }
     let ring = if selected {
         egui::Stroke::new(2.5, p.primary)
+    } else if hovered {
+        egui::Stroke::new(2.0, p.focus)
     } else if mark == Mark::Uncertain {
         egui::Stroke::NONE
     } else {
@@ -205,27 +208,29 @@ pub(crate) fn selection_number(
     painter: &egui::Painter,
     rect: egui::Rect,
     index: usize,
+    emphasized: bool,
     p: &Palette,
 ) {
     let clip = painter.clip_rect();
     if !clip.intersects(rect) {
         return;
     }
-    let galley = painter.layout_no_wrap(
-        (index + 1).to_string(),
-        crate::style::medium(12.),
-        p.on_primary,
-    );
-    let size = galley.size() + egui::vec2(12., 3.);
-    let y = if rect.top() - size.y - 4. < clip.top() {
-        rect.top() + 4.
+    let (bg, fg) = if emphasized {
+        (p.primary, p.on_primary)
     } else {
-        rect.top() - size.y - 3.
+        (egui::Color32::from_black_alpha(190), egui::Color32::WHITE)
+    };
+    let galley = painter.layout_no_wrap((index + 1).to_string(), crate::style::medium(11.), fg);
+    let size = galley.size() + egui::vec2(10., 2.);
+    let y = if rect.top() - size.y - 3. < clip.top() {
+        rect.top() + 3.
+    } else {
+        rect.top() - size.y - 2.
     };
     let pos = egui::pos2(rect.left(), y)
         .min(clip.max - size)
         .max(clip.min);
     let tag = egui::Rect::from_min_size(pos, size);
-    painter.rect_filled(tag, 5, p.primary);
-    painter.galley(tag.center() - galley.size() * 0.5, galley, p.on_primary);
+    painter.rect_filled(tag, 4, bg);
+    painter.galley(tag.center() - galley.size() * 0.5, galley, fg);
 }

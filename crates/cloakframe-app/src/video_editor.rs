@@ -13,7 +13,7 @@ use fluent_bundle::FluentValue;
 
 use crate::draft::{Draft, Pick};
 use crate::editor::{
-    CanvasAct, Go, Handle, Mark, View, behind_modal, dashed, hit_handle, kind_name, paint_handles,
+    CanvasTool, Handle, Mark, View, behind_modal, dashed, hit_handle, kind_name, paint_handles,
     paint_mark, resize_rect,
 };
 use crate::i18n::Translator;
@@ -21,8 +21,13 @@ use crate::lanes;
 use crate::style::{self, Palette};
 use crate::video::Clip;
 
-const TIMELINE_HEIGHT: f32 = 150.0;
 const PLAY_ROW_HEIGHT: f32 = 52.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TimelineDrag {
+    TrimStart(usize),
+    TrimEnd(usize),
+}
 
 enum Drag {
     Adding {
@@ -88,6 +93,9 @@ pub struct VideoEditor {
     focus: bool,
     /// The last frame drew the boxes, so a press can have been aimed at one.
     boxes_drawn: bool,
+    timeline_zoom: f32,
+    timeline_start: f32,
+    timeline_drag: Option<TimelineDrag>,
 }
 
 impl VideoEditor {
@@ -103,6 +111,27 @@ impl VideoEditor {
             lanes: Lanes::of(tracks),
             focus: true,
             boxes_drawn: false,
+            timeline_zoom: 1.0,
+            timeline_start: 0.0,
+            timeline_drag: None,
+        }
+    }
+
+    pub fn set_timeline_zoom(&mut self, zoom: f32, frames: u64) {
+        let zoom = zoom.clamp(1.0, 16.0);
+        let frac = self.at as f32 / frames.max(1) as f32;
+        self.timeline_zoom = zoom;
+        let span = 1.0 / zoom;
+        self.timeline_start = (frac - span / 2.0).clamp(0.0, (1.0 - span).max(0.0));
+    }
+
+    fn ensure_playhead_visible(&mut self, frames: u64) {
+        let span = 1.0 / self.timeline_zoom.max(1.0);
+        let frac = self.at as f32 / frames.max(1) as f32;
+        if frac < self.timeline_start {
+            self.timeline_start = frac.clamp(0.0, (1.0 - span).max(0.0));
+        } else if frac > self.timeline_start + span {
+            self.timeline_start = (frac - span).clamp(0.0, (1.0 - span).max(0.0));
         }
     }
 
@@ -123,6 +152,7 @@ impl VideoEditor {
     pub fn seek(&mut self, k: FrameIndex, frames: u64) {
         self.clip.stop();
         self.at = k.min(frames.saturating_sub(1));
+        self.ensure_playhead_visible(frames);
     }
 
     pub fn toggle_playback(&mut self, draft: &Draft) {
@@ -199,20 +229,22 @@ pub fn time(seconds: f64) -> String {
     format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
 }
 
-/// The frame with its boxes over the timeline; returns what the keys asked for.
+/// The frame with its boxes over the timeline; returns whether the canvas or timeline holds focus.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ui(
     ui: &mut egui::Ui,
     tr: &Translator,
     editor: &mut VideoEditor,
     controls: &mut crate::editor::ViewControls,
+    tool: CanvasTool,
+    prev_hovered: Option<Pick>,
+    next_hovered: &mut Option<Pick>,
     draft: &mut Draft,
     tracks: &[TrackSummary],
     open: bool,
-    can_approve: bool,
     help: &mut bool,
     suppress_focus: bool,
-) -> (CanvasAct, bool) {
+) -> bool {
     let ctx = ui.ctx().clone();
     editor.clip.take(&ctx);
     if let Some(e) = &editor.clip.error {
@@ -223,14 +255,14 @@ pub(crate) fn ui(
                 &[("error", FluentValue::from(e.as_str()))],
             ),
         );
-        return (CanvasAct::None, false);
+        return false;
     }
     let Some(preview) = editor.clip.preview.clone() else {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(tr.get("editor-video-loading"));
         });
-        return (CanvasAct::None, false);
+        return false;
     };
     let (w, h) = preview.size();
     let size = egui::vec2(w as f32, h as f32);
@@ -238,9 +270,13 @@ pub(crate) fn ui(
         && let Some(shown) = &editor.clip.shown
     {
         editor.at = shown.frame;
+        editor.ensure_playhead_visible(preview.frames());
     }
     ui.spacing_mut().item_spacing.y = 0.;
-    let canvas_height = (ui.available_height() - TIMELINE_HEIGHT - PLAY_ROW_HEIGHT).max(120.0);
+    let lane_rows: usize = editor.lanes.kinds.iter().map(|(_, n)| *n).sum::<usize>()
+        + usize::from(!draft.doc.video.added_tracks.is_empty());
+    let timeline_height = (62.0 + lane_rows.max(1) as f32 * 22.0).clamp(92.0, 156.0);
+    let canvas_height = (ui.available_height() - timeline_height - PLAY_ROW_HEIGHT).max(120.0);
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), canvas_height),
         egui::Sense::click_and_drag(),
@@ -346,11 +382,12 @@ pub(crate) fn ui(
     let boxes_drawn = editor.boxes_drawn
         && !controls.preview
         && !(focused && ui.input(|i| i.key_down(egui::Key::M)));
+    let pan_tool = tool == CanvasTool::Pan;
     if response.clicked_by(egui::PointerButton::Primary)
         && let Some(p) = response.interact_pointer_pos()
     {
         editor.clip.stop();
-        if boxes_drawn {
+        if boxes_drawn && !pan_tool {
             match hit(&view_now, p) {
                 Some(Pick::Track(id)) if open => {
                     draft.toggle_track(id);
@@ -366,33 +403,35 @@ pub(crate) fn ui(
         let playing = editor.clip.playing;
         editor.clip.stop();
         let middle = ui.input(|i| i.pointer.middle_down() || i.pointer.secondary_down());
-        editor.drag = Some(if middle || !open || (!boxes_drawn && !playing) {
-            Drag::Panning
-        } else if boxes_drawn
-            && let Some((track, handle, original)) = selected_handle(&view_now, p, draft)
-        {
-            draft.begin_gesture();
-            Drag::Resizing {
-                track,
-                handle,
-                original,
-            }
-        } else {
-            match hit(&view_now, p).filter(|_| boxes_drawn) {
-                Some(Pick::Manual(i)) => {
-                    draft.selected = Some(Pick::Manual(i));
-                    draft.begin_gesture();
-                    Drag::Moving {
-                        track: i,
-                        last: to_frame(&view_now, p),
-                    }
+        editor.drag = Some(
+            if middle || pan_tool || !open || (!boxes_drawn && !playing) {
+                Drag::Panning
+            } else if boxes_drawn
+                && let Some((track, handle, original)) = selected_handle(&view_now, p, draft)
+            {
+                draft.begin_gesture();
+                Drag::Resizing {
+                    track,
+                    handle,
+                    original,
                 }
-                _ => Drag::Adding {
-                    from: to_frame(&view_now, p),
-                    to: to_frame(&view_now, p),
-                },
-            }
-        });
+            } else {
+                match hit(&view_now, p).filter(|_| boxes_drawn) {
+                    Some(Pick::Manual(i)) => {
+                        draft.selected = Some(Pick::Manual(i));
+                        draft.begin_gesture();
+                        Drag::Moving {
+                            track: i,
+                            last: to_frame(&view_now, p),
+                        }
+                    }
+                    _ => Drag::Adding {
+                        from: to_frame(&view_now, p),
+                        to: to_frame(&view_now, p),
+                    },
+                }
+            },
+        );
     }
     if response.dragged()
         && let Some(p) = response.interact_pointer_pos()
@@ -456,12 +495,16 @@ pub(crate) fn ui(
         && boxes_drawn
         && let Some(p) = response.hover_pos()
     {
-        let icon = if !open {
+        let hovered_pick = hit(&view_now, p);
+        if !pan_tool {
+            *next_hovered = hovered_pick;
+        }
+        let icon = if !open || pan_tool {
             egui::CursorIcon::Grab
         } else if let Some((_, handle, _)) = selected_handle(&view_now, p, draft) {
             handle.cursor()
         } else {
-            match hit(&view_now, p) {
+            match hovered_pick {
                 Some(Pick::Manual(_)) => egui::CursorIcon::Grab,
                 Some(Pick::Track(_)) => egui::CursorIcon::PointingHand,
                 _ => egui::CursorIcon::Crosshair,
@@ -470,7 +513,6 @@ pub(crate) fn ui(
         ui.ctx().set_cursor_icon(icon);
     }
 
-    let mut act = CanvasAct::None;
     if focused {
         if controls.preview
             && !*help
@@ -482,9 +524,8 @@ pub(crate) fn ui(
             fit,
             size,
             open: open && boxes_drawn,
-            can_approve,
         };
-        act = keys(ui, editor, draft, view, &canvas, (&tracked, &manual), help);
+        keys(ui, editor, draft, view, &canvas, (&tracked, &manual), help);
         editor.holding_mask = ui.input(|i| i.key_down(egui::Key::M));
     } else {
         editor.holding_mask = false;
@@ -565,6 +606,7 @@ pub(crate) fn ui(
         }
     } else {
         let p = *Palette::of(ui);
+        let active_hover = next_hovered.or(prev_hovered);
         for r in &tracked {
             let mark = if draft.is_track_excluded(r.track) {
                 Mark::Unmasked
@@ -572,10 +614,11 @@ pub(crate) fn ui(
                 Mark::Masked
             };
             let selected = draft.selected == Some(Pick::Track(r.track));
+            let hovered = active_hover == Some(Pick::Track(r.track));
             let screen = to_screen(&view, r.bbox);
-            paint_mark(&painter, screen, mark, selected, &p);
-            if selected && let Some(index) = tracks.iter().position(|track| track.id == r.track) {
-                crate::editor::selection_number(&painter, screen, index, &p);
+            paint_mark(&painter, screen, mark, selected, hovered, &p);
+            if let Some(index) = tracks.iter().position(|track| track.id == r.track) {
+                crate::editor::selection_number(&painter, screen, index, selected || hovered, &p);
             }
         }
         for (i, b) in &manual {
@@ -589,8 +632,9 @@ pub(crate) fn ui(
                 Mark::Between
             };
             let selected = draft.selected == Some(Pick::Manual(*i));
+            let hovered = active_hover == Some(Pick::Manual(*i));
             let screen = to_screen(&view, *b);
-            paint_mark(&painter, screen, mark, selected, &p);
+            paint_mark(&painter, screen, mark, selected, hovered, &p);
             if selected && open {
                 paint_handles(&painter, screen, &p);
             }
@@ -600,13 +644,22 @@ pub(crate) fn ui(
                 origin(&view) + from.to_vec2() * view.scale,
                 origin(&view) + to.to_vec2() * view.scale,
             );
-            paint_mark(&painter, screen, Mark::Masked, false, &p);
+            paint_mark(&painter, screen, Mark::Masked, false, false, &p);
         }
     }
 
-    play_row(ui, tr, editor, draft, &preview, help);
-    let timeline_focused = timeline(ui, tr, editor, draft, tracks, &preview);
-    (act, response.has_focus() || timeline_focused)
+    play_row(ui, tr, editor, controls, draft, &preview, help);
+    let timeline_focused = timeline(
+        ui,
+        tr,
+        editor,
+        draft,
+        tracks,
+        &preview,
+        open,
+        timeline_height,
+    );
+    response.has_focus() || timeline_focused
 }
 
 /// What the keys need of the canvas: the scale that fits the frame, the frame's size, and
@@ -615,32 +668,24 @@ struct Canvas {
     fit: f32,
     size: egui::Vec2,
     open: bool,
-    can_approve: bool,
 }
 
-/// The canvas's keys; returns what the keys asked for.
+/// The canvas's keys.
 fn keys(
     ui: &egui::Ui,
     editor: &mut VideoEditor,
     draft: &mut Draft,
     view: &mut View,
-    &Canvas {
-        fit,
-        size,
-        open,
-        can_approve,
-    }: &Canvas,
+    &Canvas { fit, size, open }: &Canvas,
     (tracked, manual): (&[TrackRegion], &[(usize, Rect)]),
     help: &mut bool,
-) -> CanvasAct {
+) {
     let frames = draft.frames();
     let second = draft.second();
     let ppp = ui.ctx().pixels_per_point();
-    let mut act = CanvasAct::None;
     let events = ui.input(|i| i.events.clone());
     for event in events {
         match event {
-            egui::Event::Text(t) if t == "?" => *help = !*help,
             egui::Event::Text(t) if t == "[" || t == "]" => {
                 if let Some((problem, first)) = gap_from(draft, editor.at, t == "]") {
                     draft.selected = Some(Pick::Problem(problem));
@@ -658,19 +703,7 @@ fn keys(
                 match key {
                     egui::Key::Escape if !repeat && *help => *help = false,
                     egui::Key::Escape if !repeat => draft.selected = None,
-                    egui::Key::Enter
-                        if !repeat
-                            && m.command
-                            && open
-                            && can_approve
-                            && draft.unresolved() == 0 =>
-                    {
-                        act = CanvasAct::Approve;
-                    }
                     egui::Key::Space if !repeat => editor.toggle_playback(draft),
-                    egui::Key::Z if open && m.command && m.shift => draft.redo(),
-                    egui::Key::Z if open && m.command => draft.undo(),
-                    egui::Key::Y if open && m.command => draft.redo(),
                     egui::Key::Tab => draft.selected = cycle(draft, tracked, manual, !m.shift),
                     egui::Key::Enter if !repeat && open && !m.command => {
                         if let Some(Pick::Track(id)) = draft.selected {
@@ -726,15 +759,12 @@ fn keys(
                         let factor = 1.0 / ppp / view.scale;
                         view.zoom(factor, fit, ppp);
                     }
-                    egui::Key::PageDown if !repeat => act = CanvasAct::Go(Go::Step(1)),
-                    egui::Key::PageUp if !repeat => act = CanvasAct::Go(Go::Step(-1)),
                     _ => {}
                 }
             }
             _ => {}
         }
     }
-    act
 }
 
 fn gap_from(draft: &Draft, at: FrameIndex, forward: bool) -> Option<(usize, FrameIndex)> {
@@ -787,6 +817,7 @@ fn play_row(
     ui: &mut egui::Ui,
     tr: &Translator,
     editor: &mut VideoEditor,
+    controls: &mut crate::editor::ViewControls,
     draft: &Draft,
     preview: &Preview,
     help: &mut bool,
@@ -855,13 +886,15 @@ fn play_row(
                 );
                 let shortcuts = tr.get("editor-shortcuts");
                 let playback = tr.get("editor-video-masked");
+                let zoom_reserve = if compact { 0. } else { 92. };
                 let reserve = style::text_width(ui, &playback)
                     + ui.spacing().icon_width
                     + ui.spacing().icon_spacing
+                    + zoom_reserve
                     + if compact {
                         style::SMALL_BUTTON_HEIGHT + 16.
                     } else {
-                        style::small_width(ui, &shortcuts) + 72.
+                        style::small_width(ui, &shortcuts) + 84.
                     };
                 let width = (ui.available_width() - reserve).max(65.);
                 let full = job.text.clone();
@@ -882,7 +915,40 @@ fn play_row(
                         *help = !*help;
                     }
                     if !compact {
-                        style::keycap(ui, "M").on_hover_text(tr.get("editor-video-hold-mask"));
+                        let m_button = style::small(ui, "M", !controls.preview)
+                            .on_hover_text(tr.get("editor-video-hold-mask"));
+                        if m_button.clicked() {
+                            editor.clip.stop();
+                            controls.preview = !controls.preview;
+                            editor.request_focus();
+                        }
+                        if style::toolbar_icon(
+                            ui,
+                            &tr.get("timeline-zoom-in"),
+                            editor.timeline_zoom < 16.0,
+                            style::icon::plus,
+                        )
+                        .clicked()
+                        {
+                            editor.set_timeline_zoom(editor.timeline_zoom * 2.0, frames);
+                        }
+                        let zoom_label = format!("{}x", editor.timeline_zoom as u32);
+                        if style::small(ui, &zoom_label, true)
+                            .on_hover_text(tr.get("timeline-zoom-reset"))
+                            .clicked()
+                        {
+                            editor.set_timeline_zoom(1.0, frames);
+                        }
+                        if style::toolbar_icon(
+                            ui,
+                            &tr.get("timeline-zoom-out"),
+                            editor.timeline_zoom > 1.01,
+                            style::icon::minus,
+                        )
+                        .clicked()
+                        {
+                            editor.set_timeline_zoom(editor.timeline_zoom / 2.0, frames);
+                        }
                     }
                     let (sep, _) =
                         ui.allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover());
@@ -913,6 +979,7 @@ enum Hit {
 
 /// The ruler, each kind's tracks in rows, the drawn tracks with their keyframes, the gaps across
 /// them and the frame under review. A click moves to its frame and selects what is under it.
+#[allow(clippy::too_many_arguments)]
 fn timeline(
     ui: &mut egui::Ui,
     tr: &Translator,
@@ -920,6 +987,8 @@ fn timeline(
     draft: &mut Draft,
     tracks: &[TrackSummary],
     preview: &Preview,
+    open: bool,
+    timeline_height: f32,
 ) -> bool {
     let p = *Palette::of(ui);
     let frames = preview.frames();
@@ -931,10 +1000,10 @@ fn timeline(
     );
     let outer = egui::Rect::from_min_size(
         whole.min + egui::vec2(20.0, 6.0),
-        egui::vec2(whole.width() - 40.0, TIMELINE_HEIGHT - 14.0),
+        egui::vec2(whole.width() - 40.0, timeline_height - 14.0),
     );
     ui.allocate_rect(
-        egui::Rect::from_min_size(whole.min, egui::vec2(whole.width(), TIMELINE_HEIGHT)),
+        egui::Rect::from_min_size(whole.min, egui::vec2(whole.width(), timeline_height)),
         egui::Sense::hover(),
     );
     let names = [
@@ -999,9 +1068,14 @@ fn timeline(
         egui::vec2((width - gutter).max(1.0), ruler_height),
     );
     let frames_f = frames.max(1) as f32;
-    let x_of = |k: f32| ruler.left() + (k / frames_f) * ruler.width();
+    let visible_span = 1.0 / editor.timeline_zoom.max(1.0);
+    let max_start = (1.0 - visible_span).max(0.0);
+    editor.timeline_start = editor.timeline_start.clamp(0.0, max_start);
+    let start_f = editor.timeline_start * frames_f;
+    let span_f = (visible_span * frames_f).max(1.0);
+    let x_of = |k: f32| ruler.left() + ((k - start_f) / span_f) * ruler.width();
     let frame_at = |x: f32| {
-        (((x - ruler.left()) / ruler.width() * frames_f)
+        ((start_f + ((x - ruler.left()) / ruler.width().max(1.0)) * span_f)
             .floor()
             .max(0.0) as u64)
             .min(frames.saturating_sub(1))
@@ -1016,6 +1090,14 @@ fn timeline(
             egui::Sense::click_and_drag(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.hovered() && editor.timeline_zoom > 1.01 {
+        let scroll_x = ui.input(|i| i.smooth_scroll_delta().x);
+        if scroll_x.abs() > 0.1 {
+            editor.timeline_start = (editor.timeline_start
+                - scroll_x / ruler.width().max(1.0) * visible_span)
+                .clamp(0.0, max_start);
+        }
+    }
     if let Some(pointer) = response.interact_pointer_pos()
         && (response.clicked() || response.dragged())
     {
@@ -1028,22 +1110,26 @@ fn timeline(
         ruler_painter.vline(at.x, ruler.y_range(), egui::Stroke::new(1., p.secondary));
     }
     let total = preview.seconds(frames.saturating_sub(1));
-    let step = ruler_step(total, ruler.width());
-    let mut s = 0.0;
-    while s <= total {
+    let visible_seconds = total * f64::from(visible_span);
+    let start_seconds = total * f64::from(editor.timeline_start);
+    let step = ruler_step(visible_seconds, ruler.width());
+    let mut s = (start_seconds / step).floor() * step;
+    while s <= start_seconds + visible_seconds + step * 0.5 && s <= total + f64::EPSILON {
         let x = x_of((s / total.max(f64::EPSILON) * frames.saturating_sub(1) as f64) as f32);
-        ruler_painter.vline(
-            x,
-            ruler.bottom() - 6. ..=ruler.bottom(),
-            egui::Stroke::new(1., p.border),
-        );
-        ruler_painter.text(
-            egui::pos2(x + 4.0, ruler.center().y),
-            egui::Align2::LEFT_CENTER,
-            ruler_label(s),
-            egui::FontId::proportional(10.0),
-            p.secondary,
-        );
+        if x >= ruler.left() - 2.0 && x <= ruler.right() + 2.0 {
+            ruler_painter.vline(
+                x,
+                ruler.bottom() - 6. ..=ruler.bottom(),
+                egui::Stroke::new(1., p.border),
+            );
+            ruler_painter.text(
+                egui::pos2(x + 4.0, ruler.center().y),
+                egui::Align2::LEFT_CENTER,
+                ruler_label(s),
+                egui::FontId::proportional(10.0),
+                p.secondary,
+            );
+        }
         s += step;
     }
 
@@ -1101,7 +1187,7 @@ fn timeline(
                     let band =
                         |first: u64, last: u64| span(first, last, area.top(), content_height);
 
-                    let hit = |pos: egui::Pos2| -> Option<Hit> {
+                    let hit = |pos: egui::Pos2, draft: &Draft| -> Option<Hit> {
                         let near = |r: egui::Rect| r.expand2(egui::vec2(3.0, 1.0)).contains(pos);
                         if let Some(i) = (0..manual_spans.len()).find(|&i| {
                             let (f, l) = manual_spans[i];
@@ -1133,11 +1219,84 @@ fn timeline(
                             })
                     };
 
-                    if let Some(at) = response.interact_pointer_pos()
+                    let trim_hit = |pos: egui::Pos2| -> Option<TimelineDrag> {
+                        if !open {
+                            return None;
+                        }
+                        let edge_tol = 6.0;
+                        for (i, &(f, l)) in manual_spans.iter().enumerate() {
+                            let r = span(f, l, manual_top(i), row_height);
+                            if pos.y >= r.top() - 2.0 && pos.y <= r.bottom() + 2.0 {
+                                if (pos.x - r.left()).abs() <= edge_tol {
+                                    return Some(TimelineDrag::TrimStart(i));
+                                }
+                                if (pos.x - r.right()).abs() <= edge_tol {
+                                    return Some(TimelineDrag::TrimEnd(i));
+                                }
+                            }
+                        }
+                        None
+                    };
+                    if response.hovered() {
+                        if editor.timeline_zoom > 1.01 {
+                            let scroll_x = ui.input(|i| i.smooth_scroll_delta().x);
+                            if scroll_x.abs() > 0.1 {
+                                editor.timeline_start = (editor.timeline_start
+                                    - scroll_x / ruler.width().max(1.0) * visible_span)
+                                    .clamp(0.0, max_start);
+                            }
+                        }
+                        if let Some(pos) = response.hover_pos()
+                            && trim_hit(pos).is_some()
+                        {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        }
+                    }
+                    if response.drag_started()
+                        && let Some(pos) = ui.input(|i| i.pointer.press_origin())
+                        && let Some(trim) = trim_hit(pos)
+                    {
+                        draft.begin_gesture();
+                        editor.timeline_drag = Some(trim);
+                        match trim {
+                            TimelineDrag::TrimStart(i) | TimelineDrag::TrimEnd(i) => {
+                                draft.selected = Some(Pick::Manual(i));
+                            }
+                        }
+                    }
+                    if let Some(trim) = editor.timeline_drag {
+                        if response.dragged()
+                            && let Some(at) = response.interact_pointer_pos()
+                        {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                            let k = frame_at(at.x);
+                            match trim {
+                                TimelineDrag::TrimStart(i) => {
+                                    draft.gesture(|doc, _| {
+                                        Draft::trim_track(doc, i, k, true, frames)
+                                    });
+                                }
+                                TimelineDrag::TrimEnd(i) => {
+                                    draft.gesture(|doc, _| {
+                                        Draft::trim_track(doc, i, k, false, frames)
+                                    });
+                                }
+                            }
+                            editor.seek(k, frames);
+                        }
+                        if response.drag_stopped() {
+                            draft.end_gesture();
+                            editor.timeline_drag = None;
+                        }
+                    } else if let Some(at) = response.interact_pointer_pos()
                         && (response.clicked() || response.dragged())
                     {
                         let k = frame_at(at.x);
-                        let picked = if response.clicked() { hit(at) } else { None };
+                        let picked = if response.clicked() {
+                            hit(at, draft)
+                        } else {
+                            None
+                        };
                         match picked {
                             Some(Hit::Gap(i)) => {
                                 draft.selected = Some(Pick::Problem(i));

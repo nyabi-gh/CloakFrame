@@ -295,3 +295,78 @@ pub fn eye(p: &Painter, r: Rect, c: Color32) {
     );
     p.circle_stroke(r.center(), r.width() * 0.15, Stroke::new(1.6, c));
 }
+
+pub fn shield(p: &Painter, r: Rect, c: Color32) {
+    let stroke = Stroke::new(1.5, c);
+    p.add(Shape::closed_line(
+        vec![
+            at(r, 0.5, 0.10),
+            at(r, 0.85, 0.24),
+            at(r, 0.82, 0.56),
+            at(r, 0.5, 0.90),
+            at(r, 0.18, 0.56),
+            at(r, 0.15, 0.24),
+        ],
+        stroke,
+    ));
+    path(p, r, c, &[(9., 12.), (11.5, 14.5), (15.5, 9.5)]);
+}
+
+pub fn cursor(p: &Painter, r: Rect, c: Color32) {
+    p.add(Shape::closed_line(
+        vec![
+            at(r, 0.22, 0.14),
+            at(r, 0.22, 0.82),
+            at(r, 0.42, 0.64),
+            at(r, 0.58, 0.86),
+            at(r, 0.68, 0.80),
+            at(r, 0.54, 0.58),
+            at(r, 0.78, 0.56),
+        ],
+        Stroke::new(1.4, c),
+    ));
+}
+
+pub fn draw_box(p: &Painter, r: Rect, c: Color32) {
+    outline(
+        p,
+        Rect::from_min_max(at(r, 0.16, 0.20), at(r, 0.84, 0.80)),
+        c,
+        2.0,
+    );
+    path(p, r, c, &[(9., 12.), (15., 12.)]);
+    path(p, r, c, &[(12., 9.), (12., 15.)]);
+}
+
+pub fn hand(p: &Painter, r: Rect, c: Color32) {
+    let stroke = Stroke::new(1.4, c);
+    p.add(Shape::line(
+        vec![
+            at(r, 0.25, 0.52),
+            at(r, 0.25, 0.30),
+            at(r, 0.38, 0.30),
+            at(r, 0.38, 0.20),
+            at(r, 0.52, 0.20),
+            at(r, 0.52, 0.24),
+            at(r, 0.65, 0.24),
+            at(r, 0.65, 0.34),
+            at(r, 0.78, 0.34),
+            at(r, 0.78, 0.68),
+            at(r, 0.64, 0.86),
+            at(r, 0.34, 0.86),
+            at(r, 0.18, 0.64),
+            at(r, 0.25, 0.52),
+        ],
+        stroke,
+    ));
+}
+
+pub fn compare(p: &Painter, r: Rect, c: Color32) {
+    outline(
+        p,
+        Rect::from_min_max(at(r, 0.12, 0.20), at(r, 0.88, 0.80)),
+        c,
+        2.0,
+    );
+    path(p, r, c, &[(12., 2.), (12., 22.)]);
+}

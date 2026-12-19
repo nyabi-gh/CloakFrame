@@ -65,14 +65,14 @@ pub const LIGHT: Palette = Palette {
     body: rgb(0x393B39),
     secondary: rgb(0x656662),
     disabled: rgb(0x868883),
-    selected: rgb(0xF8E9DE),
-    needs_review: rgb(0xA34807),
-    uncertain: rgb(0xFFA838),
-    saved: rgb(0x127557),
+    selected: rgb(0xEAF1FE),
+    needs_review: rgb(0xB45309),
+    uncertain: rgb(0xF59E0B),
+    saved: rgb(0x0F7657),
     failed: rgb(0xB72938),
     primary: rgb(0xFF713D),
-    accent: rgb(0xA84012),
-    focus: rgb(0xD9551C),
+    accent: rgb(0x2557C7),
+    focus: rgb(0x2563EB),
     track: rgb(0x446997),
     manual: rgb(0x107967),
     on_primary: rgb(0x1E1C19),
@@ -92,14 +92,14 @@ pub const DARK: Palette = Palette {
     body: rgb(0xDDDFD9),
     secondary: rgb(0xB3B4AE),
     disabled: rgb(0x80827D),
-    selected: rgb(0x483025),
-    needs_review: rgb(0xFFB267),
-    uncertain: rgb(0xFFAE48),
+    selected: rgb(0x1F324D),
+    needs_review: rgb(0xFBBF24),
+    uncertain: rgb(0xF59E0B),
     saved: rgb(0x68D8B0),
     failed: rgb(0xFF9299),
     primary: rgb(0xFF8051),
-    accent: rgb(0xFF9A67),
-    focus: rgb(0xFF8050),
+    accent: rgb(0x78AEFF),
+    focus: rgb(0x60A5FA),
     track: rgb(0x8EB6EE),
     manual: rgb(0x69CFB5),
     on_primary: rgb(0x1E1C19),
@@ -660,6 +660,8 @@ pub fn segmented<T: PartialEq + Copy>(
     let spare = inner.width() - label_widths.iter().sum::<f32>();
     let needs_room = spare >= 0.0 && label_widths.iter().any(|&width| width > equal_width);
     let mut left = inner.left();
+    let mut ids = Vec::with_capacity(parts.len());
+    let mut focused_index = None;
     for (i, ((choice, text), label_width)) in parts.iter().zip(label_widths).enumerate() {
         let part_width = if needs_room {
             label_width + spare / parts.len() as f32
@@ -671,11 +673,12 @@ pub fn segmented<T: PartialEq + Copy>(
             egui::vec2(part_width, inner.height()),
         );
         left = part.right();
-        let response = ui.interact(
-            part,
-            ui.make_persistent_id(("segment", i)),
-            egui::Sense::click(),
-        );
+        let id = ui.make_persistent_id(("segment", i));
+        ids.push(id);
+        let response = ui.interact(part, id, egui::Sense::click());
+        if response.has_focus() {
+            focused_index = Some(i);
+        }
         if response.clicked() {
             *value = *choice;
         }
@@ -708,6 +711,25 @@ pub fn segmented<T: PartialEq + Copy>(
         focus_ring(ui, &response);
         if ui.is_enabled() {
             response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+    }
+    if ui.is_enabled()
+        && let Some(i) = focused_index
+        && !parts.is_empty()
+    {
+        let step = ui.input_mut(|input| {
+            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                Some(1isize)
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                Some(-1isize)
+            } else {
+                None
+            }
+        });
+        if let Some(delta) = step {
+            let next = (i as isize + delta).rem_euclid(parts.len() as isize) as usize;
+            *value = parts[next].0;
+            ui.memory_mut(|m| m.request_focus(ids[next]));
         }
     }
     *value != before
@@ -905,6 +927,7 @@ pub fn confirm_modal(
             ui.set_max_width(width);
             ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
                 node.set_role(egui::accesskit::Role::Dialog);
+                node.set_label(title);
             });
             egui::Frame::NONE
                 .inner_margin(egui::Margin {
@@ -937,7 +960,11 @@ pub fn confirm_modal(
                             if confirmed.clicked() {
                                 choice = Some(true);
                             }
-                            if outlined(ui, cancel_label).clicked() {
+                            let cancel = outlined(ui, cancel_label);
+                            if ui.memory(|m| m.focused().is_none()) {
+                                cancel.request_focus();
+                            }
+                            if cancel.clicked() {
                                 choice = Some(false);
                             }
                         },

@@ -143,6 +143,7 @@ impl AppState {
             .data(|data| data.get_temp::<f32>(key))
             .unwrap_or(limit)
             .min(limit);
+        let mut switch_yunet = false;
         egui::Panel::bottom("required-models")
             .exact_size(height)
             .frame(egui::Frame::NONE.fill(p.window))
@@ -161,13 +162,29 @@ impl AppState {
                             .inner_margin(egui::Margin::symmetric(20, 12))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     let (rect, _) = ui.allocate_exact_size(
                                         egui::Vec2::splat(18.),
                                         egui::Sense::hover(),
                                     );
                                     style::icon::download(ui.painter(), rect, p.accent);
                                     style::group_title(ui, &tr.get("models-needed"));
+                                    if missing.contains(&ModelId::Yolo5FaceN) {
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if style::small(
+                                                    ui,
+                                                    &tr.get("model-switch-mit"),
+                                                    false,
+                                                )
+                                                .clicked()
+                                                {
+                                                    switch_yunet = true;
+                                                }
+                                            },
+                                        );
+                                    }
                                 });
                                 self.models.rows_of(ui, &tr, &missing);
                             });
@@ -179,6 +196,10 @@ impl AppState {
                         .request_discard("fit model terms and download controls");
                 }
             });
+        if switch_yunet {
+            self.settings.advanced.face_model = crate::settings::FaceModel::Fast;
+            self.save_settings();
+        }
     }
 
     fn missing_models(&self) -> Vec<ModelId> {
@@ -393,7 +414,7 @@ impl AppState {
                     (Shape::Ellipse, tr.get("shape-ellipse")),
                 ];
                 ui.push_id("shape", |ui| {
-                    style::radios(ui, &mut self.settings.shape, &shapes);
+                    style::segmented(ui, &mut self.settings.shape, &shapes);
                 });
             });
         }
@@ -404,7 +425,7 @@ impl AppState {
                 (Coverage::Wide, tr.get("coverage-wide")),
             ];
             ui.push_id("coverage", |ui| {
-                style::radios(ui, &mut self.settings.coverage, &coverages);
+                style::segmented(ui, &mut self.settings.coverage, &coverages);
             });
         })
         .on_hover_text(tr.get("coverage-hint"));
@@ -579,6 +600,7 @@ impl AppState {
         };
         match run::start(request, ctx) {
             Ok(running) => {
+                self.last_removed = None;
                 self.running = Some(running);
                 self.board = Some(Board::new(Instant::now(), output, self.settings.advanced));
             }

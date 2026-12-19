@@ -35,6 +35,7 @@ pub(super) struct Asked {
 
 /// The editor's right panel: what is left to resolve and what is masked, over the item's state
 /// and the buttons that decide it. The buttons keep to the bottom; the groups above scroll.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn inspector(
     ui: &mut egui::Ui,
     tr: &Translator,
@@ -43,6 +44,8 @@ pub(super) fn inspector(
     stored: &SessionItem,
     asked: &mut Asked,
     focus: bool,
+    prev_hovered: Option<Pick>,
+    next_hovered: &mut Option<Pick>,
 ) {
     let p = *Palette::of(ui);
     let open = review.is_open(stored.item);
@@ -56,7 +59,17 @@ pub(super) fn inspector(
             .id_salt("inspector")
             .auto_shrink(false)
             .show(ui, |ui| {
-                groups(ui, tr, review, editor, stored, open, &mut focus_row)
+                groups(
+                    ui,
+                    tr,
+                    review,
+                    editor,
+                    stored,
+                    open,
+                    &mut focus_row,
+                    prev_hovered,
+                    next_hovered,
+                )
             });
     });
     let footer = ui.scope_builder(egui::UiBuilder::new().max_rect(bottom), |ui| {
@@ -102,6 +115,7 @@ pub(super) fn footer_height(ctx: &egui::Context) -> f32 {
         .unwrap_or(96.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn groups(
     ui: &mut egui::Ui,
     tr: &Translator,
@@ -110,28 +124,51 @@ fn groups(
     stored: &SessionItem,
     open: bool,
     focus_row: &mut bool,
+    prev_hovered: Option<Pick>,
+    next_hovered: &mut Option<Pick>,
 ) {
     let Some(draft) = review.drafts.get_mut(&stored.item) else {
         return;
     };
     if !draft.problems().is_empty() {
         style::group(ui, |ui| {
-            problems(ui, tr, editor, draft, stored, open, focus_row)
+            problems(ui, tr, editor, draft, stored, open, focus_row, next_hovered)
         });
     }
     match &stored.media {
         StoredMedia::Photo { detections, .. } => {
             style::group(ui, |ui| {
-                detection_list(ui, tr, draft, detections, open, focus_row)
+                detection_list(
+                    ui,
+                    tr,
+                    draft,
+                    detections,
+                    open,
+                    focus_row,
+                    prev_hovered,
+                    next_hovered,
+                )
             });
             if !draft.doc.edits.added.is_empty() {
-                style::group(ui, |ui| added_list(ui, tr, draft, open, focus_row));
+                style::group(ui, |ui| {
+                    added_list(ui, tr, draft, open, focus_row, prev_hovered, next_hovered)
+                });
             }
         }
         StoredMedia::Video { tracks, .. } => {
             if let Some(video) = &mut editor.video {
                 style::group(ui, |ui| {
-                    track_list(ui, tr, video, draft, tracks, open, focus_row)
+                    track_list(
+                        ui,
+                        tr,
+                        video,
+                        draft,
+                        tracks,
+                        open,
+                        focus_row,
+                        prev_hovered,
+                        next_hovered,
+                    )
                 });
             }
         }
@@ -159,7 +196,13 @@ fn mask_heading(ui: &mut egui::Ui, title: &str, detail: &str) {
     });
 }
 
-fn mask_row_surface(ui: &mut egui::Ui, rect: egui::Rect, row: &egui::Response, selected: bool) {
+fn mask_row_surface(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    row: &egui::Response,
+    selected: bool,
+    linked_hover: bool,
+) {
     let p = Palette::of(ui);
     let frame = rect.expand2(egui::vec2(8., 0.));
     if selected {
@@ -172,16 +215,18 @@ fn mask_row_surface(ui: &mut egui::Ui, rect: egui::Rect, row: &egui::Response, s
             2,
             p.focus,
         );
-    } else if row.hovered() {
+    } else if row.hovered() || linked_hover {
         ui.painter().rect_filled(frame, 7, p.empty);
     }
     style::focus_ring(ui, row);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn masked_row(
     ui: &mut egui::Ui,
     index: usize,
     selected: bool,
+    linked_hover: bool,
     masked: &mut bool,
     enabled: bool,
     name: &str,
@@ -193,7 +238,7 @@ fn masked_row(
     let description = format!("{name}, {detail}");
     let row = row.on_hover_cursor(egui::CursorIcon::PointingHand);
     row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &description));
-    mask_row_surface(ui, rect, &row, selected);
+    mask_row_surface(ui, rect, &row, selected, linked_hover);
     let number = (index + 1).to_string();
     let number_width = style::text_width(ui, &number).max(20.) + 4.;
     let detail_width = style::text_width(ui, detail).min(rect.width() * 0.45);
@@ -234,6 +279,7 @@ fn masked_row(
     (row, check)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn problems(
     ui: &mut egui::Ui,
     tr: &Translator,
@@ -242,6 +288,7 @@ fn problems(
     stored: &SessionItem,
     open: bool,
     focus_row: &mut bool,
+    next_hovered: &mut Option<Pick>,
 ) {
     let p = *Palette::of(ui);
     let title = tr.get("editor-problems");
@@ -281,6 +328,9 @@ fn problems(
                     })
                     .inner;
                 focus_first_row(focus_row, &picked);
+                if picked.hovered() {
+                    *next_hovered = Some(Pick::Problem(i));
+                }
                 if picked.clicked() {
                     draft.selected = Some(Pick::Problem(i));
                     if let (Some(v), Some(k)) = (editor.video.as_mut(), problem_frame(problem)) {
@@ -345,6 +395,7 @@ pub(crate) fn kind_name(kind: DetectionKind, tr: &Translator) -> String {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn detection_list(
     ui: &mut egui::Ui,
     tr: &Translator,
@@ -352,6 +403,8 @@ fn detection_list(
     detections: &[cloakframe_core::detection::Detection],
     open: bool,
     focus_row: &mut bool,
+    prev_hovered: Option<Pick>,
+    next_hovered: &mut Option<Pick>,
 ) {
     let masked = (0..detections.len())
         .filter(|&i| !draft.is_excluded(i))
@@ -364,6 +417,26 @@ fn detection_list(
         ],
     );
     mask_heading(ui, &title, &tr.get("editor-confidence"));
+    if open && detections.len() >= 2 {
+        ui.horizontal(|ui| {
+            let all_masked = masked == detections.len();
+            let label = tr.get(if all_masked {
+                "editor-unmask-all"
+            } else {
+                "editor-mask-all"
+            });
+            if style::small(ui, &label, true).clicked() {
+                let count = detections.len();
+                draft.change(|doc, _| {
+                    if all_masked {
+                        doc.edits.excluded = (0..count).collect();
+                    } else {
+                        doc.edits.excluded.clear();
+                    }
+                });
+            }
+        });
+    }
     if open && masked == 0 && draft.doc.edits.added.is_empty() {
         ui.colored_label(Palette::of(ui).needs_review, tr.get("editor-no-masks"));
     }
@@ -372,17 +445,22 @@ fn detection_list(
         for (i, d) in detections.iter().enumerate() {
             let mut on = !draft.is_excluded(i);
             let selected = draft.selected == Some(Pick::Detection(i));
+            let linked_hover = prev_hovered == Some(Pick::Detection(i));
             let score = format!("{:.0}%", d.score() * 100.);
             let (row, check) = masked_row(
                 ui,
                 i,
                 selected,
+                linked_hover,
                 &mut on,
                 open,
                 &kind_name(d.kind(), tr),
                 &score,
             );
             focus_first_row(focus_row, &row);
+            if row.hovered() || check.hovered() {
+                *next_hovered = Some(Pick::Detection(i));
+            }
             if check.changed() {
                 draft.toggle(i);
             }
@@ -399,6 +477,8 @@ fn added_list(
     draft: &mut Draft,
     open: bool,
     focus_row: &mut bool,
+    prev_hovered: Option<Pick>,
+    next_hovered: &mut Option<Pick>,
 ) {
     let title = tr.get("editor-added-title");
     style::group_title(ui, &title);
@@ -408,14 +488,18 @@ fn added_list(
         for i in 0..draft.doc.edits.added.len() {
             let name = tr.with("editor-added-area", &[("n", FluentValue::from(i + 1))]);
             let selected = draft.selected == Some(Pick::Added(i));
+            let linked_hover = prev_hovered == Some(Pick::Added(i));
             let (rect, row) = ui.allocate_exact_size(
                 egui::vec2(ui.available_width(), style::BUTTON_HEIGHT),
                 egui::Sense::click(),
             );
             let row = row.on_hover_cursor(egui::CursorIcon::PointingHand);
             focus_first_row(focus_row, &row);
+            if row.hovered() {
+                *next_hovered = Some(Pick::Added(i));
+            }
             row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &name));
-            mask_row_surface(ui, rect, &row, selected);
+            mask_row_surface(ui, rect, &row, selected, linked_hover);
             if row.clicked() {
                 draft.selected = Some(Pick::Added(i));
             }
@@ -598,6 +682,7 @@ fn short_time(seconds: f64) -> String {
 
 /// The tracks found and the ones drawn, each selecting itself and going to its frames; under
 /// them, what the selected drawn track can do.
+#[allow(clippy::too_many_arguments)]
 fn track_list(
     ui: &mut egui::Ui,
     tr: &Translator,
@@ -606,6 +691,8 @@ fn track_list(
     tracks: &[cloakframe_engine::video::tracking::TrackSummary],
     open: bool,
     focus_row: &mut bool,
+    prev_hovered: Option<Pick>,
+    next_hovered: &mut Option<Pick>,
 ) {
     let p = *Palette::of(ui);
     let masked = tracks
@@ -620,6 +707,27 @@ fn track_list(
         ],
     );
     mask_heading(ui, &title, &tr.get("editor-range"));
+    if open && tracks.len() >= 2 {
+        ui.horizontal(|ui| {
+            let all_masked = masked == tracks.len();
+            let label = tr.get(if all_masked {
+                "editor-unmask-all"
+            } else {
+                "editor-mask-all"
+            });
+            if style::small(ui, &label, true).clicked() {
+                let ids: Vec<_> = tracks.iter().map(|t| t.id).collect();
+                draft.change(|doc, _| {
+                    if all_masked {
+                        doc.video.excluded_tracks = ids;
+                        doc.video.excluded_tracks.sort_unstable();
+                    } else {
+                        doc.video.excluded_tracks.clear();
+                    }
+                });
+            }
+        });
+    }
     if open && masked == 0 && draft.doc.video.added_tracks.is_empty() {
         ui.colored_label(p.needs_review, tr.get("editor-no-masks"));
     }
@@ -632,6 +740,7 @@ fn track_list(
         )
     };
     let mut go_to = None;
+    let mut remove_manual = None;
     a11y::list(ui, &title, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for (index, t) in tracks.iter().enumerate() {
@@ -643,16 +752,21 @@ fn track_list(
                 kind
             };
             let selected = draft.selected == Some(Pick::Track(t.id));
+            let linked_hover = prev_hovered == Some(Pick::Track(t.id));
             let (row, check) = masked_row(
                 ui,
                 index,
                 selected,
+                linked_hover,
                 &mut on,
                 open,
                 &name,
                 &span(t.first, t.last),
             );
             focus_first_row(focus_row, &row);
+            if row.hovered() || check.hovered() {
+                *next_hovered = Some(Pick::Track(t.id));
+            }
             if check.changed() {
                 draft.toggle_track(t.id);
             }
@@ -675,6 +789,7 @@ fn track_list(
             .collect();
         for (i, (first, last)) in spans.into_iter().enumerate() {
             let selected = draft.selected == Some(Pick::Manual(i));
+            let linked_hover = prev_hovered == Some(Pick::Manual(i));
             let drawn = tr.with("editor-drawn-item", &[("n", FluentValue::from(i + 1))]);
             let detail = span(first, last);
             let (rect, row) = ui.allocate_exact_size(
@@ -683,31 +798,40 @@ fn track_list(
             );
             let row = row.on_hover_cursor(egui::CursorIcon::PointingHand);
             focus_first_row(focus_row, &row);
+            if row.hovered() {
+                *next_hovered = Some(Pick::Manual(i));
+            }
             row.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("{drawn}, {detail}"))
             });
-            mask_row_surface(ui, rect, &row, selected);
-            let painter = ui.painter();
-            painter.text(
-                rect.left_center(),
-                egui::Align2::LEFT_CENTER,
-                &drawn,
-                egui::FontId::proportional(13.0),
-                p.text,
-            );
-            painter.text(
-                rect.right_center(),
-                egui::Align2::RIGHT_CENTER,
-                &detail,
-                egui::FontId::proportional(12.0),
-                p.secondary,
-            );
+            mask_row_surface(ui, rect, &row, selected, linked_hover);
             if row.clicked() {
                 draft.selected = Some(Pick::Manual(i));
                 go_to = Some((first, last));
             }
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.style_mut().interaction.selectable_labels = false;
+                    ui.label(egui::RichText::new(&drawn).size(13.0).color(p.text));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if open
+                            && style::icon_button(ui, &tr.get("editor-remove"), style::icon::close)
+                                .clicked()
+                        {
+                            remove_manual = Some(i);
+                        }
+                        ui.label(egui::RichText::new(&detail).size(12.0).color(p.secondary));
+                    });
+                },
+            );
         }
     });
+    if let Some(i) = remove_manual {
+        draft.remove_track(i);
+    }
     if let Some((first, last)) = go_to {
         video.seek(video.at.clamp(first, last), draft.frames());
     }

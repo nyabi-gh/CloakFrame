@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use super::{Go, ReviewScreen, file_name, place, row, step_from};
+use super::{CanvasTool, Go, ReviewScreen, file_name, place, row, step_from};
 use crate::i18n::Translator;
 use crate::style::{self, Palette, icon};
 
@@ -30,18 +30,20 @@ impl ReviewScreen {
         let place = place(&self.review, item, tr);
         let fit = tr.get("editor-fit");
         let preview = tr.get("editor-preview-toggle");
-        let text = bar.width() >= 790.;
+        let is_photo = editor.picture.is_some();
+        let text = bar.width() >= 860.;
         let preview_width = if text {
             style::text_width(ui, &preview) + 44.
         } else {
             style::BUTTON_HEIGHT
         };
-        let width = 6. * style::BUTTON_HEIGHT
+        let extra_tools = if is_photo { 2.0 } else { 1.0 };
+        let width = (6. + extra_tools) * style::BUTTON_HEIGHT
             + 3. * DIVIDER_WIDTH
             + SCALE_WIDTH
             + style::button_width(ui, &fit, false)
             + preview_width
-            + 11. * SPACE;
+            + (11. + extra_tools) * SPACE;
         let right = bar.right() - 16.;
         let start = right - width;
         let mut go = None;
@@ -50,7 +52,14 @@ impl ReviewScreen {
             egui::Rect::from_x_y_ranges(title_left + 12. ..=start - 12., bar.y_range()),
             |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-                let back = style::plain(ui, format!("‹ {}", tr.get("editor-back")));
+                let back = style::action(
+                    ui,
+                    &tr.get("editor-back"),
+                    true,
+                    egui::Vec2::ZERO,
+                    Some(icon::previous),
+                    false,
+                );
                 if back.on_hover_text(folder).clicked() {
                     go = Some(Go::Queue);
                 }
@@ -103,6 +112,16 @@ impl ReviewScreen {
                 {
                     d.redo();
                 }
+                let pan_active = editor.tool == CanvasTool::Pan;
+                if style::icon_toggle(ui, &tr.get("editor-tool-pan"), pan_active, icon::hand)
+                    .clicked()
+                {
+                    editor.tool = if pan_active {
+                        CanvasTool::Edit
+                    } else {
+                        CanvasTool::Pan
+                    };
+                }
                 divider(ui);
                 let mut zoom = None;
                 if style::toolbar_icon(ui, &tr.get("editor-zoom-out"), scale.is_some(), icon::minus)
@@ -117,7 +136,8 @@ impl ReviewScreen {
                         scale.is_some(),
                         egui::Button::new(egui::RichText::new(&label).font(style::medium(13.)))
                             .min_size(egui::vec2(SCALE_WIDTH, style::BUTTON_HEIGHT))
-                            .frame_when_inactive(false),
+                            .corner_radius(style::BUTTON_RADIUS)
+                            .stroke(egui::Stroke::new(1., p.faint_line)),
                     )
                     .on_hover_text(&actual)
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -150,6 +170,19 @@ impl ReviewScreen {
                     }
                 }
                 divider(ui);
+                if is_photo
+                    && style::icon_toggle(
+                        ui,
+                        &tr.get("editor-live-mask"),
+                        editor.live_mask,
+                        icon::compare,
+                    )
+                    .clicked()
+                {
+                    editor.live_mask = !editor.live_mask;
+                    editor.focus = true;
+                    ui.ctx().request_repaint();
+                }
                 let active = editor.controls.preview
                     || editor.previewing
                     || editor.video.as_ref().is_some_and(|v| v.holding_mask);

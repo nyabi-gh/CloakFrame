@@ -187,18 +187,28 @@ impl Models {
     }
 
     /// Every model's row and the folder they are kept in, for the settings dialog.
-    pub fn rows(&mut self, ui: &mut egui::Ui, tr: &Translator) {
+    /// Returns the folder path if the user clicked to open it.
+    pub fn rows(&mut self, ui: &mut egui::Ui, tr: &Translator) -> Option<PathBuf> {
         let all: Vec<ModelId> = MODEL_FILES.iter().map(|f| f.model).collect();
         self.rows_of(ui, tr, &all);
+        let mut open = None;
         if let Some(folder) = &self.folder {
             let path = folder.display().to_string();
             let p = Palette::of(ui);
-            ui.label(
-                egui::RichText::new(tr.with("models-folder", &[("path", FluentValue::from(path))]))
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new(
+                        tr.with("models-folder", &[("path", FluentValue::from(path))]),
+                    )
                     .size(12.0)
                     .color(p.secondary),
-            );
+                );
+                if style::small(ui, &tr.get("models-open-folder"), true).clicked() {
+                    open = Some(folder.clone());
+                }
+            });
         }
+        open
     }
 
     /// One row per model of `only`: its name and size, whether it is here, and its terms, which
@@ -255,11 +265,20 @@ impl Models {
             if let Some(download) = downloading {
                 ui.horizontal(|ui| {
                     let received = download.received.load(Ordering::Relaxed);
+                    let fraction = (received as f32 / file.size.max(1) as f32).clamp(0.0, 1.0);
+                    let progress_text = format!(
+                        "{:.1} / {:.1} MB ({:.0}%)",
+                        received as f64 / 1_048_576.0,
+                        file.size as f64 / 1_048_576.0,
+                        fraction * 100.0
+                    );
                     let cancel = tr.get("cancel");
                     let width = ui.available_width()
+                        - style::text_width(ui, &progress_text)
                         - style::button_width(ui, &cancel, false)
-                        - ui.spacing().item_spacing.x;
-                    style::progress_bar(ui, received as f32 / file.size as f32, width.max(40.));
+                        - 2.0 * ui.spacing().item_spacing.x;
+                    style::progress_bar(ui, fraction, width.max(40.));
+                    ui.label(small(progress_text));
                     if style::plain(ui, cancel).clicked() {
                         stop = Some(model);
                     }

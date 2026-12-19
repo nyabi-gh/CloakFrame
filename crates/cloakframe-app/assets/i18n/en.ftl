@@ -505,7 +505,7 @@ result-title-review = Detection results
 editor-back = List
 drop-formats = JPG, PNG, WebP, TIFF, BMP · MP4, MOV, M4V, WebM
 strength-hint = Higher makes the mosaic blocks larger and hides more detail.
-face-model-disabled = Turn on Faces on the main screen to choose a face model.
+face-model-disabled = Faces is currently off on the main screen; this model applies when Faces is enabled.
 model-download-accept = Accept the terms before downloading.
 leave-review-title = Leave this review?
 leave-review-body-rendering = Some items are still saving. Leaving cancels them, and unapproved edits are lost.
@@ -585,3 +585,32 @@ result-photo = Photo preview
 result-copy = Saved copy
 result-original = Original
 result-no-preview = Preview unavailable
+privacy-metadata-stripped = Photo metadata will be removed
+privacy-open-output = Output settings…
+inputs-removed-undo = { $count ->
+    [one] Removed one file from the list.
+   *[other] Removed { $count } files from the list.
+}
+models-open-folder = Open Folder
+model-switch-mit = Use MIT model (YuNet)
+result-compare-split = Split
+result-compare-side = Side by side
+result-compare-drag-hint = Drag the divider to compare original and saved copy.
+run-open-output = Open Output Folder
+item-compare = Compare
+editor-tool-pan = Pan view (H)
+editor-live-mask = Show mask while editing
+editor-mask-all = Mask all
+editor-unmask-all = Unmask all
+review-approve-ready = Approve Ready
+review-approve-ready-title = Approve all items without warnings?
+review-approve-ready-body = { $count ->
+    [one] Save one item that has no unresolved problems.
+   *[other] Save { $count } items that have no unresolved problems.
+}
+review-approve-ready-confirm = Approve and Save All
+review-filter-problems = With problems
+review-filter-ready = Ready
+timeline-zoom-in = Zoom in timeline
+timeline-zoom-out = Zoom out timeline
+timeline-zoom-reset = Reset timeline zoom

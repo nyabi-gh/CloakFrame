@@ -12,7 +12,7 @@ use cloakframe_engine::session::{SessionItem, StoredMedia};
 use eframe::egui;
 use fluent_bundle::FluentValue;
 
-use crate::draft::{Doc, Draft};
+use crate::draft::{Doc, Draft, Pick};
 use crate::i18n::Translator;
 use crate::review::{Review, Status};
 use crate::style::{self, Palette};
@@ -55,6 +55,15 @@ pub struct ReviewScreen {
     pub editor: Option<Editor>,
     thumbnails: Option<Thumbnails>,
     pub confirm: Option<Confirm>,
+    queue_filter: queue_view::QueueFilter,
+    confirm_approve_ready: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CanvasTool {
+    #[default]
+    Edit,
+    Pan,
 }
 
 /// How the photo sits in the canvas: `scale` points per photo pixel, `center` the photo point
@@ -103,6 +112,9 @@ pub struct Editor {
     pub view: Option<View>,
     pub help: bool,
     pub previewing: bool,
+    pub live_mask: bool,
+    pub tool: CanvasTool,
+    pub hovered: Option<Pick>,
     controls: ViewControls,
     drag: Option<Drag>,
     /// The document the masking preview was last made of, and its number.
@@ -128,6 +140,9 @@ impl Editor {
             view: None,
             help: false,
             previewing: false,
+            live_mask: false,
+            tool: CanvasTool::Edit,
+            hovered: None,
             controls: ViewControls::default(),
             drag: None,
             previewed: None,
@@ -172,6 +187,8 @@ impl ReviewScreen {
             editor: None,
             thumbnails: None,
             confirm: None,
+            queue_filter: queue_view::QueueFilter::All,
+            confirm_approve_ready: false,
         }
     }
 
@@ -204,6 +221,12 @@ impl ReviewScreen {
         self.editor.is_some()
     }
 
+    pub fn has_modal(&self) -> bool {
+        self.confirm.is_some()
+            || self.confirm_approve_ready
+            || self.editor.as_ref().is_some_and(|e| e.help)
+    }
+
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -218,6 +241,7 @@ impl ReviewScreen {
             None
         };
         self.confirm_dialog(&ctx, tr);
+        self.approve_ready_dialog(&ctx, tr);
         act
     }
 
@@ -277,13 +301,62 @@ impl ReviewScreen {
         let mut asked = Asked::default();
         let open = self.review.is_open(item);
         let can_approve = editor.can_approve(&ctx);
-        let switch_pane =
-            !editor.help && self.confirm.is_none() && ui.input(|i| i.key_pressed(egui::Key::F6));
+        let modal_open = editor.help || self.confirm.is_some() || self.confirm_approve_ready;
+        // Editor-level shortcuts work regardless of whether focus is on the canvas or inspector.
+        if !modal_open {
+            let allow_edit = open && !editor.previewing && !editor.controls.preview;
+            let unresolved = self.review.drafts.get(&item).map_or(0, Draft::unresolved);
+            ui.input_mut(|input| {
+                if editor.controls.preview
+                    && input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                {
+                    editor.controls.preview = false;
+                }
+                if input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
+                    && allow_edit
+                    && can_approve
+                    && unresolved == 0
+                {
+                    asked.decide = Some(Action::Approve);
+                }
+                if allow_edit {
+                    if input.consume_key(
+                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                        egui::Key::Z,
+                    ) || input.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)
+                    {
+                        if let Some(draft) = self.review.drafts.get_mut(&item) {
+                            draft.redo();
+                        }
+                    } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)
+                        && let Some(draft) = self.review.drafts.get_mut(&item)
+                    {
+                        draft.undo();
+                    }
+                }
+                if input.consume_key(egui::Modifiers::NONE, egui::Key::PageDown) {
+                    asked.go = Some(Go::Step(1));
+                } else if input.consume_key(egui::Modifiers::NONE, egui::Key::PageUp) {
+                    asked.go = Some(Go::Step(-1));
+                }
+            });
+            let toggled_help = ui.input(|i| {
+                i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Text(t) if t == "?"))
+            });
+            if toggled_help {
+                editor.help = !editor.help;
+            }
+        }
+        let prev_hovered = editor.hovered;
+        let mut next_hovered = None;
+        let switch_pane = !modal_open && ui.input(|i| i.key_pressed(egui::Key::F6));
         let p = *Palette::of(ui);
         let whole = ui.max_rect();
         let (left, right) = whole.split_left_right_at_x(whole.right() - style::INSPECTOR_WIDTH);
         // Lay out canvas before inspector so Tab and AccessKit read left-to-right.
-        let (act, left_focused) = ui
+        let left_focused = ui
             .scope_builder(
                 egui::UiBuilder::new()
                     .max_rect(left)
@@ -292,7 +365,7 @@ impl ReviewScreen {
                     ui.set_clip_rect(left.intersect(ui.clip_rect()));
                     let overlay = self.review.overlay();
                     let Some(draft) = self.review.drafts.get_mut(&item) else {
-                        return (CanvasAct::None, false);
+                        return false;
                     };
                     match &stored.media {
                         StoredMedia::Photo { detections, .. } => {
@@ -310,8 +383,9 @@ impl ReviewScreen {
                                         &self.review.options,
                                         overlay,
                                         open,
-                                        can_approve,
                                         switch_pane,
+                                        prev_hovered,
+                                        &mut next_hovered,
                                     )
                                 })
                                 .inner;
@@ -322,17 +396,19 @@ impl ReviewScreen {
                         }
                         StoredMedia::Video { tracks, .. } => {
                             let Some(video) = &mut editor.video else {
-                                return (CanvasAct::None, false);
+                                return false;
                             };
                             video_editor::ui(
                                 ui,
                                 tr,
                                 video,
                                 &mut editor.controls,
+                                editor.tool,
+                                prev_hovered,
+                                &mut next_hovered,
                                 draft,
                                 tracks,
                                 open,
-                                can_approve,
                                 &mut editor.help,
                                 switch_pane,
                             )
@@ -341,7 +417,6 @@ impl ReviewScreen {
                 },
             )
             .inner;
-        apply_canvas_act(act, &mut asked);
         if switch_pane && !editor.help {
             if !left_focused {
                 if let Some(video) = &mut editor.video {
@@ -366,9 +441,15 @@ impl ReviewScreen {
                     &stored,
                     &mut asked,
                     switch_pane && !editor.help && left_focused,
+                    prev_hovered,
+                    &mut next_hovered,
                 );
             },
         );
+        editor.hovered = next_hovered;
+        if editor.hovered != prev_hovered {
+            ctx.request_repaint();
+        }
         ui.painter().vline(
             right.left() + 0.5,
             whole.y_range(),
@@ -404,6 +485,53 @@ impl ReviewScreen {
         match self.review.next_open(item) {
             Some(next) => self.open_item(next, ctx),
             None => self.editor = None,
+        }
+    }
+
+    fn approve_ready_dialog(&mut self, ctx: &egui::Context, tr: &Translator) {
+        if !self.confirm_approve_ready {
+            return;
+        }
+        let ready: Vec<ItemId> = self
+            .review
+            .order
+            .iter()
+            .filter(|item| {
+                self.review.is_open(item.item)
+                    && self
+                        .review
+                        .drafts
+                        .get(&item.item)
+                        .is_some_and(|d| d.unresolved() == 0)
+            })
+            .map(|item| item.item)
+            .collect();
+        if ready.is_empty() {
+            self.confirm_approve_ready = false;
+            return;
+        }
+        let title = tr.get("review-approve-ready-title");
+        let body = tr.with(
+            "review-approve-ready-body",
+            &[("count", FluentValue::from(ready.len()))],
+        );
+        match style::confirm_modal(
+            ctx,
+            "review-approve-ready",
+            &title,
+            &body,
+            &tr.get("review-approve-ready-confirm"),
+            &tr.get("confirm-cancel"),
+            false,
+        ) {
+            Some(true) => {
+                self.confirm_approve_ready = false;
+                for item in ready {
+                    self.review.decide(item, Action::Approve, None);
+                }
+            }
+            Some(false) => self.confirm_approve_ready = false,
+            None => {}
         }
     }
 
@@ -455,20 +583,6 @@ pub(crate) enum Go {
     Step(isize),
     /// Decide again under a free name the engine suggested.
     Rename(String),
-}
-
-pub(crate) enum CanvasAct {
-    None,
-    Go(Go),
-    Approve,
-}
-
-fn apply_canvas_act(act: CanvasAct, asked: &mut Asked) {
-    match act {
-        CanvasAct::None => {}
-        CanvasAct::Go(step) => asked.go = Some(step),
-        CanvasAct::Approve => asked.decide = Some(Action::Approve),
-    }
 }
 
 fn file_name(item: &SessionItem) -> String {
@@ -654,6 +768,7 @@ fn shortcuts(ctx: &egui::Context, tr: &Translator, open: &mut bool, video: bool)
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
                 node.set_role(egui::accesskit::Role::Dialog);
+                node.set_label(title.as_str());
             });
             egui::Frame::NONE
                 .inner_margin(egui::Margin::symmetric(24, 14))
