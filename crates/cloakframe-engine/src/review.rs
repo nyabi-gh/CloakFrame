@@ -206,7 +206,25 @@ pub fn apply(
     decisions: &ReviewDecisions,
     fingerprint: impl Fn(&Path) -> Fingerprint,
 ) -> Applied {
-    apply_with_probe(session, decisions, fingerprint, NameRule::probe)
+    apply_with_probe(
+        session,
+        decisions,
+        |item| fingerprint(&item.input),
+        NameRule::probe,
+    )
+}
+
+pub fn apply_with_processor(
+    session: &mut Session,
+    decisions: &ReviewDecisions,
+    processor: &impl crate::run::ItemProcessor,
+) -> Applied {
+    apply_with_probe(
+        session,
+        decisions,
+        |item| processor.review_fingerprint(&item.input, item.revision.key().settings),
+        NameRule::probe,
+    )
 }
 
 /// Rebinds every remaining item's settings digest when the reviewer updates render settings in an
@@ -236,7 +254,7 @@ pub fn rebind_settings(session: &mut Session, fingerprint: impl Fn(&Path) -> Fin
 fn apply_with_probe(
     session: &mut Session,
     decisions: &ReviewDecisions,
-    fingerprint: impl Fn(&Path) -> Fingerprint,
+    fingerprint: impl Fn(&SessionItem) -> Fingerprint,
     probe: impl Fn(&Path) -> NameRule,
 ) -> Applied {
     let mut applied = Applied::default();
@@ -260,13 +278,9 @@ fn apply_with_probe(
         let folder = stored.destination.parent().unwrap_or(Path::new(""));
         let (key, rule) = folder_key(&output, folder, &mut rules, &probe);
         let names = claimed.entry(key).or_default();
-        match check(
-            stored,
-            decision,
-            fingerprint(&stored.input),
-            &output,
-            |name| names.contains(&rule.key(name)),
-        ) {
+        match check(stored, decision, fingerprint(stored), &output, |name| {
+            names.contains(&rule.key(name))
+        }) {
             Ok(accepted) => {
                 let name = accepted
                     .destination
@@ -778,7 +792,7 @@ mod tests {
                     &ReviewDecisions {
                         items: vec![decide(0, Action::ExportWithWarnings), second],
                     },
-                    same_settings,
+                    |item| same_settings(&item.input),
                     |_| NameRule {
                         ignores_case: aliases && case_variant,
                         ignores_normalization: aliases && !case_variant,

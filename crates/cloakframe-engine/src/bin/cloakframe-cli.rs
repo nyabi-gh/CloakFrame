@@ -22,7 +22,7 @@ use cloakframe_engine::model_files::{MODEL_FILES, ModelStore, Status, model_file
 use cloakframe_engine::photo::mask::load_overlay;
 use cloakframe_engine::photo::metadata::MetadataPolicy;
 use cloakframe_engine::photo::process::{PhotoProcessor, PhotoSettings};
-use cloakframe_engine::review::{ReviewDecisions, apply};
+use cloakframe_engine::review::{ReviewDecisions, apply_with_processor};
 use cloakframe_engine::run::{ItemProcessor, Job, RunReport, start_under};
 use cloakframe_engine::scan::{ScanRequest, scan};
 use cloakframe_engine::session::{SessionError, SessionId, SessionLock, SessionStore, StoredMedia};
@@ -962,9 +962,7 @@ fn review_with<P: ItemProcessor>(
     )
     .map_err(|e| failed(format!("the decisions file is not valid: {e}")))?;
 
-    let applied = apply(&mut session, &decisions, |input| {
-        processor.fingerprint(input)
-    });
+    let applied = apply_with_processor(&mut session, &decisions, &processor);
     for (item, rejection) in &applied.rejected {
         out(format_args!("{}\trefused\t{rejection}", item.0));
     }

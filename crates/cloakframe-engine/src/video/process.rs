@@ -82,10 +82,21 @@ impl Default for VideoSettings {
 
 impl VideoSettings {
     fn digest(&self) -> Digest {
+        self.style_digest(true)
+    }
+
+    fn review_digest(&self, expected: Digest) -> Digest {
+        crate::identity::review_digest(&self.style, expected, |extended| {
+            self.style_digest(extended)
+        })
+    }
+
+    fn style_digest(&self, extended: bool) -> Digest {
         let s = &self.style;
+        let extra = crate::identity::style_suffix(s, extended);
         let mut h = Sha256::new();
         h.update(format!(
-            "codec {:?} quality {:?} hardware {} audio removed {}\nstyle {:?} {:?} padding {:08x} soft {} mosaic {} blur {} fill {:02x}{:02x}{:02x}\n",
+            "codec {:?} quality {:?} hardware {} audio removed {}\nstyle {:?} {:?} padding {:08x} soft {} mosaic {}{extra}\n",
             self.codec,
             self.quality,
             self.hardware_encode,
@@ -95,10 +106,6 @@ impl VideoSettings {
             s.padding.ratio().to_bits(),
             s.soft_edges,
             s.mosaic_strength.cells(),
-            s.blur_strength.level(),
-            s.fill_color.r,
-            s.fill_color.g,
-            s.fill_color.b,
         ));
         h.update(self.analysis.digest().0);
         for m in &self.masks {
@@ -974,6 +981,13 @@ impl ItemProcessor for VideoProcessor {
         }
     }
 
+    fn review_fingerprint(&self, _: &Path, expected: Digest) -> Fingerprint {
+        Fingerprint {
+            models: self.settings.analysis.models.digest(),
+            settings: self.settings.review_digest(expected),
+        }
+    }
+
     fn fingerprint(&self, _: &Path) -> Fingerprint {
         Fingerprint {
             models: self.settings.analysis.models.digest(),
@@ -984,6 +998,19 @@ impl ItemProcessor for VideoProcessor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_review_digest() {
+        let old = Digest([
+            3, 255, 27, 241, 251, 51, 119, 246, 236, 113, 107, 13, 178, 138, 155, 175, 33, 51, 228,
+            169, 235, 244, 189, 38, 194, 64, 154, 255, 235, 69, 103, 249,
+        ]);
+        let mut settings = VideoSettings::default();
+        assert_eq!(settings.review_digest(old), old);
+        assert_eq!(settings.review_digest(settings.digest()), settings.digest());
+        settings.style.fill_color = cloakframe_core::mask::FillColor::WHITE;
+        assert_ne!(settings.review_digest(old), old);
+    }
+
     use super::*;
     use crate::detect::{DetectorHandle, NoDetections};
     use crate::events::ProgressBoard;

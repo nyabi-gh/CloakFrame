@@ -250,6 +250,11 @@ pub trait ItemProcessor: Send + Sync + 'static {
     /// What besides the input decides the results of `input`. A stored review is bound to it, so
     /// changing models or settings invalidates earlier review decisions.
     fn fingerprint(&self, input: &Path) -> Fingerprint;
+
+    /// Accept an older settings encoding only when it describes the same processor.
+    fn review_fingerprint(&self, input: &Path, _expected: Digest) -> Fingerprint {
+        self.fingerprint(input)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

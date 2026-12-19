@@ -215,16 +215,19 @@ impl ReviewScreen {
                         }
                         let (waiting_all, kept_all): (Vec<&SessionItem>, Vec<&SessionItem>) =
                             review.order.iter().partition(|i| to_review(review, i));
-                        let problems_count = waiting_all
-                            .iter()
-                            .filter(|i| {
-                                review
+                        let ready = |item: &&SessionItem| {
+                            review.is_open(item.item)
+                                && review
                                     .drafts
-                                    .get(&i.item)
-                                    .is_some_and(|d| d.unresolved() > 0)
-                            })
-                            .count();
-                        let ready_count = waiting_all.len().saturating_sub(problems_count);
+                                    .get(&item.item)
+                                    .is_some_and(|d| d.unresolved() == 0)
+                        };
+                        let saved = |item: &&SessionItem| {
+                            matches!(review.status(item.item), Status::Saved(_))
+                        };
+                        let ready_count = waiting_all.iter().copied().filter(ready).count();
+                        let problems_count = waiting_all.len() - ready_count;
+                        let saved_count = kept_all.iter().copied().filter(saved).count();
                         let filter_choices: Vec<_> = [
                             (QueueFilter::All, review.order.len(), "result-all"),
                             (
@@ -233,7 +236,7 @@ impl ReviewScreen {
                                 "review-filter-problems",
                             ),
                             (QueueFilter::Ready, ready_count, "review-filter-ready"),
-                            (QueueFilter::Saved, kept_all.len(), "result-saved"),
+                            (QueueFilter::Saved, saved_count, "result-saved"),
                         ]
                         .into_iter()
                         .filter(|(_, count, _)| *count > 0)
@@ -270,28 +273,15 @@ impl ReviewScreen {
                         ui.add_space(10.0);
                         let waiting: Vec<&SessionItem> = match *filter {
                             QueueFilter::All => waiting_all,
-                            QueueFilter::Problems => waiting_all
-                                .into_iter()
-                                .filter(|i| {
-                                    review
-                                        .drafts
-                                        .get(&i.item)
-                                        .is_some_and(|d| d.unresolved() > 0)
-                                })
-                                .collect(),
-                            QueueFilter::Ready => waiting_all
-                                .into_iter()
-                                .filter(|i| {
-                                    review
-                                        .drafts
-                                        .get(&i.item)
-                                        .is_none_or(|d| d.unresolved() == 0)
-                                })
-                                .collect(),
+                            QueueFilter::Problems => {
+                                waiting_all.into_iter().filter(|i| !ready(i)).collect()
+                            }
+                            QueueFilter::Ready => waiting_all.into_iter().filter(ready).collect(),
                             QueueFilter::Saved => Vec::new(),
                         };
                         let kept: Vec<&SessionItem> = match *filter {
-                            QueueFilter::All | QueueFilter::Saved => kept_all,
+                            QueueFilter::All => kept_all,
+                            QueueFilter::Saved => kept_all.into_iter().filter(saved).collect(),
                             QueueFilter::Problems | QueueFilter::Ready => Vec::new(),
                         };
                         let title = tr.get("review-queue");
@@ -301,7 +291,7 @@ impl ReviewScreen {
                                     if flagged { p.body } else { p.saved },
                                     tr.get("review-done"),
                                 );
-                            } else {
+                            } else if *filter == QueueFilter::All && review.is_rendering() {
                                 ui.horizontal(|ui| {
                                     ui.spinner();
                                     ui.label(tr.get("review-in-progress"));
@@ -319,11 +309,12 @@ impl ReviewScreen {
                         }
                         if !kept.is_empty() {
                             ui.add_space(18.0);
-                            let title = tr.get(if review.is_rendering() {
-                                "review-saving"
-                            } else {
-                                "review-kept"
-                            });
+                            let title =
+                                tr.get(if *filter == QueueFilter::All && review.is_rendering() {
+                                    "review-saving"
+                                } else {
+                                    "review-kept"
+                                });
                             style::group_title(ui, &title);
                             ui.add_space(6.0);
                             let tiles = Tiles {

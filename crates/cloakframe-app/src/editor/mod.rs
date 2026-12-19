@@ -314,7 +314,10 @@ impl ReviewScreen {
         let mut asked = Asked::default();
         let open = self.review.is_open(item);
         let can_approve = editor.can_approve(&ctx);
-        let modal_open = editor.help || self.confirm.is_some() || self.confirm_approve_ready;
+        let modal_open = !ui.memory(|m| m.allows_interaction(ui.layer_id()))
+            || editor.help
+            || self.confirm.is_some()
+            || self.confirm_approve_ready;
         // Editor-level shortcuts work regardless of whether focus is on the canvas or inspector.
         if !modal_open {
             let allow_edit = open && !editor.previewing && !editor.controls.preview;

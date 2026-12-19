@@ -62,6 +62,16 @@ impl PhotoSettings {
     /// The models are the fingerprint's other half; the thresholds of a kind the models do not
     /// detect change nothing.
     fn digest(&self) -> Digest {
+        self.style_digest(true)
+    }
+
+    fn review_digest(&self, expected: Digest) -> Digest {
+        crate::identity::review_digest(&self.style, expected, |extended| {
+            self.style_digest(extended)
+        })
+    }
+
+    fn style_digest(&self, extended: bool) -> Digest {
         let mut h = Sha256::new();
         for kind in self.models.ids().map(|id| id.kind()) {
             let t = self.thresholds.of(kind);
@@ -77,17 +87,14 @@ impl PhotoSettings {
         }
         h.update(format!("tiles {}\n", self.tiles));
         let s = &self.style;
+        let extra = crate::identity::style_suffix(s, extended);
         h.update(format!(
-            "style {:?} {:?} padding {:08x} soft {} mosaic {} blur {} fill {:02x}{:02x}{:02x}\nmetadata {:?}\n",
+            "style {:?} {:?} padding {:08x} soft {} mosaic {}{extra}\nmetadata {:?}\n",
             s.method,
             s.shape,
             s.padding.ratio().to_bits(),
             s.soft_edges,
             s.mosaic_strength.cells(),
-            s.blur_strength.level(),
-            s.fill_color.r,
-            s.fill_color.g,
-            s.fill_color.b,
             self.metadata
         ));
         if let Some(overlay) = &self.overlay {
@@ -420,6 +427,13 @@ impl ItemProcessor for PhotoProcessor {
         }
     }
 
+    fn review_fingerprint(&self, _: &Path, expected: Digest) -> Fingerprint {
+        Fingerprint {
+            models: self.settings.models.digest(),
+            settings: self.settings.review_digest(expected),
+        }
+    }
+
     fn fingerprint(&self, _: &Path) -> Fingerprint {
         Fingerprint {
             models: self.settings.models.digest(),
@@ -430,6 +444,19 @@ impl ItemProcessor for PhotoProcessor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_review_digest() {
+        let old = Digest([
+            160, 95, 225, 229, 34, 176, 191, 17, 115, 27, 162, 44, 201, 98, 206, 66, 210, 97, 123,
+            4, 69, 225, 164, 177, 128, 146, 204, 146, 161, 41, 91, 177,
+        ]);
+        let mut settings = PhotoSettings::default();
+        assert_eq!(settings.review_digest(old), old);
+        assert_eq!(settings.review_digest(settings.digest()), settings.digest());
+        settings.style.fill_color = cloakframe_core::mask::FillColor::WHITE;
+        assert_ne!(settings.review_digest(old), old);
+    }
+
     use super::*;
     use crate::detect::models::FaceModel;
     use cloakframe_core::detection::KindThresholds;

@@ -1004,6 +1004,11 @@ fn start_runs_the_engine_and_shows_the_result() {
         .get_by_role_and_label(Role::CheckBox, comparison)
         .click();
     harness.run_traced();
+    harness.get_by_label("Drag the divider to compare original and saved copy.");
+    harness
+        .get_by_role_and_label(Role::RadioButton, "Side by side")
+        .click();
+    harness.run_traced();
     let original = harness
         .get_by_role_and_label(Role::Image, "Original")
         .rect();
@@ -1135,6 +1140,40 @@ fn photo_review(dir: &Dir, evidence: Vec<CoverageEvidence>) -> Harness<'static, 
     harness.state_mut().review = Some(screen);
     harness.step();
     harness
+}
+
+#[test]
+fn saved_filter_omits_pending_renders_and_the_saving_spinner() {
+    use cloakframe_app::review::Status;
+    let dir = Dir::new("saved-filter");
+    let mut h = photo_review(&dir, Vec::new());
+    let ctx = h.ctx.clone();
+    let screen = h.state_mut().review.as_mut().unwrap();
+    screen.editor = None;
+    for (id, status) in [
+        (1, Status::Saved(dir.0.join("out.png"))),
+        (2, Status::Rendering),
+    ] {
+        let mut item = screen.review.order[0].clone();
+        item.item = ItemId(id);
+        screen.review.status.insert(item.item, status);
+        screen.review.order.push(item);
+    }
+    h.step();
+    h.state_mut()
+        .review
+        .as_mut()
+        .unwrap()
+        .wait_for_thumbnails(&ctx);
+    h.step();
+    h.get_by_label("Saved  1").click();
+    h.step();
+    h.get_by_role_and_label(Role::List, "Saved items");
+    assert!(h.query_by_label("Saving the reviewed files…").is_none());
+    assert!(
+        h.query_by_role_and_label(Role::List, "Items to review")
+            .is_none()
+    );
 }
 
 #[test]
@@ -1875,11 +1914,9 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
         .get_by_role_and_label(Role::Button, "Export Without Anonymization…")
         .click();
     harness.run_traced();
-    harness.key_press(egui::Key::Enter);
-    harness.step();
     harness.key_press(egui::Key::PageDown);
     harness.run_traced();
-    assert!(draft(&harness).is_excluded(0), "Enter left the face alone");
+    assert!(draft(&harness).is_excluded(0));
     let screen = harness.state().review.as_ref().unwrap();
     assert!(screen.confirm.is_some(), "still asking");
     assert_eq!(screen.editor.as_ref().map(|e| e.item), Some(item));
@@ -1891,10 +1928,16 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
             .is_focused(),
         "Tab reaches the confirmation's buttons"
     );
-    harness
-        .get_by_role_and_label(Role::Button, "Cancel")
-        .click();
+    harness.key_press(egui::Key::Tab);
     harness.run_traced();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Cancel")
+            .is_focused()
+    );
+    harness.key_press(egui::Key::Enter);
+    harness.run_traced();
+    assert!(draft(&harness).is_excluded(0), "Enter left the face alone");
     assert!(harness.state().review.as_ref().unwrap().confirm.is_none());
     harness.key_press(egui::Key::Enter);
     harness.step();
@@ -1966,7 +2009,7 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
         .get_by_role_and_label(Role::Button, "Export Without Anonymization…")
         .click();
     harness.run_traced();
-    harness.get_by_label("Export without anonymization?");
+    harness.get_by_role_and_label(Role::Dialog, "Export without anonymization?");
     harness
         .get_by_role_and_label(Role::Button, "Cancel")
         .click();
@@ -2625,7 +2668,7 @@ fn closing_during_a_run_asks_and_waits_for_the_run_to_stop() {
     assert!(commands(&harness).contains(&egui::ViewportCommand::CancelClose));
     assert_eq!(harness.state().quit, Quit::Asking);
     harness.step();
-    harness.get_by_label("A run is in progress");
+    harness.get_by_role_and_label(Role::Dialog, "A run is in progress");
     harness
         .get_by_role_and_label(Role::Button, "Keep Working")
         .click();
@@ -3111,6 +3154,22 @@ fn a_running_scan_does_not_bring_back_a_file_that_left() {
     assert_eq!(found_names(&harness), ["b.jpg", "c.jpg"]);
 }
 
+#[test]
+fn undo_after_scan_completion_includes_new_inputs() {
+    let dir = Dir::new("undo-running");
+    let a = dir.file("a.jpg");
+    let mut h = harness(Language::En, Settings::default());
+    drop_files(&mut h, &[a.clone(), dir.file("b.jpg")]);
+    start_drop(&mut h, &[dir.file("c.jpg")]);
+    h.state_mut().remove_input(&a);
+    h.state_mut().wait_for_scan();
+    assert_eq!(found_names(&h), ["b.jpg", "c.jpg"]);
+    let ctx = h.ctx.clone();
+    h.state_mut().undo_remove_inputs(&ctx);
+    h.state_mut().wait_for_scan();
+    assert_eq!(found_names(&h), ["a.jpg", "b.jpg", "c.jpg"]);
+}
+
 /// The last file shown can leave while a scan runs, and what that scan finds still counts.
 #[test]
 fn taking_out_the_last_file_shown_keeps_the_running_scan() {
@@ -3477,6 +3536,10 @@ fn removing_inputs_can_be_undone_and_restores_the_list() {
     assert!(h.state().found.is_none());
     h.get_by_label("Removed 2 files from the list.");
     h.get_by_role_and_label(Role::Button, "Undo").click();
+    h.step();
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut().wait_for_thumbnails(&ctx);
     h.run_traced();
     assert_eq!(h.state().found.as_ref().unwrap().files.len(), 2);
 }

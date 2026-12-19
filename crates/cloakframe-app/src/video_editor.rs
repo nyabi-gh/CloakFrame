@@ -95,7 +95,7 @@ pub struct VideoEditor {
     boxes_drawn: bool,
     timeline_zoom: f32,
     timeline_start: f32,
-    timeline_drag: Option<TimelineDrag>,
+    timeline_drag: Option<(TimelineDrag, f32)>,
 }
 
 impl VideoEditor {
@@ -118,8 +118,8 @@ impl VideoEditor {
     }
 
     pub fn set_timeline_zoom(&mut self, zoom: f32, frames: u64) {
-        let zoom = zoom.clamp(1.0, 16.0);
-        let frac = self.at as f32 / frames.max(1) as f32;
+        let zoom = zoom.clamp(1.0, (frames.max(1) as f32).min(16.0));
+        let frac = (self.at as f32 + 0.5) / frames.max(1) as f32;
         self.timeline_zoom = zoom;
         let span = 1.0 / zoom;
         self.timeline_start = (frac - span / 2.0).clamp(0.0, (1.0 - span).max(0.0));
@@ -130,8 +130,9 @@ impl VideoEditor {
         let frac = self.at as f32 / frames.max(1) as f32;
         if frac < self.timeline_start {
             self.timeline_start = frac.clamp(0.0, (1.0 - span).max(0.0));
-        } else if frac > self.timeline_start + span {
-            self.timeline_start = (frac - span).clamp(0.0, (1.0 - span).max(0.0));
+        } else if frac + 1.0 / frames.max(1) as f32 > self.timeline_start + span {
+            self.timeline_start =
+                (frac + 1.0 / frames.max(1) as f32 - span).clamp(0.0, (1.0 - span).max(0.0));
         }
     }
 
@@ -938,7 +939,7 @@ fn play_row(
                         if style::toolbar_icon(
                             ui,
                             &tr.get("timeline-zoom-in"),
-                            editor.timeline_zoom < 16.0,
+                            editor.timeline_zoom < (frames as f32).min(16.0),
                             style::icon::plus,
                         )
                         .clicked()
@@ -1179,9 +1180,7 @@ fn timeline(
                         egui::Rect::from_min_max(
                             egui::pos2(x_of(first as f32), top),
                             egui::pos2(
-                                x_of((last + 1) as f32)
-                                    .max(x_of(first as f32) + MIN_BAR_WIDTH)
-                                    .min(ruler.right()),
+                                x_of((last + 1) as f32).max(x_of(first as f32) + MIN_BAR_WIDTH),
                                 top + height,
                             ),
                         )
@@ -1240,11 +1239,14 @@ fn timeline(
                         for (i, &(f, l)) in manual_spans.iter().enumerate() {
                             let r = span(f, l, manual_top(i), row_height);
                             if pos.y >= r.top() - 2.0 && pos.y <= r.bottom() + 2.0 {
-                                if (pos.x - r.left()).abs() <= edge_tol {
-                                    return Some(TimelineDrag::TrimStart(i));
-                                }
-                                if (pos.x - r.right()).abs() <= edge_tol {
-                                    return Some(TimelineDrag::TrimEnd(i));
+                                let left = (pos.x - r.left()).abs();
+                                let right = (pos.x - r.right()).abs();
+                                if left.min(right) <= edge_tol {
+                                    return Some(if left <= right {
+                                        TimelineDrag::TrimStart(i)
+                                    } else {
+                                        TimelineDrag::TrimEnd(i)
+                                    });
                                 }
                             }
                         }
@@ -1270,29 +1272,28 @@ fn timeline(
                         && let Some(trim) = trim_hit(pos)
                     {
                         draft.begin_gesture();
-                        editor.timeline_drag = Some(trim);
-                        match trim {
-                            TimelineDrag::TrimStart(i) | TimelineDrag::TrimEnd(i) => {
-                                draft.selected = Some(Pick::Manual(i));
-                            }
-                        }
+                        let (i, frame) = match trim {
+                            TimelineDrag::TrimStart(i) => (i, manual_spans[i].0),
+                            TimelineDrag::TrimEnd(i) => (i, manual_spans[i].1),
+                        };
+                        draft.selected = Some(Pick::Manual(i));
+                        // The end handle is drawn after the last frame, and short bars
+                        // are widened. Keep the grabbed point aligned to the frame center.
+                        let offset = x_of(frame as f32 + 0.5) - pos.x;
+                        editor.timeline_drag = Some((trim, offset));
                     }
-                    if let Some(trim) = editor.timeline_drag {
+                    if let Some((trim, offset)) = editor.timeline_drag {
                         if response.dragged()
                             && let Some(at) = response.interact_pointer_pos()
                         {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-                            let k = frame_at(at.x);
+                            let k = frame_at(at.x + offset);
                             match trim {
                                 TimelineDrag::TrimStart(i) => {
-                                    draft.gesture(|doc, _| {
-                                        Draft::trim_track(doc, i, k, true, frames)
-                                    });
+                                    draft.drag_trim(i, k, true);
                                 }
                                 TimelineDrag::TrimEnd(i) => {
-                                    draft.gesture(|doc, _| {
-                                        Draft::trim_track(doc, i, k, false, frames)
-                                    });
+                                    draft.drag_trim(i, k, false);
                                 }
                             }
                             editor.seek(k, frames);
@@ -1343,12 +1344,13 @@ fn timeline(
                         }
                     }
 
-                    let painter = &ui.painter_at(area);
+                    let labels = ui.painter_at(area);
+                    let painter = &ui.painter_at(rect);
                     for ((label, _), &top) in groups.iter().zip(&group_tops) {
                         let track =
                             egui::Rect::from_x_y_ranges(ruler.x_range(), top..=top + row_height);
                         painter.rect_filled(track, 3, p.empty);
-                        painter.text(
+                        labels.text(
                             egui::pos2(area.left(), top + row_height / 2.0),
                             egui::Align2::LEFT_CENTER,
                             label,
@@ -1423,7 +1425,7 @@ fn timeline(
     let x = x_of(editor.at as f32 + 0.5);
     ruler_painter.vline(x, ruler.y_range(), egui::Stroke::new(2.0, p.focus));
     let top = egui::pos2(x, ruler.top());
-    ui.painter().add(egui::Shape::convex_polygon(
+    ruler_painter.add(egui::Shape::convex_polygon(
         vec![
             top - egui::vec2(5., 0.),
             top + egui::vec2(5., 0.),

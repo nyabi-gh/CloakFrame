@@ -470,7 +470,23 @@ impl Draft {
         self.change(|doc, _| Self::trim_track(doc, track, k, start, frames));
     }
 
-    pub fn trim_track(doc: &mut Doc, track: usize, k: FrameIndex, start: bool, frames: u64) {
+    pub fn drag_trim(&mut self, track: usize, k: FrameIndex, start: bool) {
+        // Trimming discards keyframes and may reopen gaps. Recompute from the press,
+        // so reversing direction within this gesture restores both.
+        let Some(before) = &self.gesture else { return };
+        let Some(original) = before.video.added_tracks.get(track) else {
+            return;
+        };
+        self.doc.video.added_tracks[track].clone_from(original);
+        self.doc.resolutions.clone_from(&before.resolutions);
+        let edge = if start { original.first } else { original.last };
+        if k != edge {
+            Self::trim_track(&mut self.doc, track, k, start, self.footage.frames);
+        }
+        self.settle();
+    }
+
+    fn trim_track(doc: &mut Doc, track: usize, k: FrameIndex, start: bool, frames: u64) {
         if k >= frames {
             return;
         }
@@ -812,6 +828,24 @@ mod tests {
             })],
             ..item()
         }
+    }
+
+    #[test]
+    fn reversing_a_trim_drag_restores_crossed_keyframes() {
+        let mut draft = Draft::new(&video_item());
+        draft.add_track(10, rect(0.0, 0.0, 10.0, 10.0)).unwrap();
+        draft.change(|doc, b| Draft::shift_track(doc, 0, 30, (50.0, 0.0), b));
+        let original = draft.doc.clone();
+        draft.begin_gesture();
+        for k in [15, 35] {
+            draft.drag_trim(0, k, false);
+        }
+        draft.end_gesture();
+        let after = draft.doc.clone();
+        draft.undo();
+        assert_eq!(draft.doc, original);
+        draft.trim(0, 35, false);
+        assert_eq!(after, draft.doc);
     }
 
     #[test]

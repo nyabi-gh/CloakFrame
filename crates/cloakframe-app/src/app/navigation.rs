@@ -211,7 +211,13 @@ impl AppState {
                 );
                 ui.add_space(8.);
                 let button = privacy_pill(ui, &local).on_hover_text(tr.get("local-hint"));
-                let opts = self.settings.advanced;
+                let opts = if let Some(screen) = &self.review {
+                    screen.review.options.advanced
+                } else if let Some(board) = &self.board {
+                    board.advanced
+                } else {
+                    self.settings.advanced
+                };
                 egui::Popup::menu(&button).show(|ui| {
                     ui.set_max_width(280.);
                     ui.spacing_mut().item_spacing.y = 6.;

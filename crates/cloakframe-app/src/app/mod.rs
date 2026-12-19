@@ -282,7 +282,11 @@ impl AppState {
         self.last_removed = Some(RemovedInputs {
             inputs: self.inputs.clone(),
             removed: self.removed.clone(),
-            found: self.found.clone(),
+            found: if self.scanning.is_none() {
+                self.found.clone()
+            } else {
+                None
+            },
             count: 1,
         });
         self.input_preview = None;
@@ -316,7 +320,11 @@ impl AppState {
             self.last_removed = Some(RemovedInputs {
                 inputs: self.inputs.clone(),
                 removed: self.removed.clone(),
-                found: self.found.clone(),
+                found: if self.scanning.is_none() {
+                    self.found.clone()
+                } else {
+                    None
+                },
                 count,
             });
         }
@@ -336,6 +344,7 @@ impl AppState {
         let Some(prev) = self.last_removed.take() else {
             return;
         };
+        self.input_preview = None;
         self.inputs = prev.inputs;
         self.removed = prev.removed;
         self.found = prev.found;
@@ -351,6 +360,9 @@ impl AppState {
 
     fn rescan(&mut self, ctx: &egui::Context) {
         self.input_preview = None;
+        if let Some(prev) = &mut self.last_removed {
+            prev.found = None;
+        }
         let request = ScanRequest {
             inputs: self.inputs.clone(),
             recursive: true,

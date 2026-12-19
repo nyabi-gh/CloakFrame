@@ -107,6 +107,19 @@ impl ItemProcessor for MediaProcessor {
         }
     }
 
+    fn review_fingerprint(
+        &self,
+        input: &Path,
+        expected: cloakframe_core::review::Digest,
+    ) -> Fingerprint {
+        match &self.video {
+            Some(video) if MediaKind::of(input) == Some(MediaKind::Video) => {
+                video.review_fingerprint(input, expected)
+            }
+            _ => self.photo.review_fingerprint(input, expected),
+        }
+    }
+
     /// The pipeline's that processes `input`, so the video settings do not refuse a review of
     /// the photos.
     fn fingerprint(&self, input: &Path) -> Fingerprint {

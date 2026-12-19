@@ -1,11 +1,44 @@
 use std::io::{self, Read};
 use std::path::Path;
 
+use cloakframe_core::mask::MaskStyle;
 use cloakframe_core::review::Digest;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::cancel::CancelToken;
+
+// Older sessions had fixed blur strength and black fill. Only those defaults
+// can be represented by the original settings encoding.
+pub(crate) fn review_digest(
+    style: &MaskStyle,
+    expected: Digest,
+    digest: impl Fn(bool) -> Digest,
+) -> Digest {
+    let current = digest(true);
+    if current != expected
+        && style.blur_strength == Default::default()
+        && style.fill_color == Default::default()
+        && digest(false) == expected
+    {
+        return expected;
+    }
+    current
+}
+
+pub(crate) fn style_suffix(s: &MaskStyle, extended: bool) -> String {
+    if extended {
+        format!(
+            " blur {} fill {:02x}{:02x}{:02x}",
+            s.blur_strength.level(),
+            s.fill_color.r,
+            s.fill_color.g,
+            s.fill_color.b
+        )
+    } else {
+        String::new()
+    }
+}
 
 /// SHA-256 of a source's bytes as they were read, to which a review is bound (plan 4.2).
 pub fn content_digest(bytes: &[u8]) -> Digest {

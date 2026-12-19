@@ -424,9 +424,7 @@ fn single_review(video: bool) {
     capture(&mut h, "results");
     click(&mut h, "review-all");
     assert!(screen(&mut h).in_editor());
-    let list = format!("‹ {}", h.state().0.tr().get("editor-back"));
-    h.get_by_role_and_label(Role::Button, &list).click();
-    h.step();
+    click(&mut h, "editor-back");
     h.step();
     screen(&mut h).wait_for_thumbnails(&ctx);
     capture(&mut h, "queue");
@@ -472,6 +470,13 @@ fn single_review(video: bool) {
     capture(&mut h, "compare");
     h.set_size(egui::vec2(860., 580.));
     capture(&mut h, "compare-860");
+    h.get_by_label(&h.state().0.tr().get("result-compare-drag-hint"));
+    h.get_by_role_and_label(
+        Role::RadioButton,
+        &h.state().0.tr().get("result-compare-side"),
+    )
+    .click();
+    capture(&mut h, "compare-side-860");
     let left = h.get_by_role_and_label(Role::Image, &original).rect();
     let right = h.get_by_role_and_label(Role::Image, &saved).rect();
     assert!(left.right() < right.left());

@@ -12,7 +12,9 @@ use cloakframe_core::mask::Overlay;
 use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::events::Event;
 use cloakframe_engine::media_processor::MediaProcessor;
-use cloakframe_engine::review::{Action, Rejection, ReviewDecisions, apply, rebind_settings};
+use cloakframe_engine::review::{
+    Action, Rejection, ReviewDecisions, apply_with_processor, rebind_settings,
+};
 use cloakframe_engine::run::{
     Failure as ItemFailure, FailureKind, ItemOutcome, ItemProcessor, Job, JobItem, start_under,
 };
@@ -201,6 +203,14 @@ impl Review {
             return Ok(false);
         }
         let next_processor = Arc::new(processor(&options, &self.tools, self.records_dir.clone())?);
+        // A style change must not silently accept a different analysis or output policy.
+        for item in &self.session.items {
+            let key = item.revision.key();
+            let current = self.processor.review_fingerprint(&item.input, key.settings);
+            if current.settings != key.settings || current.models != key.models {
+                return Err(Failure::Other(Rejection::SettingsChanged.to_string()));
+            }
+        }
         if !rebind_settings(&mut self.session, |input| next_processor.fingerprint(input)) {
             return Err(Failure::Other(
                 "review settings cannot be updated because models differ".into(),
@@ -260,12 +270,12 @@ impl Review {
         let decision = draft.decision(stored, action, rename_to);
         self.actions.insert(item, action);
         let processor = Arc::clone(&self.processor);
-        let applied = apply(
+        let applied = apply_with_processor(
             &mut self.session,
             &ReviewDecisions {
                 items: vec![decision],
             },
-            |input| processor.fingerprint(input),
+            processor.as_ref(),
         );
         if let Some((_, rejection)) = applied.rejected.into_iter().next() {
             self.status.insert(item, Status::Refused(rejection));
