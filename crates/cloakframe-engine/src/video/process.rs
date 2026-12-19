@@ -85,7 +85,7 @@ impl VideoSettings {
         let s = &self.style;
         let mut h = Sha256::new();
         h.update(format!(
-            "codec {:?} quality {:?} hardware {} audio removed {}\nstyle {:?} {:?} padding {:08x} soft {} mosaic {}\n",
+            "codec {:?} quality {:?} hardware {} audio removed {}\nstyle {:?} {:?} padding {:08x} soft {} mosaic {} blur {} fill {:02x}{:02x}{:02x}\n",
             self.codec,
             self.quality,
             self.hardware_encode,
@@ -95,6 +95,10 @@ impl VideoSettings {
             s.padding.ratio().to_bits(),
             s.soft_edges,
             s.mosaic_strength.cells(),
+            s.blur_strength.level(),
+            s.fill_color.r,
+            s.fill_color.g,
+            s.fill_color.b,
         ));
         h.update(self.analysis.digest().0);
         for m in &self.masks {

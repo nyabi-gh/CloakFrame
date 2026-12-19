@@ -10,7 +10,7 @@ use cloakframe_core::detection::ModelId;
 use cloakframe_core::detection::{KindThresholds, Thresholds};
 use cloakframe_core::item::{ItemId, ItemState, ReviewMode};
 use cloakframe_core::mask::{
-    MaskError, MaskStyle, Method as MaskMethod, MosaicStrength, Shape as MaskShape,
+    BlurStrength, MaskError, MaskStyle, Method as MaskMethod, MosaicStrength, Shape as MaskShape,
 };
 use cloakframe_engine::batch::{Kept, job_from_scan, keep_for_review, remove_stale_outputs};
 use cloakframe_engine::cancel::CancelToken;
@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::progress::{self, Overall, Pace};
 use crate::settings::{
-    Advanced, Coverage, FaceModel, Method, Settings, Shape, VideoCodec, VideoQuality,
+    Advanced, Coverage, FaceModel, FillColor, Method, Settings, Shape, VideoCodec, VideoQuality,
 };
 use crate::tools::Tools;
 use crate::wording::RunNote;
@@ -200,6 +200,10 @@ fn other(e: impl std::fmt::Display) -> Failure {
     Failure::Other(e.to_string())
 }
 
+fn default_blur_strength() -> u8 {
+    BlurStrength::default().level()
+}
+
 /// The settings a run processes with, which its review session keeps so that the review renders
 /// with them whatever the main screen says by then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +221,10 @@ pub struct RunOptions {
     #[serde(default)]
     pub coverage: Coverage,
     pub mosaic_strength: u8,
+    #[serde(default = "default_blur_strength")]
+    pub blur_strength: u8,
+    #[serde(default)]
+    pub fill_color: FillColor,
     /// Missing from sessions saved before there were advanced settings, which ran with the
     /// defaults.
     #[serde(default)]
@@ -235,6 +243,8 @@ impl RunOptions {
             shape: settings.shape,
             coverage: settings.coverage,
             mosaic_strength: settings.mosaic_strength,
+            blur_strength: settings.blur_strength,
+            fill_color: settings.fill_color,
             advanced: settings.advanced,
         }
     }
@@ -255,10 +265,14 @@ impl RunOptions {
             // A blur with a hard edge stands apart from the photo around it; the ramp lies
             // outside the detected box, which stays fully masked.
             soft_edges: self.method == Method::Blur,
+            fill_color: self.fill_color.to_core(),
             ..MaskStyle::default()
         };
         if let Ok(strength) = MosaicStrength::new(self.mosaic_strength) {
             style.mosaic_strength = strength;
+        }
+        if let Ok(strength) = BlurStrength::new(self.blur_strength) {
+            style.blur_strength = strength;
         }
         style
     }

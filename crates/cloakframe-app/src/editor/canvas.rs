@@ -167,14 +167,25 @@ pub(super) fn canvas(
             })
     };
 
-    let selected_handle =
-        |v: &View, at: egui::Pos2, draft: &Draft| -> Option<(usize, Handle, Rect)> {
-            let Some(Pick::Added(i)) = draft.selected else {
-                return None;
-            };
-            let &area = draft.doc.edits.added.get(i)?;
-            hit_handle(to_screen(v, area), at).map(|handle| (i, handle, area))
-        };
+    enum HandleHit {
+        Added(usize, Handle, Rect),
+        Detection(usize, Handle, Rect),
+    }
+
+    let selected_handle = |v: &View, at: egui::Pos2, draft: &Draft| -> Option<HandleHit> {
+        match draft.selected {
+            Some(Pick::Added(i)) => {
+                let &area = draft.doc.edits.added.get(i)?;
+                hit_handle(to_screen(v, area), at).map(|handle| HandleHit::Added(i, handle, area))
+            }
+            Some(Pick::Detection(i)) if !draft.is_excluded(i) => {
+                let bbox = detections.get(i)?.bbox();
+                hit_handle(to_screen(v, bbox), at)
+                    .map(|handle| HandleHit::Detection(i, handle, bbox))
+            }
+            _ => None,
+        }
+    };
 
     // The preview hides the boxes, so a press during it cannot have been aimed at one.
     let boxes_drawn = !editor.previewing
@@ -201,12 +212,37 @@ pub(super) fn canvas(
         let middle = ui.input(|i| i.pointer.middle_down() || i.pointer.secondary_down());
         editor.drag = Some(if middle || pan_tool || !open || !boxes_drawn {
             Drag::Panning
-        } else if let Some((index, handle, original)) = selected_handle(view, at, draft) {
-            draft.begin_gesture();
-            Drag::Resizing {
-                index,
-                handle,
-                original,
+        } else if let Some(hit) = selected_handle(view, at, draft) {
+            match hit {
+                HandleHit::Added(index, handle, original) => {
+                    draft.begin_gesture();
+                    Drag::Resizing {
+                        index,
+                        handle,
+                        original,
+                    }
+                }
+                HandleHit::Detection(det_idx, handle, bbox) => {
+                    draft.begin_gesture();
+                    let mut converted = None;
+                    draft.gesture(|doc, bounds| {
+                        converted = Draft::convert_detection(doc, det_idx, bbox, bounds);
+                    });
+                    if let Some((index, original)) = converted {
+                        draft.selected = Some(Pick::Added(index));
+                        Drag::Resizing {
+                            index,
+                            handle,
+                            original,
+                        }
+                    } else {
+                        draft.end_gesture();
+                        Drag::Adding {
+                            from: to_photo(view, at),
+                            to: to_photo(view, at),
+                        }
+                    }
+                }
             }
         } else {
             match hit(view, at, draft) {
@@ -215,6 +251,26 @@ pub(super) fn canvas(
                     draft.begin_gesture();
                     Drag::Moving {
                         last: to_photo(view, at),
+                    }
+                }
+                Some(Pick::Detection(i)) if !draft.is_excluded(i) => {
+                    let bbox = detections[i].bbox();
+                    draft.begin_gesture();
+                    let mut converted = None;
+                    draft.gesture(|doc, bounds| {
+                        converted = Draft::convert_detection(doc, i, bbox, bounds);
+                    });
+                    if let Some((index, _)) = converted {
+                        draft.selected = Some(Pick::Added(index));
+                        Drag::Moving {
+                            last: to_photo(view, at),
+                        }
+                    } else {
+                        draft.end_gesture();
+                        Drag::Adding {
+                            from: to_photo(view, at),
+                            to: to_photo(view, at),
+                        }
                     }
                 }
                 _ => Drag::Adding {
@@ -289,11 +345,16 @@ pub(super) fn canvas(
         }
         let icon = if !open || pan_tool {
             egui::CursorIcon::Grab
-        } else if let Some((_, handle, _)) = selected_handle(view, at, draft) {
-            handle.cursor()
+        } else if let Some(hit) = selected_handle(view, at, draft) {
+            match hit {
+                HandleHit::Added(_, handle, _) | HandleHit::Detection(_, handle, _) => {
+                    handle.cursor()
+                }
+            }
         } else {
             match hovered_pick {
                 Some(Pick::Added(_)) => egui::CursorIcon::Grab,
+                Some(Pick::Detection(i)) if !draft.is_excluded(i) => egui::CursorIcon::Grab,
                 Some(Pick::Detection(_) | Pick::Problem(_)) => egui::CursorIcon::PointingHand,
                 _ => egui::CursorIcon::Crosshair,
             }
@@ -358,6 +419,25 @@ pub(super) fn canvas(
                             Some(Pick::Added(i)) if open => {
                                 draft.change(|doc, bounds| Draft::shift(doc, i, d, bounds));
                             }
+                            Some(Pick::Detection(i)) if open && !draft.is_excluded(i) => {
+                                let bbox = detections[i].bbox();
+                                let mut new_index = None;
+                                draft.change(|doc, bounds| {
+                                    if let Some((index, _)) =
+                                        Draft::convert_detection(doc, i, bbox, bounds)
+                                    {
+                                        if m.alt {
+                                            Draft::grow(doc, index, d, bounds);
+                                        } else {
+                                            Draft::shift(doc, index, d, bounds);
+                                        }
+                                        new_index = Some(index);
+                                    }
+                                });
+                                if let Some(index) = new_index {
+                                    draft.selected = Some(Pick::Added(index));
+                                }
+                            }
                             _ => view.center += egui::vec2(d.0, d.1) * 40.0 / step(m) / view.scale,
                         }
                     }
@@ -380,16 +460,17 @@ pub(super) fn canvas(
 
     let masked = if editor.previewing || editor.live_mask {
         let generation = match &editor.previewed {
-            Some((doc, n)) if *doc == draft.doc => *n,
-            previous => {
-                let n = previous.as_ref().map_or(1, |(_, n)| n + 1);
+            Some((doc, opts, n)) if *doc == draft.doc && *opts == *options => *n,
+            _ => {
+                editor.preview_generation += 1;
+                let n = editor.preview_generation;
                 picture.mask(
                     n,
                     draft.doc.edits.regions(detections),
                     options.style(),
                     overlay,
                 );
-                editor.previewed = Some((draft.doc.clone(), n));
+                editor.previewed = Some((draft.doc.clone(), options.clone(), n));
                 n
             }
         };
@@ -424,7 +505,8 @@ pub(super) fn canvas(
         }
     }
     for (i, d) in detections.iter().enumerate() {
-        let mark = if draft.is_excluded(i) {
+        let excluded = draft.is_excluded(i);
+        let mark = if excluded {
             Mark::Unmasked
         } else {
             Mark::Masked
@@ -434,13 +516,16 @@ pub(super) fn canvas(
         let screen = to_screen(&view, d.bbox());
         paint_mark(&painter, screen, mark, selected, hovered, &p);
         super::selection_number(&painter, screen, i, selected || hovered, &p);
+        if selected && open && !excluded && !pan_tool {
+            paint_handles(&painter, screen, &p);
+        }
     }
     for (i, area) in draft.doc.edits.added.iter().enumerate() {
         let selected = draft.selected == Some(Pick::Added(i));
         let hovered = active_hover == Some(Pick::Added(i));
         let screen = to_screen(&view, *area);
         paint_mark(&painter, screen, Mark::Masked, selected, hovered, &p);
-        if selected && open {
+        if selected && open && !pan_tool {
             paint_handles(&painter, screen, &p);
         }
     }

@@ -278,6 +278,25 @@ impl Draft {
         }
     }
 
+    /// Excludes an auto-detected box and appends an editable manual box at `bbox`, returning the
+    /// new manual index and clamped box. Run inside a single gesture or change so undo restores
+    /// the original auto-detection in one step.
+    pub fn convert_detection(
+        doc: &mut Doc,
+        detection: usize,
+        bbox: Rect,
+        bounds: Option<(f32, f32)>,
+    ) -> Option<(usize, Rect)> {
+        let area = clamp(bbox, bounds)?;
+        if !doc.edits.excluded.contains(&detection) {
+            doc.edits.excluded.push(detection);
+            doc.edits.excluded.sort_unstable();
+        }
+        let index = doc.edits.added.len();
+        doc.edits.added.push(area);
+        Some((index, area))
+    }
+
     pub fn resolve(&mut self, problem: usize, resolution: Resolution) {
         self.change(|doc, _| {
             if let Some(r) = doc.resolutions.get_mut(problem) {

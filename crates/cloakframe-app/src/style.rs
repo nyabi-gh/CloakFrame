@@ -735,6 +735,84 @@ pub fn segmented<T: PartialEq + Copy>(
     *value != before
 }
 
+/// Solid color swatches laid out in a single horizontal row with keyboard arrow navigation.
+pub fn color_swatches<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    swatches: &[(T, Color32, String)],
+) -> bool {
+    let p = *Palette::of(ui);
+    let before = *value;
+    let line = egui::vec2(ui.available_width(), BUTTON_HEIGHT);
+    let mut ids = Vec::with_capacity(swatches.len());
+    let mut focused_index = None;
+    ui.allocate_ui_with_layout(
+        line,
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_height(BUTTON_HEIGHT);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for (i, (choice, color, label)) in swatches.iter().enumerate() {
+                let id = ui.make_persistent_id(("swatch", i));
+                ids.push(id);
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::Vec2::splat(24.0), egui::Sense::hover());
+                let mut response = ui.interact(rect, id, egui::Sense::click());
+                if response.has_focus() {
+                    focused_index = Some(i);
+                }
+                if response.clicked() {
+                    *value = *choice;
+                }
+                let chosen = *value == *choice;
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::RadioButton,
+                        ui.is_enabled(),
+                        chosen,
+                        label,
+                    )
+                });
+                let center = rect.center();
+                let radius = 9.0;
+                let painter = ui.painter();
+                painter.circle_filled(center, radius, *color);
+                painter.circle_stroke(center, radius, Stroke::new(1.0, p.border));
+                if chosen {
+                    painter.circle_stroke(center, radius + 2.5, Stroke::new(2.0, p.focus));
+                } else if response.hovered() && ui.is_enabled() {
+                    painter.circle_stroke(center, radius + 2.0, Stroke::new(1.5, p.secondary));
+                }
+                focus_ring(ui, &response);
+                if ui.is_enabled() {
+                    response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
+                response.on_hover_text(label);
+            }
+        },
+    );
+    if ui.is_enabled()
+        && let Some(i) = focused_index
+        && !swatches.is_empty()
+    {
+        let step = ui.input_mut(|input| {
+            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                Some(1isize)
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                Some(-1isize)
+            } else {
+                None
+            }
+        });
+        if let Some(delta) = step {
+            let next = (i as isize + delta).rem_euclid(swatches.len() as isize) as usize;
+            *value = swatches[next].0;
+            ui.memory_mut(|m| m.request_focus(ids[next]));
+        }
+    }
+    *value != before
+}
+
 /// A whole-number slider `width` wide: a thin rail filled up to a hollow round handle, drawn as
 /// the design does instead of egui's own, whose rail and handle share one fill. egui still
 /// handles the dragging, the keys and what a screen reader can set.

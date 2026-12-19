@@ -9,6 +9,8 @@ use crate::a11y;
 use crate::draft::{Draft, Pick};
 use crate::i18n::Translator;
 use crate::review::{Review, Status};
+use crate::run::Failure;
+use crate::settings::{Coverage, FillColor, Method, Shape};
 use crate::style::{self, Palette};
 use crate::summary;
 use crate::video_editor::VideoEditor;
@@ -127,6 +129,11 @@ fn groups(
     prev_hovered: Option<Pick>,
     next_hovered: &mut Option<Pick>,
 ) {
+    if !review.options_guessed && !review.session.items.is_empty() {
+        style::group(ui, |ui| {
+            mask_style(ui, tr, review, editor, stored, open);
+        });
+    }
     let Some(draft) = review.drafts.get_mut(&stored.item) else {
         return;
     };
@@ -172,6 +179,222 @@ fn groups(
                 });
             }
         }
+    }
+}
+
+fn mask_style(
+    ui: &mut egui::Ui,
+    tr: &Translator,
+    review: &mut Review,
+    editor: &mut Editor,
+    stored: &SessionItem,
+    open: bool,
+) {
+    use cloakframe_core::mask::{BlurStrength, MosaicStrength};
+    let p = *Palette::of(ui);
+    let method_name = tr.get(match review.options.method {
+        Method::Fill => "method-fill",
+        Method::Mosaic => "method-mosaic",
+        Method::Blur => "method-blur",
+        Method::Image => "method-image",
+    });
+    ui.horizontal(|ui| {
+        style::disclosure(ui, &tr.get("editor-mask-style"), &mut editor.style_open);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new(&method_name)
+                    .size(12.0)
+                    .color(p.secondary),
+            );
+        });
+    });
+    if !editor.style_open {
+        return;
+    }
+    let editable = open && review.can_edit_style();
+    let mut next = review.options.clone();
+    let mut shown_method = if editor.pending_image_method {
+        Method::Image
+    } else {
+        next.method
+    };
+    let mut picked_image = false;
+    ui.add_enabled_ui(editable, |ui| {
+        let methods = [
+            (Method::Fill, tr.get("method-fill")),
+            (Method::Mosaic, tr.get("method-mosaic")),
+            (Method::Blur, tr.get("method-blur")),
+            (Method::Image, tr.get("method-image")),
+        ];
+        ui.push_id("review-method", |ui| {
+            if style::segmented(ui, &mut shown_method, &methods) {
+                if shown_method == Method::Image && next.custom_image.is_none() {
+                    editor.pending_image_method = true;
+                    editor.style_error = None;
+                } else {
+                    editor.pending_image_method = false;
+                    next.method = shown_method;
+                }
+            }
+        });
+        let label_width = [
+            "shape",
+            "coverage",
+            "strength",
+            "fill-color",
+            "custom-image",
+        ]
+        .into_iter()
+        .map(|id| style::text_width(ui, &tr.get(id)))
+        .fold(34.0, f32::max);
+        if shown_method == Method::Image {
+            style::field(ui, label_width, &tr.get("custom-image"), |ui| {
+                let button_text = next
+                    .custom_image
+                    .as_deref()
+                    .and_then(|path| path.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| tr.get("choose-image"));
+                if style::outlined(ui, button_text).clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter(
+                            tr.get("image-filter"),
+                            &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"],
+                        )
+                        .pick_file()
+                {
+                    next.custom_image = Some(path);
+                    next.method = Method::Image;
+                    editor.pending_image_method = false;
+                    picked_image = true;
+                }
+            });
+        } else {
+            style::field(ui, label_width, &tr.get("shape"), |ui| {
+                let shapes = [
+                    (Shape::Rectangle, tr.get("shape-rectangle")),
+                    (Shape::Ellipse, tr.get("shape-ellipse")),
+                ];
+                ui.push_id("review-shape", |ui| {
+                    style::segmented(ui, &mut next.shape, &shapes);
+                });
+            });
+        }
+        style::field(ui, label_width, &tr.get("coverage"), |ui| {
+            let coverages = [
+                (Coverage::Narrow, tr.get("coverage-narrow")),
+                (Coverage::Standard, tr.get("coverage-standard")),
+                (Coverage::Wide, tr.get("coverage-wide")),
+            ];
+            ui.push_id("review-coverage", |ui| {
+                style::segmented(ui, &mut next.coverage, &coverages);
+            });
+        });
+        match shown_method {
+            Method::Fill => {
+                style::field(ui, label_width, &tr.get("fill-color"), |ui| {
+                    let swatches: Vec<(FillColor, egui::Color32, String)> = FillColor::ALL
+                        .into_iter()
+                        .map(|c| {
+                            let [r, g, b] = c.rgb();
+                            (c, egui::Color32::from_rgb(r, g, b), tr.get(c.label_key()))
+                        })
+                        .collect();
+                    ui.push_id("review-fill-color", |ui| {
+                        style::color_swatches(ui, &mut next.fill_color, &swatches);
+                    });
+                });
+            }
+            Method::Mosaic => {
+                const LEVELS: u8 = MosaicStrength::MAX - MosaicStrength::MIN + 1;
+                let label = tr.get("strength");
+                style::field(ui, label_width, &label, |ui| {
+                    let line = egui::vec2(ui.available_width(), style::BUTTON_HEIGHT);
+                    ui.allocate_ui_with_layout(
+                        line,
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_height(style::BUTTON_HEIGHT);
+                            let width = ui.available_width() - 16.0 - ui.spacing().item_spacing.x;
+                            let cells = next
+                                .mosaic_strength
+                                .clamp(MosaicStrength::MIN, MosaicStrength::MAX);
+                            let mut level = MosaicStrength::MAX + 1 - cells;
+                            let slider = style::slider(ui, &mut level, 1..=LEVELS, width)
+                                .on_hover_text(tr.get("strength-hint"));
+                            next.mosaic_strength = MosaicStrength::MAX + 1 - level;
+                            slider.widget_info(|| {
+                                egui::WidgetInfo::slider(true, f64::from(level), &label)
+                            });
+                            ui.label(level.to_string());
+                        },
+                    );
+                });
+            }
+            Method::Blur => {
+                let label = tr.get("strength");
+                style::field(ui, label_width, &label, |ui| {
+                    let line = egui::vec2(ui.available_width(), style::BUTTON_HEIGHT);
+                    ui.allocate_ui_with_layout(
+                        line,
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_height(style::BUTTON_HEIGHT);
+                            let width = ui.available_width() - 16.0 - ui.spacing().item_spacing.x;
+                            let mut level = next
+                                .blur_strength
+                                .clamp(BlurStrength::MIN, BlurStrength::MAX);
+                            let slider = style::slider(
+                                ui,
+                                &mut level,
+                                BlurStrength::MIN..=BlurStrength::MAX,
+                                width,
+                            )
+                            .on_hover_text(tr.get("blur-strength-hint"));
+                            next.blur_strength = level;
+                            slider.widget_info(|| {
+                                egui::WidgetInfo::slider(true, f64::from(level), &label)
+                            });
+                            ui.label(level.to_string());
+                        },
+                    );
+                });
+            }
+            Method::Image => {}
+        }
+    });
+    if editable && (next != review.options || picked_image) {
+        match review.update_style(next) {
+            Ok(true) => {
+                editor.style_error = None;
+                if editor.picture.is_some() {
+                    editor.live_mask = true;
+                }
+                if let Some(video) = &mut editor.video {
+                    video.reload(review.processor(), stored, ui.ctx());
+                }
+            }
+            Ok(false) => {}
+            Err(e) => {
+                editor.style_error = Some(match e {
+                    Failure::Other(msg) => msg,
+                    other => format!("{other:?}"),
+                });
+            }
+        }
+    }
+    if let Some(err) = &editor.style_error {
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(tr.with(
+                    "image-unreadable",
+                    &[("error", FluentValue::from(err.as_str()))],
+                ))
+                .size(12.0)
+                .color(p.failed),
+            )
+            .wrap(),
+        );
     }
 }
 

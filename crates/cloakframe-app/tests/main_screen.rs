@@ -1578,9 +1578,7 @@ fn reviews_kept_by_earlier_runs_are_listed_opened_and_discarded() {
     harness.run_traced();
     harness.get_by_label("The original changed or is gone; run it again");
     harness.get_by_label("3 of 3");
-    harness
-        .get_by_role_and_label(Role::Button, "‹ List")
-        .click();
+    harness.get_by_role_and_label(Role::Button, "List").click();
     harness.run_traced();
     harness.get_by_label("gone.jpg, Original changed");
     harness.get_by_label("photo.jpg, To review");
@@ -1611,7 +1609,7 @@ fn reviews_kept_by_earlier_runs_are_listed_opened_and_discarded() {
         .get_by_role_and_label(Role::Button, "Discard…")
         .click();
     harness.run_traced();
-    harness.get_by_label("Discard this review?");
+    harness.get_by_role_and_label(Role::Dialog, "Discard this review?");
     harness.get_by_role_and_label(Role::Button, "Keep").click();
     harness.run_traced();
     assert!(store.load(&id).is_ok(), "kept until the user confirms");
@@ -2949,7 +2947,7 @@ fn settings_are_saved_and_run_with() {
     assert!(notices.is_empty(), "{notices:?}");
     assert_eq!(saved.advanced, chosen);
 
-    // With faces off, the face model has nothing to choose.
+    // With faces off, the face model remains selectable alongside an explanation.
     harness.get_by_role_and_label(Role::Button, "Done").click();
     harness.run_traced();
     assert!(!harness.state().dialog_open);
@@ -2964,10 +2962,13 @@ fn settings_are_saved_and_run_with() {
         .click();
     harness.run_traced();
     assert!(
-        harness
+        !harness
             .get_by_label("Accurate · YOLO5Face-n")
             .accesskit_node()
             .is_disabled()
+    );
+    harness.get_by_label(
+        "Faces is currently off on the main screen; this model applies when Faces is enabled.",
     );
 
     // The dialog also closes from its title line and with Esc.
@@ -3558,4 +3559,202 @@ fn privacy_pill_opens_policy_summary_and_jumps_to_output_settings() {
     h.run_traced();
     h.get_by_role_and_label(Role::Dialog, "Settings");
     h.get_by_role_and_label(Role::CheckBox, "Remove audio from videos");
+}
+
+#[test]
+fn fill_color_and_blur_strength_controls_update_settings() {
+    use cloakframe_app::settings::{FillColor, Method};
+    let mut h = harness(Language::En, Settings::default());
+    h.run_traced();
+    assert_eq!(h.state().settings.method, Method::Fill);
+    assert_eq!(h.state().settings.fill_color, FillColor::Black);
+
+    h.get_by_role_and_label(Role::RadioButton, "White").click();
+    h.run_traced();
+    assert_eq!(h.state().settings.fill_color, FillColor::White);
+
+    h.get_by_role_and_label(Role::RadioButton, "Blur").click();
+    h.run_traced();
+    assert_eq!(h.state().settings.method, Method::Blur);
+    assert_eq!(h.state().settings.blur_strength, 5);
+    let slider = h.get_by_role_and_label(Role::Slider, "Strength");
+    slider.focus();
+    h.key_press(egui::Key::ArrowRight);
+    h.run_traced();
+    assert_eq!(h.state().settings.blur_strength, 6);
+}
+
+#[test]
+fn review_mask_style_updates_live_and_saves_with_new_style() {
+    use cloakframe_app::run::processor;
+    use cloakframe_app::settings::{FillColor, Method};
+    use cloakframe_engine::identity::content_digest;
+    use cloakframe_engine::run::ItemProcessor;
+
+    let dir = Dir::new("review-live-style");
+    let photo = dir.0.join("face.png");
+    let out_dir = dir.0.join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    image::RgbImage::from_pixel(64, 48, image::Rgb([30, 80, 140]))
+        .save(&photo)
+        .unwrap();
+    let bytes = std::fs::read(&photo).unwrap();
+    let folders = Folders {
+        data: Some(dir.0.join("data")),
+        models: None,
+        app_models: false,
+    };
+    let settings = Settings::default();
+    let options = RunOptions::of(&settings);
+    let id = SessionId::generate();
+    let proc = processor(
+        &options,
+        &Tools::default(),
+        folders.sessions().unwrap().records_dir(&id),
+    )
+    .unwrap();
+    let fp = proc.fingerprint(&photo);
+    let face = Detection::new(
+        ModelId::Yolo5FaceN,
+        0.95,
+        Rect::new(16.0, 12.0, 24.0, 24.0).unwrap(),
+        None,
+        None,
+    )
+    .unwrap();
+    let key = ReviewKey {
+        input: content_digest(&bytes),
+        models: fp.models,
+        settings: fp.settings,
+        timeline: Digest([0; 32]),
+    };
+    let item = SessionItem {
+        item: ItemId(0),
+        destination: PathBuf::from("face.png"),
+        conflict: None,
+        suggestion: None,
+        source: SourceStamp::of(&photo).unwrap(),
+        input: photo.clone(),
+        revision: ReviewRevision::first(key),
+        media: StoredMedia::Photo {
+            detections: vec![face],
+            edits: Default::default(),
+        },
+        evidence: Vec::new(),
+    };
+    folders
+        .sessions()
+        .unwrap()
+        .save(
+            &id,
+            &Session {
+                version: FORMAT_VERSION,
+                options: Some(serde_json::to_value(&options).unwrap()),
+                output: out_dir.clone(),
+                items: vec![item],
+            },
+        )
+        .unwrap();
+
+    let mut h = harness(Language::En, settings);
+    let ctx = h.ctx.clone();
+    let review = cloakframe_app::review::Review::open(
+        id,
+        &folders,
+        &Tools::default(),
+        &h.state().settings,
+        &ctx,
+    )
+    .unwrap();
+    let mut screen = cloakframe_app::editor::ReviewScreen::new(review);
+    screen.open_item(ItemId(0), &ctx);
+    screen.wait_for_picture(&ctx);
+    h.state_mut().review = Some(screen);
+    h.run_traced();
+
+    // Expand Mask style and switch Fill color to White during review.
+    h.get_by_role_and_label(Role::Button, "Mask style").click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::RadioButton, "White").click();
+    h.step();
+    h.state_mut()
+        .review
+        .as_mut()
+        .unwrap()
+        .wait_for_picture(&ctx);
+    h.run_traced();
+
+    let screen = h.state().review.as_ref().unwrap();
+    assert_eq!(screen.review.options.method, Method::Fill);
+    assert_eq!(screen.review.options.fill_color, FillColor::White);
+    assert!(
+        screen.editor.as_ref().unwrap().live_mask,
+        "changing mask style should enable live mask preview"
+    );
+
+    // Wait past the anti-double-click approval delay, then approve and verify white fill was saved.
+    h.ctx.input_mut(|i| i.time += 1.0);
+    h.run_traced();
+    h.get_by_role_and_label(Role::Button, "Approve and Save")
+        .click();
+    h.step();
+    h.state_mut().review.as_mut().unwrap().review.wait();
+    h.run_traced();
+
+    let saved = image::open(out_dir.join("face.png")).unwrap().into_rgb8();
+    assert_eq!(*saved.get_pixel(24, 20), image::Rgb([255, 255, 255]));
+    assert_eq!(*saved.get_pixel(0, 0), image::Rgb([30, 80, 140]));
+}
+
+#[test]
+fn dragging_an_auto_detected_box_converts_and_moves_with_single_undo() {
+    let dir = Dir::new("drag-auto-detection");
+    let mut h = photo_review(&dir, Vec::new());
+    let canvas_rect = h.get_by_label("Photo editor").rect();
+    let view = h
+        .state()
+        .review
+        .as_ref()
+        .unwrap()
+        .editor
+        .as_ref()
+        .unwrap()
+        .view
+        .unwrap();
+    let on_screen =
+        |x: f32, y: f32| canvas_rect.center() + (egui::pos2(x, y) - view.center) * view.scale;
+
+    // Face detection is at (12, 12, 20, 20); drag its center by (+10, +6) photo pixels.
+    let from = on_screen(22.0, 22.0);
+    let to = on_screen(32.0, 28.0);
+    h.hover_at(from);
+    h.step();
+    h.drag_at(from);
+    h.step();
+    h.hover_at(to);
+    h.step();
+    h.drop_at(to);
+    h.step();
+
+    let draft = &h.state().review.as_ref().unwrap().review.drafts[&ItemId(0)];
+    assert!(
+        draft.is_excluded(0),
+        "dragging an auto-detected box should exclude the original detection"
+    );
+    assert_eq!(draft.doc.edits.added.len(), 1);
+    let moved = draft.doc.edits.added[0];
+    assert!(
+        (moved.x() - 22.0).abs() < 3.0 && (moved.y() - 18.0).abs() < 3.0,
+        "moved={moved:?}"
+    );
+
+    // One Cmd+Z restores both the auto-detection and removes the manual copy.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.step();
+    let draft = &h.state().review.as_ref().unwrap().review.drafts[&ItemId(0)];
+    assert!(!draft.is_excluded(0), "single undo restores auto-detection");
+    assert!(
+        draft.doc.edits.added.is_empty(),
+        "single undo clears added box"
+    );
 }

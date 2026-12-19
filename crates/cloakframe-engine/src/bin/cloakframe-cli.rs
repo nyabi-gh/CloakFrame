@@ -475,6 +475,7 @@ fn photo_settings(o: &Options) -> Result<PhotoSettings, CliError> {
             padding: o.coverage.unwrap_or_default(),
             soft_edges: method == Method::Blur,
             mosaic_strength: o.mosaic_strength.unwrap_or(style.mosaic_strength),
+            ..style
         },
         overlay,
         metadata,
@@ -1612,6 +1613,7 @@ mod tests {
             padding: Padding::WIDE,
             soft_edges: true,
             mosaic_strength: MosaicStrength::new(12).unwrap(),
+            ..MaskStyle::default()
         };
         let photo = photo_settings(&options).unwrap();
         assert_eq!(

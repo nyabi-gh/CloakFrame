@@ -78,12 +78,16 @@ impl PhotoSettings {
         h.update(format!("tiles {}\n", self.tiles));
         let s = &self.style;
         h.update(format!(
-            "style {:?} {:?} padding {:08x} soft {} mosaic {}\nmetadata {:?}\n",
+            "style {:?} {:?} padding {:08x} soft {} mosaic {} blur {} fill {:02x}{:02x}{:02x}\nmetadata {:?}\n",
             s.method,
             s.shape,
             s.padding.ratio().to_bits(),
             s.soft_edges,
             s.mosaic_strength.cells(),
+            s.blur_strength.level(),
+            s.fill_color.r,
+            s.fill_color.g,
+            s.fill_color.b,
             self.metadata
         ));
         if let Some(overlay) = &self.overlay {
@@ -429,7 +433,7 @@ mod tests {
     use super::*;
     use crate::detect::models::FaceModel;
     use cloakframe_core::detection::KindThresholds;
-    use cloakframe_core::mask::MosaicStrength;
+    use cloakframe_core::mask::{BlurStrength, FillColor, MosaicStrength};
 
     fn with_plates() -> PhotoSettings {
         let models = DetectionModels::new(Some(FaceModel::Yolo5FaceN), true).unwrap();
@@ -470,6 +474,20 @@ mod tests {
             PhotoSettings {
                 style: MaskStyle {
                     mosaic_strength: MosaicStrength::new(12).unwrap(),
+                    ..MaskStyle::default()
+                },
+                ..base.clone()
+            },
+            PhotoSettings {
+                style: MaskStyle {
+                    blur_strength: BlurStrength::new(8).unwrap(),
+                    ..MaskStyle::default()
+                },
+                ..base.clone()
+            },
+            PhotoSettings {
+                style: MaskStyle {
+                    fill_color: FillColor::WHITE,
                     ..MaskStyle::default()
                 },
                 ..base.clone()

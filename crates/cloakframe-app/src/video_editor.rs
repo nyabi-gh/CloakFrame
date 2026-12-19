@@ -148,6 +148,19 @@ impl VideoEditor {
         self.focus = true;
     }
 
+    /// Reopens the video preview with a new processor after a mask style change, keeping the
+    /// current frame position, viewport, and playback mode.
+    pub fn reload(
+        &mut self,
+        processor: std::sync::Arc<cloakframe_engine::media_processor::MediaProcessor>,
+        item: &cloakframe_engine::session::SessionItem,
+        ctx: &egui::Context,
+    ) {
+        self.clip.stop();
+        self.clip = Clip::open(processor, item, ctx);
+        self.regions = None;
+    }
+
     /// Moves to frame `k`, stopping playback.
     pub fn seek(&mut self, k: FrameIndex, frames: u64) {
         self.clip.stop();

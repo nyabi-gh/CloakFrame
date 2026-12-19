@@ -209,6 +209,30 @@ pub fn apply(
     apply_with_probe(session, decisions, fingerprint, NameRule::probe)
 }
 
+/// Rebinds every remaining item's settings digest when the reviewer updates render settings in an
+/// open session. Refuses if any item's model digest differs from the processor's.
+pub fn rebind_settings(session: &mut Session, fingerprint: impl Fn(&Path) -> Fingerprint) -> bool {
+    let fingerprints: Vec<Fingerprint> = session
+        .items
+        .iter()
+        .map(|item| fingerprint(&item.input))
+        .collect();
+    if session
+        .items
+        .iter()
+        .zip(&fingerprints)
+        .any(|(item, fp)| item.revision.key().models != fp.models)
+    {
+        return false;
+    }
+    for (item, fp) in session.items.iter_mut().zip(fingerprints) {
+        if item.revision.key().settings != fp.settings {
+            item.revision = item.revision.with_settings(fp.settings);
+        }
+    }
+    true
+}
+
 fn apply_with_probe(
     session: &mut Session,
     decisions: &ReviewDecisions,
@@ -1144,6 +1168,51 @@ mod tests {
             (video.added_tracks[0].first, video.added_tracks[0].last),
             (2, 8)
         );
+    }
+
+    #[test]
+    fn rebind_settings_updates_render_digest_only_when_models_match() {
+        let dir = TestDir::new();
+        let mut s = session(&dir, &["a.jpg"]);
+        let original = s.items[0].revision;
+        let other_models = Fingerprint {
+            models: Digest([9; 32]),
+            settings: Digest([8; 32]),
+        };
+        assert!(!rebind_settings(&mut s, |_| other_models));
+        assert_eq!(s.items[0].revision, original);
+
+        let updated = Fingerprint {
+            models: FINGERPRINT.models,
+            settings: Digest([7; 32]),
+        };
+        assert!(rebind_settings(&mut s, |_| updated));
+        assert_eq!(s.items[0].revision.key().settings, updated.settings);
+        assert_eq!(s.items[0].revision.number(), original.number() + 1);
+
+        let mut old_decision = decide(0, Action::ExportWithoutAnonymization);
+        old_decision.key = Some(original.key());
+        let refused = apply(
+            &mut s,
+            &ReviewDecisions {
+                items: vec![old_decision],
+            },
+            |_| updated,
+        );
+        assert_eq!(refused.rejected, [(ItemId(0), Rejection::ForeignKey)]);
+
+        let mut fresh_decision = decide(0, Action::ExportWithoutAnonymization);
+        fresh_decision.revision = s.items[0].revision.number();
+        fresh_decision.key = Some(s.items[0].revision.key());
+        let accepted = apply(
+            &mut s,
+            &ReviewDecisions {
+                items: vec![fresh_decision],
+            },
+            |_| updated,
+        );
+        assert!(accepted.rejected.is_empty());
+        assert_eq!(accepted.jobs.len(), 1);
     }
 
     #[test]

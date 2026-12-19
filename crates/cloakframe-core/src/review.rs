@@ -83,6 +83,19 @@ impl ReviewRevision {
         }
     }
 
+    /// Replaces the settings digest while keeping input, models, and timeline unchanged, advancing
+    /// the revision so decisions made against earlier settings are rejected.
+    #[must_use]
+    pub fn with_settings(self, settings: Digest) -> Self {
+        Self {
+            key: ReviewKey {
+                settings,
+                ..self.key
+            },
+            number: self.number + 1,
+        }
+    }
+
     pub fn key(&self) -> ReviewKey {
         self.key
     }

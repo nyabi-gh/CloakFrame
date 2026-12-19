@@ -12,7 +12,7 @@ use cloakframe_core::mask::Overlay;
 use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::events::Event;
 use cloakframe_engine::media_processor::MediaProcessor;
-use cloakframe_engine::review::{Action, Rejection, ReviewDecisions, apply};
+use cloakframe_engine::review::{Action, Rejection, ReviewDecisions, apply, rebind_settings};
 use cloakframe_engine::run::{
     Failure as ItemFailure, FailureKind, ItemOutcome, ItemProcessor, Job, JobItem, start_under,
 };
@@ -63,9 +63,11 @@ pub struct Review {
     /// The session does not say what its run processed with (the CLI made it), so the main
     /// screen's settings are used and the engine refuses what they do not match.
     pub options_guessed: bool,
+    tools: Tools,
+    records_dir: PathBuf,
     overlay: Option<Arc<Overlay>>,
     processor: Arc<MediaProcessor>,
-    jobs: Option<mpsc::Sender<JobItem>>,
+    jobs: Option<mpsc::Sender<(JobItem, Arc<MediaProcessor>)>>,
     worker: Option<JoinHandle<()>>,
     rendered: mpsc::Receiver<Rendered>,
     /// Only successful renders replace the pending entries in the results view.
@@ -113,18 +115,19 @@ impl Review {
             .and_then(|v| serde_json::from_value::<RunOptions>(v).ok());
         let options_guessed = stored.is_none();
         let options = stored.unwrap_or_else(|| RunOptions::of(settings));
+        let records_dir = store.records_dir(&id);
         let processor = Arc::new(
-            processor(&options, tools, store.records_dir(&id)).map_err(OpenError::Processor)?,
+            processor(&options, tools, records_dir.clone()).map_err(OpenError::Processor)?,
         );
         let overlay = processor.photo().settings().overlay.clone().map(Arc::new);
-        let (jobs, incoming) = mpsc::channel::<JobItem>();
+        let (jobs, incoming) = mpsc::channel::<(JobItem, Arc<MediaProcessor>)>();
         let (send, rendered) = mpsc::channel();
         let cancel = CancelToken::new();
-        let (token, repaint, renderer) = (cancel.clone(), ctx.clone(), Arc::clone(&processor));
+        let (token, repaint) = (cancel.clone(), ctx.clone());
         let worker = std::thread::Builder::new()
             .name("cloakframe-app-review".into())
             .spawn(move || {
-                for job in incoming {
+                for (job, renderer) in incoming {
                     let item = job.id;
                     let done = render(job, &renderer, &token).map_or_else(
                         |e| Rendered::Failed(item, e),
@@ -163,6 +166,8 @@ impl Review {
             drafts,
             options,
             options_guessed,
+            tools: tools.clone(),
+            records_dir,
             overlay,
             processor,
             jobs: Some(jobs),
@@ -176,6 +181,42 @@ impl Review {
 
     pub fn overlay(&self) -> Option<Arc<Overlay>> {
         self.overlay.clone()
+    }
+
+    pub fn can_edit_style(&self) -> bool {
+        !self.options_guessed && !self.is_rendering() && !self.session.items.is_empty()
+    }
+
+    /// Updates the session's rendering mask style without re-running detection, rebinding pending
+    /// items' settings digests and saving the updated session options.
+    pub fn update_style(&mut self, mut options: RunOptions) -> Result<bool, Failure> {
+        if !self.can_edit_style() {
+            return Ok(false);
+        }
+        // Keep detection and encoding settings locked to the analyzed session.
+        options.faces = self.options.faces;
+        options.plates = self.options.plates;
+        options.advanced = self.options.advanced;
+        if options == self.options {
+            return Ok(false);
+        }
+        let next_processor = Arc::new(processor(&options, &self.tools, self.records_dir.clone())?);
+        if !rebind_settings(&mut self.session, |input| next_processor.fingerprint(input)) {
+            return Err(Failure::Other(
+                "review settings cannot be updated because models differ".into(),
+            ));
+        }
+        self.overlay = next_processor
+            .photo()
+            .settings()
+            .overlay
+            .clone()
+            .map(Arc::new);
+        self.processor = next_processor;
+        self.options = options;
+        self.session.options = serde_json::to_value(&self.options).ok();
+        self.save();
+        Ok(true)
     }
 
     /// The session's current record of the item; `None` once it is saved.
@@ -235,7 +276,7 @@ impl Review {
             if !self
                 .jobs
                 .as_ref()
-                .is_some_and(|jobs| jobs.send(job).is_ok())
+                .is_some_and(|jobs| jobs.send((job, Arc::clone(&self.processor))).is_ok())
             {
                 self.status
                     .insert(item, Status::Failed(internal("the render thread ended")));

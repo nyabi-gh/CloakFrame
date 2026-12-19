@@ -10,7 +10,7 @@ use fluent_bundle::FluentValue;
 
 use crate::i18n::Translator;
 use crate::run::{self, Board};
-use crate::settings::{Coverage, Method, Shape};
+use crate::settings::{Coverage, FillColor, Method, Shape};
 use crate::style::{self, Palette};
 
 use super::{AppState, CustomImageCache, path_button, region};
@@ -266,8 +266,11 @@ impl AppState {
                             self.custom_image_button(ui, &tr);
                         }
                         self.shape(ui, &tr);
-                        if self.settings.method == Method::Mosaic {
-                            self.strength(ui, &tr);
+                        match self.settings.method {
+                            Method::Fill => self.fill_color(ui, &tr),
+                            Method::Mosaic => self.strength(ui, &tr),
+                            Method::Blur => self.blur_strength(ui, &tr),
+                            Method::Image => {}
                         }
                         let label = tr.get("sample-toggle");
                         let toggle = style::disclosure(ui, &label, &mut self.show_sample);
@@ -429,6 +432,47 @@ impl AppState {
             });
         })
         .on_hover_text(tr.get("coverage-hint"));
+    }
+
+    fn fill_color(&mut self, ui: &mut egui::Ui, tr: &Translator) {
+        let label = tr.get("fill-color");
+        let label_width = how_label_width(ui, tr);
+        style::field(ui, label_width, &label, |ui| {
+            let swatches: Vec<(FillColor, egui::Color32, String)> = FillColor::ALL
+                .into_iter()
+                .map(|c| {
+                    let [r, g, b] = c.rgb();
+                    (c, egui::Color32::from_rgb(r, g, b), tr.get(c.label_key()))
+                })
+                .collect();
+            ui.push_id("fill-color", |ui| {
+                style::color_swatches(ui, &mut self.settings.fill_color, &swatches);
+            });
+        });
+    }
+
+    fn blur_strength(&mut self, ui: &mut egui::Ui, tr: &Translator) {
+        use cloakframe_core::mask::BlurStrength;
+        let label = tr.get("strength");
+        let label_width = how_label_width(ui, tr);
+        style::field(ui, label_width, &label, |ui| {
+            let line = egui::vec2(ui.available_width(), style::BUTTON_HEIGHT);
+            let centered = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(line, centered, |ui| {
+                ui.set_min_height(style::BUTTON_HEIGHT);
+                let width = ui.available_width() - 16.0 - ui.spacing().item_spacing.x;
+                let mut level = self
+                    .settings
+                    .blur_strength
+                    .clamp(BlurStrength::MIN, BlurStrength::MAX);
+                let slider =
+                    style::slider(ui, &mut level, BlurStrength::MIN..=BlurStrength::MAX, width)
+                        .on_hover_text(tr.get("blur-strength-hint"));
+                self.settings.blur_strength = level;
+                slider.widget_info(|| egui::WidgetInfo::slider(true, f64::from(level), &label));
+                ui.label(level.to_string());
+            });
+        });
     }
 
     fn strength(&mut self, ui: &mut egui::Ui, tr: &Translator) {
@@ -611,8 +655,14 @@ impl AppState {
 
 /// The names of the rows under How share one column, so their controls start together.
 fn how_label_width(ui: &egui::Ui, tr: &Translator) -> f32 {
-    ["shape", "coverage", "strength", "custom-image"]
-        .into_iter()
-        .map(|id| style::text_width(ui, &tr.get(id)))
-        .fold(34.0, f32::max)
+    [
+        "shape",
+        "coverage",
+        "strength",
+        "fill-color",
+        "custom-image",
+    ]
+    .into_iter()
+    .map(|id| style::text_width(ui, &tr.get(id)))
+    .fold(34.0, f32::max)
 }

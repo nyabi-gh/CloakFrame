@@ -14,6 +14,7 @@ pub enum MaskError {
     BufferSize,
     PaddingOutOfRange,
     StrengthOutOfRange,
+    BlurStrengthOutOfRange,
     /// The custom image method was chosen without an image.
     MissingOverlay,
 }
@@ -24,6 +25,7 @@ impl fmt::Display for MaskError {
             Self::BufferSize => "pixel buffer does not match the image size",
             Self::PaddingOutOfRange => "padding is outside 0..=1",
             Self::StrengthOutOfRange => "mosaic strength is outside 4..=12",
+            Self::BlurStrengthOutOfRange => "blur strength is outside 1..=9",
             Self::MissingOverlay => "the custom image method needs an image",
         })
     }
@@ -73,6 +75,72 @@ impl Default for MosaicStrength {
     }
 }
 
+/// Gaussian blur intensity from 1 (lightest, still floored at `MIN_BLUR_SIGMA`) to 9 (heaviest).
+/// Level 5 matches the historical default `short / 6`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlurStrength(u8);
+
+impl BlurStrength {
+    pub const MIN: u8 = 1;
+    pub const MAX: u8 = 9;
+
+    pub fn new(level: u8) -> Result<Self, MaskError> {
+        if !(Self::MIN..=Self::MAX).contains(&level) {
+            return Err(MaskError::BlurStrengthOutOfRange);
+        }
+        Ok(Self(level))
+    }
+
+    pub fn level(self) -> u8 {
+        self.0
+    }
+
+    fn scale(self) -> f32 {
+        match self.0 {
+            1 => 0.55,
+            2 => 0.65,
+            3 => 0.75,
+            4 => 0.875,
+            5 => 1.0,
+            6 => 1.2,
+            7 => 1.45,
+            8 => 1.75,
+            _ => 2.1,
+        }
+    }
+}
+
+impl Default for BlurStrength {
+    fn default() -> Self {
+        Self(5)
+    }
+}
+
+/// Solid RGB color used by [`Method::Fill`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FillColor {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl FillColor {
+    pub const BLACK: Self = Self::rgb(0, 0, 0);
+    pub const CHARCOAL: Self = Self::rgb(38, 42, 48);
+    pub const GRAY: Self = Self::rgb(128, 128, 128);
+    pub const WHITE: Self = Self::rgb(255, 255, 255);
+
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+}
+
+impl Default for FillColor {
+    fn default() -> Self {
+        Self::BLACK
+    }
+}
+
 /// Extra margin around each box as a fraction of its width and height on every side.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Padding(f32);
@@ -108,6 +176,8 @@ pub struct MaskStyle {
     pub padding: Padding,
     pub soft_edges: bool,
     pub mosaic_strength: MosaicStrength,
+    pub blur_strength: BlurStrength,
+    pub fill_color: FillColor,
 }
 
 impl MaskStyle {
@@ -133,6 +203,8 @@ impl Default for MaskStyle {
             padding: Padding::default(),
             soft_edges: false,
             mosaic_strength: MosaicStrength::default(),
+            blur_strength: BlurStrength::default(),
+            fill_color: FillColor::default(),
         }
     }
 }
@@ -559,9 +631,13 @@ fn apply_effect<S: Sample>(
     grid: Option<MosaicGrid>,
 ) {
     match style.method {
-        Method::Fill => fill(area),
+        Method::Fill => fill(area, style.fill_color),
         Method::Mosaic => mosaic(plane, area, (padded, grown), style.mosaic_strength, grid),
-        Method::Blur => blur(plane, area, blur_sigma(grown, plane.width, plane.height)),
+        Method::Blur => blur(
+            plane,
+            area,
+            blur_sigma(grown, plane.width, plane.height, style.blur_strength),
+        ),
         Method::CustomImage => unreachable!("handled before"),
     }
 }
@@ -619,13 +695,30 @@ impl<S: Sample> Effect<S> {
     }
 }
 
-/// Black, and opaque where there is alpha: a fill must not leave a see-through hole.
-fn fill<S: Sample>(area: &mut Effect<S>) {
+/// Solid fill with `color`, opaque where there is alpha so a fill never leaves a see-through hole.
+fn fill<S: Sample>(area: &mut Effect<S>, color: FillColor) {
     let cn = area.cn;
+    let factor = S::MAX / 255;
+    let rgb = [
+        S::from_u32(u32::from(color.r) * factor),
+        S::from_u32(u32::from(color.g) * factor),
+        S::from_u32(u32::from(color.b) * factor),
+    ];
+    let gray = S::from_f64(
+        (0.299 * f64::from(color.r) + 0.587 * f64::from(color.g) + 0.114 * f64::from(color.b))
+            * f64::from(factor),
+    );
+    let opaque = S::from_u32(S::MAX);
     for px in area.data.chunks_exact_mut(cn) {
-        px.fill(S::default());
+        if cn <= 2 {
+            px[0] = gray;
+        } else {
+            px[0] = rgb[0];
+            px[1] = rgb[1];
+            px[2] = rgb[2];
+        }
         if area.alpha {
-            px[cn - 1] = S::from_u32(S::MAX);
+            px[cn - 1] = opaque;
         }
     }
 }
@@ -768,12 +861,13 @@ fn grid_mosaic<S: Sample>(plane: &Plane<'_, S>, area: &mut Effect<S>, cell: usiz
 /// The weakest blur: below this a thin or small region keeps readable detail (plan 5).
 const MIN_BLUR_SIGMA: f32 = 4.0;
 
-/// The region's short side / 6 (1.12.1), at least [`MIN_BLUR_SIGMA`]. A region larger than the
-/// image counts as the image's longer side: each box pass starts with a sum over its whole
+/// The region's short side / 6 scaled by `strength`, at least [`MIN_BLUR_SIGMA`]. A region larger
+/// than the image counts as the image's longer side: each box pass starts with a sum over its whole
 /// kernel.
-fn blur_sigma(grown: Grown, width: usize, height: usize) -> f32 {
+fn blur_sigma(grown: Grown, width: usize, height: usize, strength: BlurStrength) -> f32 {
     let short = grown.short().min(width.max(height) as u64);
-    (short as f32 / 6.0).max(MIN_BLUR_SIGMA)
+    let base = (short as f32 / 6.0).max(MIN_BLUR_SIGMA);
+    (base * strength.scale()).max(MIN_BLUR_SIGMA)
 }
 
 /// Gaussian blur. Pixels around the area feed the kernel too, so its edges are as blurred as its
@@ -1218,7 +1312,14 @@ mod tests {
             MosaicGrid::cell_for(&rect(800.0, 100.0, 300.0, 360.0), &s, 1920, 1080),
         );
 
-        let sigma = |bbox: Rect| blur_sigma(grown_region(&bbox, 0.18), 1920, 1080);
+        let sigma = |bbox: Rect| {
+            blur_sigma(
+                grown_region(&bbox, 0.18),
+                1920,
+                1080,
+                BlurStrength::default(),
+            )
+        };
         assert_eq!(
             sigma(rect(-200.0, 100.0, 300.0, 360.0)),
             sigma(rect(800.0, 100.0, 300.0, 360.0))
@@ -1554,7 +1655,68 @@ mod tests {
         // 12 cells across was the weakest mosaic 1.12.1 could make; more cells would hide less.
         assert!(MosaicStrength::new(12).is_ok());
         assert_eq!(MosaicStrength::new(13), Err(MaskError::StrengthOutOfRange));
+        assert_eq!(BlurStrength::new(0), Err(MaskError::BlurStrengthOutOfRange));
+        assert!(BlurStrength::new(5).is_ok());
+        assert_eq!(
+            BlurStrength::new(10),
+            Err(MaskError::BlurStrengthOutOfRange)
+        );
         assert_eq!(Padding::new(f32::NAN), Err(MaskError::PaddingOutOfRange));
         assert_eq!(Overlay::new(2, 1, vec![0; 4]), Err(MaskError::BufferSize));
+    }
+
+    #[test]
+    fn fill_color_writes_rgb_gray_and_u16_opaquely() {
+        let color = FillColor::rgb(200, 100, 50);
+        let style = MaskStyle {
+            method: Method::Fill,
+            padding: Padding::new(0.0).unwrap(),
+            fill_color: color,
+            ..MaskStyle::default()
+        };
+        let mut rgba = vec![10u8; 4 * 4];
+        let mut image = ImageMut::new(2, 2, Layout::Rgba, Pixels::U8(&mut rgba)).unwrap();
+        render(&mut image, &[region(0.0, 0.0, 2.0, 2.0)], &style, None).unwrap();
+        assert_eq!(rgba[..4], [200, 100, 50, 255]);
+
+        let mut rgb16 = vec![0u16; 2 * 2 * 3];
+        let mut image = ImageMut::new(2, 2, Layout::Rgb, Pixels::U16(&mut rgb16)).unwrap();
+        render(&mut image, &[region(0.0, 0.0, 2.0, 2.0)], &style, None).unwrap();
+        assert_eq!(rgb16[..3], [200 * 257, 100 * 257, 50 * 257]);
+
+        let mut gray = vec![0u8; 4];
+        let mut image = ImageMut::new(2, 2, Layout::Gray, Pixels::U8(&mut gray)).unwrap();
+        render(&mut image, &[region(0.0, 0.0, 2.0, 2.0)], &style, None).unwrap();
+        assert!(gray.iter().all(|&v| v > 100 && v < 140), "{gray:?}");
+    }
+
+    #[test]
+    fn blur_strength_increases_sigma_without_dropping_below_floor() {
+        let large = Grown {
+            x: 0,
+            y: 0,
+            w: 120,
+            h: 120,
+        };
+        let weak = blur_sigma(large, 400, 400, BlurStrength::new(1).unwrap());
+        let default = blur_sigma(large, 400, 400, BlurStrength::default());
+        let strong = blur_sigma(large, 400, 400, BlurStrength::new(9).unwrap());
+        assert!(
+            weak < default && default < strong,
+            "{weak} {default} {strong}"
+        );
+        assert_eq!(default, 20.0);
+
+        let tiny = Grown {
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 8,
+        };
+        assert!(blur_sigma(tiny, 400, 400, BlurStrength::new(1).unwrap()) >= MIN_BLUR_SIGMA);
+        assert!(
+            blur_sigma(tiny, 400, 400, BlurStrength::new(9).unwrap())
+                > blur_sigma(tiny, 400, 400, BlurStrength::default())
+        );
     }
 }

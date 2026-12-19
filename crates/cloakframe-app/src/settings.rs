@@ -37,6 +37,44 @@ pub enum Shape {
     Ellipse,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FillColor {
+    #[default]
+    Black,
+    Charcoal,
+    Gray,
+    White,
+}
+
+impl FillColor {
+    pub const ALL: [Self; 4] = [Self::Black, Self::Charcoal, Self::Gray, Self::White];
+
+    pub fn to_core(self) -> cloakframe_core::mask::FillColor {
+        use cloakframe_core::mask::FillColor as CoreFill;
+        match self {
+            Self::Black => CoreFill::BLACK,
+            Self::Charcoal => CoreFill::CHARCOAL,
+            Self::Gray => CoreFill::GRAY,
+            Self::White => CoreFill::WHITE,
+        }
+    }
+
+    pub fn rgb(self) -> [u8; 3] {
+        let c = self.to_core();
+        [c.r, c.g, c.b]
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Black => "fill-color-black",
+            Self::Charcoal => "fill-color-charcoal",
+            Self::Gray => "fill-color-gray",
+            Self::White => "fill-color-white",
+        }
+    }
+}
+
 /// How far the mask reaches past the detected box on every side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -163,6 +201,8 @@ pub struct Settings {
     pub shape: Shape,
     pub coverage: Coverage,
     pub mosaic_strength: u8,
+    pub blur_strength: u8,
+    pub fill_color: FillColor,
     /// Hold every result for review; off publishes those with no unresolved problem.
     pub review: bool,
     pub advanced: Advanced,
@@ -185,6 +225,8 @@ impl Default for Settings {
             shape: Shape::default(),
             coverage: Coverage::default(),
             mosaic_strength: cloakframe_core::mask::MosaicStrength::default().cells(),
+            blur_strength: cloakframe_core::mask::BlurStrength::default().level(),
+            fill_color: FillColor::default(),
             review: true,
             advanced: Advanced::default(),
             check_updates: true,

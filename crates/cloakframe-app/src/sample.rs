@@ -79,6 +79,8 @@ impl Sample {
                 && shown.shape == options.shape
                 && shown.coverage == options.coverage
                 && shown.mosaic_strength == options.mosaic_strength
+                && shown.blur_strength == options.blur_strength
+                && shown.fill_color == options.fill_color
                 && revision == overlay_revision
         };
         if !self
@@ -249,5 +251,42 @@ mod tests {
             narrow < standard && standard < wide,
             "{narrow} {standard} {wide}"
         );
+    }
+
+    #[test]
+    fn fill_color_and_blur_strength_change_the_sample() {
+        use crate::settings::FillColor;
+        let sample = Sample::new();
+        let black = sample.masked(
+            &RunOptions {
+                fill_color: FillColor::Black,
+                ..options(true, Method::Fill, 8)
+            },
+            None,
+        );
+        let white = sample.masked(
+            &RunOptions {
+                fill_color: FillColor::White,
+                ..options(true, Method::Fill, 8)
+            },
+            None,
+        );
+        assert_ne!(black, white);
+
+        let soft_blur = sample.masked(
+            &RunOptions {
+                blur_strength: 1,
+                ..options(true, Method::Blur, 8)
+            },
+            None,
+        );
+        let heavy_blur = sample.masked(
+            &RunOptions {
+                blur_strength: 9,
+                ..options(true, Method::Blur, 8)
+            },
+            None,
+        );
+        assert_ne!(soft_blur, heavy_blur);
     }
 }

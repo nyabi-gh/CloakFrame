@@ -113,12 +113,18 @@ pub struct Editor {
     pub help: bool,
     pub previewing: bool,
     pub live_mask: bool,
+    pub style_open: bool,
+    pub pending_image_method: bool,
+    pub style_error: Option<String>,
     pub tool: CanvasTool,
     pub hovered: Option<Pick>,
     controls: ViewControls,
     drag: Option<Drag>,
-    /// The document the masking preview was last made of, and its number.
-    previewed: Option<(Doc, u64)>,
+    /// Monotonically increasing generation for masked preview tiles so style changes never reuse
+    /// stale tile cache keys.
+    pub(super) preview_generation: u64,
+    /// The document and options the masking preview was last made of, and its generation.
+    pub(super) previewed: Option<(Doc, crate::run::RunOptions, u64)>,
     focus: bool,
     /// When the item came on screen, or turned out not to be able to.
     shown_at: Option<f64>,
@@ -141,10 +147,14 @@ impl Editor {
             help: false,
             previewing: false,
             live_mask: false,
+            style_open: false,
+            pending_image_method: false,
+            style_error: None,
             tool: CanvasTool::Edit,
             hovered: None,
             controls: ViewControls::default(),
             drag: None,
+            preview_generation: 0,
             previewed: None,
             focus: true,
             shown_at: None,
@@ -193,8 +203,11 @@ impl ReviewScreen {
     }
 
     pub fn open_item(&mut self, item: ItemId, ctx: &egui::Context) {
+        let style_open = self.editor.as_ref().is_some_and(|e| e.style_open);
         if let Some(stored) = self.review.order.iter().find(|i| i.item == item) {
-            self.editor = Some(Editor::new(stored, self.review.processor(), ctx));
+            let mut editor = Editor::new(stored, self.review.processor(), ctx);
+            editor.style_open = style_open;
+            self.editor = Some(editor);
         }
     }
 
