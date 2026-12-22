@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use cloakframe_app::app::{AppState, Command, Quit};
 use cloakframe_app::draft::Pick;
+use cloakframe_app::editor::CanvasTool;
 use cloakframe_app::fonts;
 use cloakframe_app::i18n::{Language, Translator};
 use cloakframe_app::run::{Folders, RunOptions, processor};
@@ -2315,6 +2316,12 @@ fn the_video_editor_edits_tracks_covers_a_gap_and_saves_it() {
     harness.key_press(egui::Key::F6);
     harness.run_traced();
     assert!(harness.get_by_label("Video editor").is_focused());
+    for tool in [CanvasTool::Pan, CanvasTool::Edit] {
+        harness.key_press(egui::Key::H);
+        step(&mut harness);
+        let screen = harness.state().review.as_ref().unwrap();
+        assert_eq!(screen.editor.as_ref().unwrap().tool, tool);
+    }
     harness.key_press(egui::Key::Enter);
     step(&mut harness);
     assert!(
@@ -3433,7 +3440,6 @@ fn dragging_a_handle_resizes_an_added_area() {
 
 #[test]
 fn inspector_focus_still_handles_undo_redo_and_pan_tool() {
-    use cloakframe_app::editor::CanvasTool;
     let dir = Dir::new("inspector-shortcuts");
     let mut h = photo_review(&dir, Vec::new());
     let excluded = |h: &Harness<'_, AppState>| {

@@ -66,6 +66,15 @@ pub enum CanvasTool {
     Pan,
 }
 
+impl CanvasTool {
+    pub(crate) fn toggled(self) -> Self {
+        match self {
+            Self::Edit => Self::Pan,
+            Self::Pan => Self::Edit,
+        }
+    }
+}
+
 /// How the photo sits in the canvas: `scale` points per photo pixel, `center` the photo point
 /// at the canvas's center.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -419,7 +428,7 @@ impl ReviewScreen {
                                 tr,
                                 video,
                                 &mut editor.controls,
-                                editor.tool,
+                                &mut editor.tool,
                                 prev_hovered,
                                 &mut next_hovered,
                                 draft,

@@ -250,7 +250,7 @@ pub(crate) fn ui(
     tr: &Translator,
     editor: &mut VideoEditor,
     controls: &mut crate::editor::ViewControls,
-    tool: CanvasTool,
+    tool: &mut CanvasTool,
     prev_hovered: Option<Pick>,
     next_hovered: &mut Option<Pick>,
     draft: &mut Draft,
@@ -396,7 +396,7 @@ pub(crate) fn ui(
     let boxes_drawn = editor.boxes_drawn
         && !controls.preview
         && !(focused && ui.input(|i| i.key_down(egui::Key::M)));
-    let pan_tool = tool == CanvasTool::Pan;
+    let pan_tool = *tool == CanvasTool::Pan;
     if response.clicked_by(egui::PointerButton::Primary)
         && let Some(p) = response.interact_pointer_pos()
     {
@@ -539,7 +539,16 @@ pub(crate) fn ui(
             size,
             open: open && boxes_drawn,
         };
-        keys(ui, editor, draft, view, &canvas, (&tracked, &manual), help);
+        keys(
+            ui,
+            editor,
+            tool,
+            draft,
+            view,
+            &canvas,
+            (&tracked, &manual),
+            help,
+        );
         editor.holding_mask = ui.input(|i| i.key_down(egui::Key::M));
     } else {
         editor.holding_mask = false;
@@ -685,9 +694,11 @@ struct Canvas {
 }
 
 /// The canvas's keys.
+#[allow(clippy::too_many_arguments)]
 fn keys(
     ui: &egui::Ui,
     editor: &mut VideoEditor,
+    tool: &mut CanvasTool,
     draft: &mut Draft,
     view: &mut View,
     &Canvas { fit, size, open }: &Canvas,
@@ -717,6 +728,7 @@ fn keys(
                 match key {
                     egui::Key::Escape if !repeat && *help => *help = false,
                     egui::Key::Escape if !repeat => draft.selected = None,
+                    egui::Key::H if !repeat && !m.command && !m.alt => *tool = tool.toggled(),
                     egui::Key::Space if !repeat => editor.toggle_playback(draft),
                     egui::Key::Tab => draft.selected = cycle(draft, tracked, manual, !m.shift),
                     egui::Key::Enter if !repeat && open && !m.command => {
