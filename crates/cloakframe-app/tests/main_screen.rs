@@ -3821,3 +3821,137 @@ fn dragging_an_auto_detected_box_converts_and_moves_with_single_undo() {
         "single undo clears added box"
     );
 }
+
+/// `count` photos waiting for review, each with one detected face, bound to `options` so that
+/// they can be approved. The first is open in the editor.
+fn approvable_review(dir: &Dir, count: u64, options: &RunOptions) -> Harness<'static, AppState> {
+    let folders = Folders {
+        data: Some(dir.0.join("data")),
+        models: None,
+        app_models: false,
+    };
+    let output = dir.0.join("out");
+    std::fs::create_dir_all(&output).unwrap();
+    let store = folders.sessions().unwrap();
+    let id = SessionId::generate();
+    let processor = processor(options, &Tools::default(), store.records_dir(&id)).unwrap();
+    let items = (0..count)
+        .map(|i| {
+            let photo = dir.0.join(format!("{i}.png"));
+            image::RgbImage::from_pixel(64, 48, image::Rgb([30, 80, 140]))
+                .save(&photo)
+                .unwrap();
+            let face = Detection::new(
+                ModelId::Yolo5FaceN,
+                0.9,
+                Rect::new(12.0, 12.0, 20.0, 20.0).unwrap(),
+                None,
+                None,
+            )
+            .unwrap();
+            let fingerprint = processor.fingerprint(&photo);
+            let key = ReviewKey {
+                input: content_digest(&std::fs::read(&photo).unwrap()),
+                models: fingerprint.models,
+                settings: fingerprint.settings,
+                timeline: Digest([0; 32]),
+            };
+            SessionItem {
+                revision: ReviewRevision::first(key),
+                ..session_item(
+                    i,
+                    photo,
+                    StoredMedia::Photo {
+                        detections: vec![face],
+                        edits: Default::default(),
+                    },
+                    Vec::new(),
+                )
+            }
+        })
+        .collect();
+    let session = Session {
+        version: FORMAT_VERSION,
+        options: Some(serde_json::to_value(options).unwrap()),
+        output,
+        items,
+    };
+    store.save(&id, &session).unwrap();
+    let mut h = harness(Language::En, Settings::default());
+    let ctx = h.ctx.clone();
+    let review = cloakframe_app::review::Review::open(
+        id,
+        &folders,
+        &Tools::default(),
+        &h.state().settings,
+        &ctx,
+    )
+    .unwrap();
+    let mut screen = cloakframe_app::editor::ReviewScreen::new(review);
+    screen.open_item(ItemId(0), &ctx);
+    screen.wait_for_picture(&ctx);
+    h.state_mut().review = Some(screen);
+    h.step();
+    h
+}
+
+/// Holds a key while each item that opens stays on screen past the approval delay.
+fn hold(h: &mut Harness<'_, AppState>, modifiers: egui::Modifiers, key: egui::Key) {
+    let ctx = h.ctx.clone();
+    for _ in 0..4 {
+        h.ctx.input_mut(|i| i.time += 1.0);
+        h.event(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        });
+        h.step();
+        h.state_mut()
+            .review
+            .as_mut()
+            .unwrap()
+            .wait_for_picture(&ctx);
+        h.step();
+    }
+}
+
+#[test]
+fn holding_command_enter_approves_only_the_item_on_screen() {
+    let dir = Dir::new("hold-approve");
+    let mut h = approvable_review(&dir, 3, &RunOptions::of(&Settings::default()));
+    hold(&mut h, egui::Modifiers::COMMAND, egui::Key::Enter);
+    let screen = h.state_mut().review.as_mut().unwrap();
+    screen.review.wait();
+    assert_eq!(screen.editor.as_ref().unwrap().item, ItemId(1));
+    let saved: Vec<_> = std::fs::read_dir(dir.0.join("out"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(saved, ["0.png"]);
+
+    // A new press approves the next one.
+    h.key_up_modifiers(egui::Modifiers::COMMAND, egui::Key::Enter);
+    h.step();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Enter);
+    h.step();
+    let screen = h.state_mut().review.as_mut().unwrap();
+    screen.review.wait();
+    assert!(dir.0.join("out/1.png").exists());
+    assert!(!dir.0.join("out/2.png").exists());
+}
+
+#[test]
+fn holding_a_page_key_moves_one_item() {
+    let dir = Dir::new("hold-page");
+    let mut h = approvable_review(&dir, 5, &RunOptions::of(&Settings::default()));
+    let item = |h: &Harness<'_, AppState>| {
+        let screen = h.state().review.as_ref().unwrap();
+        screen.editor.as_ref().unwrap().item
+    };
+    hold(&mut h, egui::Modifiers::NONE, egui::Key::PageDown);
+    assert_eq!(item(&h), ItemId(1));
+    hold(&mut h, egui::Modifiers::NONE, egui::Key::PageUp);
+    assert_eq!(item(&h), ItemId(0));
+}

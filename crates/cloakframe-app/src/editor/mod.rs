@@ -328,7 +328,7 @@ impl ReviewScreen {
                 {
                     editor.controls.preview = false;
                 }
-                if input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
+                if consume_first_press(input, egui::Modifiers::COMMAND, egui::Key::Enter)
                     && allow_edit
                     && can_approve
                     && unresolved == 0
@@ -350,9 +350,9 @@ impl ReviewScreen {
                         draft.undo();
                     }
                 }
-                if input.consume_key(egui::Modifiers::NONE, egui::Key::PageDown) {
+                if consume_first_press(input, egui::Modifiers::NONE, egui::Key::PageDown) {
                     asked.go = Some(Go::Step(1));
-                } else if input.consume_key(egui::Modifiers::NONE, egui::Key::PageUp) {
+                } else if consume_first_press(input, egui::Modifiers::NONE, egui::Key::PageUp) {
                     asked.go = Some(Go::Step(-1));
                 }
             });
@@ -592,6 +592,30 @@ impl ReviewScreen {
             None => {}
         }
     }
+}
+
+/// Consumes the presses of a key, true only for one that is not a repeat: `consume_key` counts
+/// repeats, so a held key would go on to approve or skip the items that open after this one.
+fn consume_first_press(
+    input: &mut egui::InputState,
+    modifiers: egui::Modifiers,
+    wanted: egui::Key,
+) -> bool {
+    let mut first = false;
+    input.events.retain(|event| match event {
+        egui::Event::Key {
+            key,
+            pressed: true,
+            repeat,
+            modifiers: held,
+            ..
+        } if *key == wanted && held.matches_logically(modifiers) => {
+            first |= !repeat;
+            false
+        }
+        _ => true,
+    });
+    first
 }
 
 pub(crate) enum Go {
