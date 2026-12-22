@@ -382,11 +382,7 @@ pub(super) fn canvas(
                     }
                     egui::Key::Escape if !repeat => draft.selected = None,
                     egui::Key::H if !repeat && !m.command && !m.alt => {
-                        editor.tool = if editor.tool == CanvasTool::Pan {
-                            CanvasTool::Edit
-                        } else {
-                            CanvasTool::Pan
-                        };
+                        editor.tool = editor.tool.toggled();
                     }
                     egui::Key::Tab => {
                         draft.selected = cycle(draft, detections.len(), !m.shift);

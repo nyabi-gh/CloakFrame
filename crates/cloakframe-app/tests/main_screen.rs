@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use cloakframe_app::app::{AppState, Command, Quit};
 use cloakframe_app::draft::Pick;
+use cloakframe_app::editor::CanvasTool;
 use cloakframe_app::fonts;
 use cloakframe_app::i18n::{Language, Translator};
 use cloakframe_app::run::{Folders, RunOptions, processor};
@@ -1349,7 +1350,7 @@ fn global_shortcuts_do_not_open_settings_or_quit_behind_shortcuts_help() {
                 .query_by_role_and_label(Role::Dialog, "Settings")
                 .is_none()
         );
-        assert!(harness.query_by_label("Shortcuts").is_some());
+        harness.get_by_role_and_label(Role::Dialog, "Shortcuts");
         harness.key_up_modifiers(egui::Modifiers::COMMAND, key);
         harness.step();
     }
@@ -2315,6 +2316,12 @@ fn the_video_editor_edits_tracks_covers_a_gap_and_saves_it() {
     harness.key_press(egui::Key::F6);
     harness.run_traced();
     assert!(harness.get_by_label("Video editor").is_focused());
+    for tool in [CanvasTool::Pan, CanvasTool::Edit] {
+        harness.key_press(egui::Key::H);
+        step(&mut harness);
+        let screen = harness.state().review.as_ref().unwrap();
+        assert_eq!(screen.editor.as_ref().unwrap().tool, tool);
+    }
     harness.key_press(egui::Key::Enter);
     step(&mut harness);
     assert!(
@@ -3061,6 +3068,16 @@ fn the_words_of_a_sidebar_row_press_it() {
     harness.get_by_role_and_label(Role::Dialog, "Settings");
 }
 
+/// Settles after the list changed. A list left with one file shows it larger, from a thumbnail
+/// that the frame after the change asks for.
+fn settle_thumbnails(harness: &mut Harness<'_, AppState>) {
+    harness.step();
+    harness.step();
+    let ctx = harness.ctx.clone();
+    harness.state_mut().wait_for_thumbnails(&ctx);
+    harness.run_traced();
+}
+
 fn found_names(harness: &Harness<'_, AppState>) -> Vec<String> {
     let found = harness.state().found.as_ref();
     let mut names: Vec<String> = found.map_or_else(Vec::new, |f| {
@@ -3094,7 +3111,7 @@ fn one_file_leaves_the_list_and_stays_out() {
     harness
         .get_by_role_and_label(Role::Button, "Remove a.jpg")
         .click();
-    harness.run_traced();
+    settle_thumbnails(&mut harness);
     assert_eq!(found_names(&harness), ["b.jpg"]);
 
     drop_files(&mut harness, &[other.file("c.jpg")]);
@@ -3107,7 +3124,7 @@ fn one_file_leaves_the_list_and_stays_out() {
         harness
             .get_by_role_and_label(Role::Button, &format!("Remove {name}"))
             .click();
-        harness.run_traced();
+        settle_thumbnails(&mut harness);
     }
     assert!(harness.state().found.is_none());
     assert!(harness.state().inputs.is_empty());
@@ -3128,7 +3145,7 @@ fn a_file_added_by_itself_stays_out_too() {
     harness
         .get_by_role_and_label(Role::Button, "Remove a.jpg")
         .click();
-    harness.run_traced();
+    settle_thumbnails(&mut harness);
     assert_eq!(found_names(&harness), ["b.jpg"]);
 
     drop_files(&mut harness, &[other.file("c.jpg")]);
@@ -3433,7 +3450,6 @@ fn dragging_a_handle_resizes_an_added_area() {
 
 #[test]
 fn inspector_focus_still_handles_undo_redo_and_pan_tool() {
-    use cloakframe_app::editor::CanvasTool;
     let dir = Dir::new("inspector-shortcuts");
     let mut h = photo_review(&dir, Vec::new());
     let excluded = |h: &Harness<'_, AppState>| {
@@ -3820,4 +3836,163 @@ fn dragging_an_auto_detected_box_converts_and_moves_with_single_undo() {
         draft.doc.edits.added.is_empty(),
         "single undo clears added box"
     );
+}
+
+/// `count` photos waiting for review, each with one detected face, bound to `options` so that
+/// they can be approved. The first is open in the editor.
+fn approvable_review(dir: &Dir, count: u64, options: &RunOptions) -> Harness<'static, AppState> {
+    let folders = Folders {
+        data: Some(dir.0.join("data")),
+        models: None,
+        app_models: false,
+    };
+    let output = dir.0.join("out");
+    std::fs::create_dir_all(&output).unwrap();
+    let store = folders.sessions().unwrap();
+    let id = SessionId::generate();
+    let processor = processor(options, &Tools::default(), store.records_dir(&id)).unwrap();
+    let items = (0..count)
+        .map(|i| {
+            let photo = dir.0.join(format!("{i}.png"));
+            image::RgbImage::from_pixel(64, 48, image::Rgb([30, 80, 140]))
+                .save(&photo)
+                .unwrap();
+            let face = Detection::new(
+                ModelId::Yolo5FaceN,
+                0.9,
+                Rect::new(12.0, 12.0, 20.0, 20.0).unwrap(),
+                None,
+                None,
+            )
+            .unwrap();
+            let fingerprint = processor.fingerprint(&photo);
+            let key = ReviewKey {
+                input: content_digest(&std::fs::read(&photo).unwrap()),
+                models: fingerprint.models,
+                settings: fingerprint.settings,
+                timeline: Digest([0; 32]),
+            };
+            SessionItem {
+                revision: ReviewRevision::first(key),
+                ..session_item(
+                    i,
+                    photo,
+                    StoredMedia::Photo {
+                        detections: vec![face],
+                        edits: Default::default(),
+                    },
+                    Vec::new(),
+                )
+            }
+        })
+        .collect();
+    let session = Session {
+        version: FORMAT_VERSION,
+        options: Some(serde_json::to_value(options).unwrap()),
+        output,
+        items,
+    };
+    store.save(&id, &session).unwrap();
+    let mut h = harness(Language::En, Settings::default());
+    let ctx = h.ctx.clone();
+    let review = cloakframe_app::review::Review::open(
+        id,
+        &folders,
+        &Tools::default(),
+        &h.state().settings,
+        &ctx,
+    )
+    .unwrap();
+    let mut screen = cloakframe_app::editor::ReviewScreen::new(review);
+    screen.open_item(ItemId(0), &ctx);
+    screen.wait_for_picture(&ctx);
+    h.state_mut().review = Some(screen);
+    h.step();
+    h
+}
+
+/// Holds a key while each item that opens stays on screen past the approval delay.
+fn hold(h: &mut Harness<'_, AppState>, modifiers: egui::Modifiers, key: egui::Key) {
+    let ctx = h.ctx.clone();
+    for _ in 0..4 {
+        h.ctx.input_mut(|i| i.time += 1.0);
+        h.event(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        });
+        h.step();
+        h.state_mut()
+            .review
+            .as_mut()
+            .unwrap()
+            .wait_for_picture(&ctx);
+        h.step();
+    }
+}
+
+#[test]
+fn holding_command_enter_approves_only_the_item_on_screen() {
+    let dir = Dir::new("hold-approve");
+    let mut h = approvable_review(&dir, 3, &RunOptions::of(&Settings::default()));
+    hold(&mut h, egui::Modifiers::COMMAND, egui::Key::Enter);
+    let screen = h.state_mut().review.as_mut().unwrap();
+    screen.review.wait();
+    assert_eq!(screen.editor.as_ref().unwrap().item, ItemId(1));
+    let saved: Vec<_> = std::fs::read_dir(dir.0.join("out"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(saved, ["0.png"]);
+
+    // A new press approves the next one.
+    h.key_up_modifiers(egui::Modifiers::COMMAND, egui::Key::Enter);
+    h.step();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Enter);
+    h.step();
+    let screen = h.state_mut().review.as_mut().unwrap();
+    screen.review.wait();
+    assert!(dir.0.join("out/1.png").exists());
+    assert!(!dir.0.join("out/2.png").exists());
+}
+
+#[test]
+fn holding_a_page_key_moves_one_item() {
+    let dir = Dir::new("hold-page");
+    let mut h = approvable_review(&dir, 5, &RunOptions::of(&Settings::default()));
+    let item = |h: &Harness<'_, AppState>| {
+        let screen = h.state().review.as_ref().unwrap();
+        screen.editor.as_ref().unwrap().item
+    };
+    hold(&mut h, egui::Modifiers::NONE, egui::Key::PageDown);
+    assert_eq!(item(&h), ItemId(1));
+    hold(&mut h, egui::Modifiers::NONE, egui::Key::PageUp);
+    assert_eq!(item(&h), ItemId(0));
+}
+
+#[test]
+fn choosing_the_same_mask_image_again_reads_its_new_content() {
+    let dir = Dir::new("same-mask-image");
+    let mask = dir.0.join("mask.png");
+    let paint = |color| {
+        image::RgbImage::from_pixel(8, 8, image::Rgb(color))
+            .save(&mask)
+            .unwrap();
+    };
+    paint([255, 0, 0]);
+    let options = RunOptions {
+        method: Method::Image,
+        custom_image: Some(mask.clone()),
+        ..RunOptions::of(&Settings::default())
+    };
+    let mut h = approvable_review(&dir, 1, &options);
+    paint([0, 0, 255]);
+    let review = &mut h.state_mut().review.as_mut().unwrap().review;
+    assert!(review.update_style(options).unwrap());
+    review.decide(ItemId(0), cloakframe_engine::review::Action::Approve, None);
+    review.wait();
+    let saved = image::open(dir.0.join("out/0.png")).unwrap().into_rgb8();
+    assert_eq!(*saved.get_pixel(22, 22), image::Rgb([0, 0, 255]));
 }

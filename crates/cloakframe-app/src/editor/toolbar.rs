@@ -116,11 +116,7 @@ impl ReviewScreen {
                 if style::icon_toggle(ui, &tr.get("editor-tool-pan"), pan_active, icon::hand)
                     .clicked()
                 {
-                    editor.tool = if pan_active {
-                        CanvasTool::Edit
-                    } else {
-                        CanvasTool::Pan
-                    };
+                    editor.tool = editor.tool.toggled();
                 }
                 divider(ui);
                 let mut zoom = None;
