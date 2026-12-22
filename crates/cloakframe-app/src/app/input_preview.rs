@@ -80,14 +80,9 @@ impl Preview {
         self.pan = egui::Vec2::ZERO;
     }
 
-    fn toolbar(
-        &mut self,
-        ui: &mut egui::Ui,
-        last: usize,
-        file: &ScannedFile,
-        tr: &Translator,
-    ) -> PreviewAct {
+    fn toolbar(&mut self, ui: &mut egui::Ui, files: &[ScannedFile], tr: &Translator) -> PreviewAct {
         let p = Palette::of(ui);
+        let last = files.len() - 1;
         let mut act = PreviewAct::None;
         ui.horizontal(|ui| {
             style::group_title(ui, &tr.get("input-preview"));
@@ -98,7 +93,7 @@ impl Preview {
                 }
                 ui.add_space(6.);
                 if style::small(ui, &tr.get("editor-remove"), true).clicked() {
-                    act = PreviewAct::Remove(file.path.clone());
+                    act = PreviewAct::Remove(files[self.index].path.clone());
                 }
                 ui.add_space(6.);
                 if self.zoom > 1.01 && style::small(ui, &tr.get("editor-fit"), true).clicked() {
@@ -186,12 +181,12 @@ impl Preview {
                 } else if key(egui::Key::Num0) {
                     self.reset_view();
                 }
-                let file = &files[self.index];
                 egui::Frame::NONE
                     .inner_margin(egui::Margin::symmetric(12, 7))
                     .show(ui, |ui| {
-                        act = self.toolbar(ui, last, file, tr);
+                        act = self.toolbar(ui, files, tr);
                     });
+                let file = &files[self.index];
                 let name = file.relative.display().to_string();
                 let (area, area_resp) = ui.allocate_exact_size(
                     egui::vec2(size.x, size.y - 90.),
