@@ -3955,3 +3955,28 @@ fn holding_a_page_key_moves_one_item() {
     hold(&mut h, egui::Modifiers::NONE, egui::Key::PageUp);
     assert_eq!(item(&h), ItemId(0));
 }
+
+#[test]
+fn choosing_the_same_mask_image_again_reads_its_new_content() {
+    let dir = Dir::new("same-mask-image");
+    let mask = dir.0.join("mask.png");
+    let paint = |color| {
+        image::RgbImage::from_pixel(8, 8, image::Rgb(color))
+            .save(&mask)
+            .unwrap();
+    };
+    paint([255, 0, 0]);
+    let options = RunOptions {
+        method: Method::Image,
+        custom_image: Some(mask.clone()),
+        ..RunOptions::of(&Settings::default())
+    };
+    let mut h = approvable_review(&dir, 1, &options);
+    paint([0, 0, 255]);
+    let review = &mut h.state_mut().review.as_mut().unwrap().review;
+    assert!(review.update_style(options).unwrap());
+    review.decide(ItemId(0), cloakframe_engine::review::Action::Approve, None);
+    review.wait();
+    let saved = image::open(dir.0.join("out/0.png")).unwrap().into_rgb8();
+    assert_eq!(*saved.get_pixel(22, 22), image::Rgb([0, 0, 255]));
+}

@@ -367,6 +367,7 @@ fn mask_style(
         match review.update_style(next) {
             Ok(true) => {
                 editor.style_error = None;
+                editor.previewed = None;
                 if editor.picture.is_some() {
                     editor.live_mask = true;
                 }

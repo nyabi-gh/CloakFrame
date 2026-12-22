@@ -27,7 +27,7 @@ use eframe::egui;
 use crate::draft::Draft;
 use crate::queue;
 use crate::run::{Failure, Folders, RunOptions, processor};
-use crate::settings::Settings;
+use crate::settings::{Method, Settings};
 use crate::tools::Tools;
 use crate::wording::RunNote;
 
@@ -199,7 +199,8 @@ impl Review {
         options.faces = self.options.faces;
         options.plates = self.options.plates;
         options.advanced = self.options.advanced;
-        if options == self.options {
+        // The image file can have changed behind the same path.
+        if options == self.options && options.method != Method::Image {
             return Ok(false);
         }
         let next_processor = Arc::new(processor(&options, &self.tools, self.records_dir.clone())?);
