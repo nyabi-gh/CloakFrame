@@ -3068,6 +3068,16 @@ fn the_words_of_a_sidebar_row_press_it() {
     harness.get_by_role_and_label(Role::Dialog, "Settings");
 }
 
+/// Settles after the list changed. A list left with one file shows it larger, from a thumbnail
+/// that the frame after the change asks for.
+fn settle_thumbnails(harness: &mut Harness<'_, AppState>) {
+    harness.step();
+    harness.step();
+    let ctx = harness.ctx.clone();
+    harness.state_mut().wait_for_thumbnails(&ctx);
+    harness.run_traced();
+}
+
 fn found_names(harness: &Harness<'_, AppState>) -> Vec<String> {
     let found = harness.state().found.as_ref();
     let mut names: Vec<String> = found.map_or_else(Vec::new, |f| {
@@ -3101,7 +3111,7 @@ fn one_file_leaves_the_list_and_stays_out() {
     harness
         .get_by_role_and_label(Role::Button, "Remove a.jpg")
         .click();
-    harness.run_traced();
+    settle_thumbnails(&mut harness);
     assert_eq!(found_names(&harness), ["b.jpg"]);
 
     drop_files(&mut harness, &[other.file("c.jpg")]);
@@ -3114,7 +3124,7 @@ fn one_file_leaves_the_list_and_stays_out() {
         harness
             .get_by_role_and_label(Role::Button, &format!("Remove {name}"))
             .click();
-        harness.run_traced();
+        settle_thumbnails(&mut harness);
     }
     assert!(harness.state().found.is_none());
     assert!(harness.state().inputs.is_empty());
@@ -3135,7 +3145,7 @@ fn a_file_added_by_itself_stays_out_too() {
     harness
         .get_by_role_and_label(Role::Button, "Remove a.jpg")
         .click();
-    harness.run_traced();
+    settle_thumbnails(&mut harness);
     assert_eq!(found_names(&harness), ["b.jpg"]);
 
     drop_files(&mut harness, &[other.file("c.jpg")]);
