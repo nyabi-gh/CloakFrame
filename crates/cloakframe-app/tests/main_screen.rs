@@ -1350,7 +1350,7 @@ fn global_shortcuts_do_not_open_settings_or_quit_behind_shortcuts_help() {
                 .query_by_role_and_label(Role::Dialog, "Settings")
                 .is_none()
         );
-        assert!(harness.query_by_label("Shortcuts").is_some());
+        harness.get_by_role_and_label(Role::Dialog, "Shortcuts");
         harness.key_up_modifiers(egui::Modifiers::COMMAND, key);
         harness.step();
     }
