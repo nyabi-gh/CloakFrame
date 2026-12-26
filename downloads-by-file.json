@@ -212,7 +212,7 @@
   {
     "release": "v1.12.0",
     "name": "CloakFrame-1.12.0-full.nupkg",
-    "downloads": 12
+    "downloads": 13
   },
   {
     "release": "v1.12.0",
@@ -242,12 +242,12 @@
   {
     "release": "v1.12.1",
     "name": "CloakFrame-1.12.1-macOS-arm64.dmg",
-    "downloads": 21
+    "downloads": 22
   },
   {
     "release": "v1.12.1",
     "name": "CloakFrame-1.12.1-Windows-x64-Setup.exe",
-    "downloads": 53
+    "downloads": 54
   },
   {
     "release": "v1.2.0",
@@ -432,7 +432,7 @@
   {
     "release": "v1.9.1",
     "name": "Redactly-1.9.1-arm64.dmg",
-    "downloads": 5
+    "downloads": 6
   },
   {
     "release": "v1.9.1",
@@ -477,7 +477,7 @@
   {
     "release": "v2.0.0-preview.4",
     "name": "CloakFrame-2.0.0-preview.4-Linux-x86_64.AppImage",
-    "downloads": 20
+    "downloads": 21
   },
   {
     "release": "v2.0.0-preview.4",
