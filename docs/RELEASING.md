@@ -27,6 +27,23 @@ Inspect the packages, window captures and inventories in the run's artifacts.
 The tag-only signing and draft jobs stay skipped. The public downloads and `updates`
 feeds stay at their last published versions.
 
+### Verify review and export
+
+Repeat the [mixed photo and video check](M8_REVIEW.ko.md) for each candidate package.
+Use public samples in a temporary folder. Record the build, OS, display scale and any steps
+you could not run.
+
+1. Prepare one photo with an existing output of the same name, two other files eligible
+   for approval (including a video with audio) and one extra file. At 860×580, add the
+   folder, remove the extra file and open Output from the audio notice. Enable audio
+   removal, return to the same batch, start analysis and quit after it finishes.
+2. Resume the review. Confirm that **Approve Ready** saves the two eligible files and
+   skips the conflict. Approve the photo separately with the suggested name and verify
+   that the original and existing output are unchanged.
+3. Select the saved item, check the path with **Show in Folder** and use **Open**.
+   Compare the copy with the original and check focus after Escape. Play the full output
+   video and verify the audio setting. Check list updates and labels with a screen reader.
+
 ### Prepare and tag
 
 1. Set the workspace version in `Cargo.toml`. Check both the workspace and fuzz lockfiles.
@@ -36,7 +53,7 @@ feeds stay at their last published versions.
    the planned-package wording and the changelog's release status. Pin guide links to
    the release tag, and link each package, checksum list and FFmpeg source archive with
    absolute GitHub URLs. Match the file names and requirements to the build.
-2. Merge the reviewed changes into `main`. Check CI and the packaging run. Confirm the commit,
+2. Merge the reviewed changes into `main`. Check CI, including `cargo deny check`, and the packaging run. Confirm the commit,
    the version and that the tag is unused. Create a single tag on that exact commit.
    For example, for 2.0.0, after fetching and verifying `origin/main`:
 
@@ -74,8 +91,8 @@ link, launch the app, and keep the signed file unchanged for upload.
 
 1. Compare `native.toml` with the tag and the FFmpeg archive hash with its manifest pin.
    Inspect each `CloakFrame-<version>-<platform>.cdx.json` for app version, target, components
-   and native inputs. To reproduce the Windows inventory from the checkout, run
-   `python -I tools/package/sbom.py windows-x64 target`. Native hashes identify source
+   and native inputs. To reproduce the inventories, follow the
+   [platform checks](../manifests/README.md#플랫폼별-빌드-구성-목록). Native hashes identify source
    downloads. Optional downloads and packaging tools are outside these inventories.
 2. Check both `windows-feed-signed` and `linux-feed-signed` artifacts against the
    [pinned update key](#signing-keys), including versions, filenames and package hashes.

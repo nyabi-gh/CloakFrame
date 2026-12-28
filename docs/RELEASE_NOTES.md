@@ -26,15 +26,22 @@ Mac updates require a new download.
 
 - **Check your files before starting.** Choose files or a folder in the center of New Task,
   or drop them into the window. Click a grid or list item to view the original. Use `←` and `→`
-  to browse, then press `Esc` to return. Videos show their first frame.
+  to browse, then press `Esc` to return. Videos show their first frame. Select an audio
+  or metadata notice to change what the copies keep, then return to the same files.
   Choose faces or plates and expand **Show example** to compare Fill, Mosaic, Blur and a custom image.
 - **Review on your schedule.** Open a pending review after restarting. Keep the originals in
   place. Match numbered boxes to the list, draw missed areas and adjust video tracks by frame.
-  Approve your changes before leaving the editor.
+  Approve your changes before leaving the editor. A reopened session lists unfinished items.
+- **Save a batch.** Adjust the mask style for the remaining items. **Approve Ready** skips
+  known name conflicts, unresolved warnings and retries. Check the suggested filename
+  when a name is already in use. The app confirms exports with warnings or without masking
+  again if you change the name.
 - **Detection and tracking.** Overlapping tiles help find small faces. Video tracking reconnects
   moving subjects across gaps and respects scene changes. Linux offers an optional NVIDIA GPU pack.
-- **Verify saved copies.** Compare a single result with its original and filter mixed batches
-  to find exports with warnings or without anonymization.
+- **Verify saved copies.** Open a saved item in the queue or choose **Compare** in a batch
+  result. Inspect the original and copy with a movable divider or side by side.
+  Use the arrow keys on the divider and video timeline. In mixed batches, **Check before
+  sharing** finds exports with warnings or without anonymization.
 
 ## Before sharing
 

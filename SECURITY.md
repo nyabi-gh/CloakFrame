@@ -27,10 +27,13 @@ property of the original that mattered — resolution, codec, rotation, frame
 rate, or the position of the region that was missed.
 
 For an unexpected disclosure, say whether you saw it in the original viewer, the sample
-preview, the review editor, the comparison view or the saved file. Include the export choice, audio and metadata settings, and
-the affected frame or time range when relevant. The comparison view can show the original
-alongside the saved copy and displays only the first frame of a video. Verify the saved
-file separately. Remove private paths, thumbnails and file names from screenshots and logs.
+preview, the review editor, the comparison view or the saved file. Include the export choice,
+audio and metadata settings, and the affected frame or time range when relevant. Mention
+whether you resumed a review or accepted a new filename after a conflict.
+
+In split view, the original is on the left and the saved copy is on the right. Video
+comparison shows only the first frame. Use **Open** on the saved item and check the
+affected frame in the actual output. Remove private paths, thumbnails and file names from screenshots and logs.
 Review session files can contain source paths and detection data.
 
 ## What counts as a vulnerability

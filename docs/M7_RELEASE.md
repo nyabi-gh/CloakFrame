@@ -1,6 +1,6 @@
 # M7 패키지 빌드와 배포 기록
 
-> [현재 배포 절차](RELEASING.md) · [공개 프리뷰](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0-preview.4) · [2.0.0 준비 상태](#200-개발-빌드-검증)
+> [현재 배포 절차](RELEASING.md) · [공개 프리뷰](https://github.com/nyabi-gh/CloakFrame/releases/tag/v2.0.0-preview.4) · [2.0.0 준비 상태](#200-개발-빌드-검증) · [로컬 검토·저장 검증](M8_REVIEW.ko.md)
 
 아래 기록은 패키지와 배포 절차가 바뀐 순서대로 정리했다.
 

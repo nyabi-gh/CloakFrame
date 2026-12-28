@@ -1,6 +1,6 @@
 //! A saved session under review: its items in review order, each one's draft, and the renders
-//! the decisions start. The session is held (locked) while it is open, each decision renders
-//! on a thread of its own as soon as it is made, and the session is saved after each render.
+//! the decisions start. The session stays locked while open. One worker renders the accepted
+//! jobs in order, and the window saves the session as it receives their results.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -13,7 +13,7 @@ use cloakframe_engine::cancel::CancelToken;
 use cloakframe_engine::events::Event;
 use cloakframe_engine::media_processor::MediaProcessor;
 use cloakframe_engine::review::{
-    Action, Rejection, ReviewDecisions, apply_with_processor, rebind_settings,
+    Action, ItemDecision, Rejection, ReviewDecisions, apply_while_rendering, rebind_settings,
 };
 use cloakframe_engine::run::{
     Failure as ItemFailure, FailureKind, ItemOutcome, ItemProcessor, Job, JobItem, start_under,
@@ -263,27 +263,64 @@ impl Review {
             )
     }
 
+    /// A failed, cancelled or refused decision needs an individual retry, even when
+    /// the detector reported no problems.
+    pub(crate) fn is_ready(&self, item: &SessionItem) -> bool {
+        matches!(self.status(item.item), Status::Waiting)
+            && item.conflict.is_none()
+            && self
+                .drafts
+                .get(&item.item)
+                .is_some_and(|d| d.unresolved() == 0)
+    }
+
+    pub(crate) fn ready_count(&self) -> usize {
+        self.session
+            .items
+            .iter()
+            .filter(|item| self.is_ready(item))
+            .count()
+    }
+
+    pub(crate) fn approve_ready(&mut self) {
+        let decisions = self
+            .session
+            .items
+            .iter()
+            .filter(|item| self.is_ready(item))
+            .map(|item| self.drafts[&item.item].decision(item, Action::Approve, None))
+            .collect();
+        self.submit(decisions);
+    }
+
     /// Applies the item's draft as `action` and, if the engine accepts it, renders the item.
     pub fn decide(&mut self, item: ItemId, action: Action, rename_to: Option<String>) {
+        if !self.is_open(item) {
+            return;
+        }
         let (Some(stored), Some(draft)) = (self.item(item), self.drafts.get(&item)) else {
             return;
         };
         let decision = draft.decision(stored, action, rename_to);
-        self.actions.insert(item, action);
-        let processor = Arc::clone(&self.processor);
-        let applied = apply_with_processor(
+        self.submit(vec![decision]);
+    }
+
+    fn submit(&mut self, items: Vec<ItemDecision>) {
+        for decision in &items {
+            self.actions.insert(decision.item, decision.action);
+        }
+        let applied = apply_while_rendering(
             &mut self.session,
-            &ReviewDecisions {
-                items: vec![decision],
-            },
-            processor.as_ref(),
+            &ReviewDecisions { items },
+            self.processor.as_ref(),
+            |item| matches!(self.status.get(&item), Some(Status::Rendering)),
         );
-        if let Some((_, rejection)) = applied.rejected.into_iter().next() {
+        for (item, rejection) in applied.rejected {
             self.status.insert(item, Status::Refused(rejection));
-            return;
         }
         for job in applied.jobs {
-            self.status.insert(job.id, Status::Rendering);
+            let item = job.id;
+            self.status.insert(item, Status::Rendering);
             if !self
                 .jobs
                 .as_ref()

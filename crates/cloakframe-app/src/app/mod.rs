@@ -130,6 +130,7 @@ pub struct AppState {
     running: Option<Running>,
     thumbnails: Option<Thumbnails>,
     input_preview: Option<input_preview::Preview>,
+    preview_return_focus: Option<egui::Id>,
     pub models: Models,
     models_checked: bool,
     /// The Linux GPU pack, shown on Linux x86_64 only.
@@ -164,9 +165,7 @@ pub struct AppState {
     reviews_visible: Option<bool>,
     list_view: bool,
     result_filter: run_screen::ResultFilter,
-    compare_original: bool,
-    compare_split: f32,
-    compare_mode: result_preview::CompareMode,
+    comparison: result_preview::Comparison,
     compare_modal: Option<result_preview::CompareModal>,
     icon: Option<egui::TextureHandle>,
 }
@@ -197,6 +196,7 @@ impl AppState {
             running: None,
             thumbnails: None,
             input_preview: None,
+            preview_return_focus: None,
             models: Models::new(None, false),
             models_checked: false,
             gpu_pack: GpuPackRow::new(None),
@@ -220,9 +220,7 @@ impl AppState {
             reviews_visible: None,
             list_view: false,
             result_filter: Default::default(),
-            compare_original: false,
-            compare_split: 0.5,
-            compare_mode: result_preview::CompareMode::Split,
+            comparison: result_preview::Comparison::default(),
             compare_modal: None,
             icon: None,
         };
@@ -405,6 +403,9 @@ impl AppState {
         if let Some(preview) = &mut self.input_preview {
             preview.wait(ctx);
         }
+        if let Some(modal) = &mut self.compare_modal {
+            modal.pictures.wait(ctx);
+        }
     }
 
     pub fn save_settings(&mut self) {
@@ -537,12 +538,29 @@ impl AppState {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.window(ui));
-        self.show_input_preview(&ctx);
-        if let Some(modal) = &mut self.compare_modal
-            && modal.show(&ctx, &self.tr)
+        // egui still blocks the underlying widgets for the pass after a modal
+        // closes. Restore focus after those widgets have registered again.
+        if let Some(id) = self.preview_return_focus.take()
+            && !self.any_modal_open()
+            && ctx.read_response(id).is_some()
         {
-            self.compare_modal = None;
+            ctx.memory_mut(|m| m.request_focus(id));
             ctx.request_repaint();
+        }
+        self.show_input_preview(&ctx);
+        if let Some(modal) = &mut self.compare_modal {
+            match modal.show(&ctx, &self.tr) {
+                result_preview::ModalAct::Close => {
+                    self.preview_return_focus = Some(modal.saved.from);
+                    self.compare_modal = None;
+                    ctx.request_repaint();
+                }
+                result_preview::ModalAct::Show(open) => {
+                    let copy = modal.saved.copy.clone();
+                    self.show(&copy, open);
+                }
+                result_preview::ModalAct::None => {}
+            }
         }
         crate::about::window(&ctx, self);
         self.settings_dialog(&ctx);
@@ -825,10 +843,18 @@ impl AppState {
         };
         let video = self.tools.ffmpeg.clone().zip(self.tools.ffprobe.clone());
         let act = screen.ui(ui, &self.tr, video);
-        self.screen_act(act);
+        self.screen_act(act, ui.ctx());
     }
 
-    fn screen_act(&mut self, act: Option<ScreenAct>) {
+    fn open_comparison(&mut self, saved: result_preview::SavedPreview, ctx: &egui::Context) {
+        let video = self.tools.ffmpeg.clone().zip(self.tools.ffprobe.clone());
+        match result_preview::CompareModal::open(saved, video, ctx) {
+            Ok(modal) => self.compare_modal = Some(modal),
+            Err(e) => self.notices.push(e),
+        }
+    }
+
+    fn screen_act(&mut self, act: Option<ScreenAct>, ctx: &egui::Context) {
         match act {
             Some(ScreenAct::Done) => {
                 if self
@@ -844,6 +870,23 @@ impl AppState {
                 self.discarding = self.review.as_ref().map(|s| s.review.id.clone());
             }
             Some(ScreenAct::Show(path, open)) => self.show(&path, open),
+            Some(ScreenAct::Inspect {
+                original,
+                copy,
+                status,
+                from,
+            }) => {
+                self.open_comparison(
+                    result_preview::SavedPreview {
+                        original,
+                        copy,
+                        status,
+                        from,
+                        from_queue: true,
+                    },
+                    ctx,
+                );
+            }
             None => {}
         }
     }

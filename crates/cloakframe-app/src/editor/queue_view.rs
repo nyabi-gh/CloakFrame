@@ -13,7 +13,7 @@ use crate::style::{self, Palette};
 use crate::thumbnails::{Thumbnails, VideoTools};
 use crate::wording;
 
-use super::{ReviewScreen, ScreenAct, file_name, folder_name, row, saved_label, to_review};
+use super::{ReviewScreen, ScreenAct, folder_name, row, saved_label, to_review};
 
 const TILE_MIN_WIDTH: f32 = 175.0;
 
@@ -44,17 +44,7 @@ impl ReviewScreen {
             .iter()
             .find(|i| review.is_open(i.item))
             .map(|i| i.item);
-        let ready_count = review
-            .order
-            .iter()
-            .filter(|i| {
-                review.is_open(i.item)
-                    && review
-                        .drafts
-                        .get(&i.item)
-                        .is_some_and(|d| d.unresolved() == 0)
-            })
-            .count();
+        let ready_count = review.ready_count();
         let approve_ready = (!complete && ready_count >= 2).then(|| tr.get("review-approve-ready"));
         let discard = (!complete && !review.is_rendering()).then(|| tr.get("review-discard"));
         let primary = tr.get(if complete { "done" } else { "review-continue" });
@@ -68,12 +58,26 @@ impl ReviewScreen {
                 .as_ref()
                 .map_or(0., |s| style::button_width(ui, s, false) + spacing);
         let inner = bar.shrink2(egui::vec2(24., 0.));
-        let (title, actions) = inner.split_left_right_at_x(inner.right() - width);
-        let title = egui::Rect::from_x_y_ranges(
-            title.left()..=title.right() - 10.,
-            title.y_range().shrink(12.),
-        );
-        let mut labels = ui.new_child(egui::UiBuilder::new().max_rect(title));
+        // An open drawer can leave less than a line for the counts and output folder.
+        let (title, actions, layout) = if inner.width() - width < 250. {
+            let (title, mut actions) = inner.split_top_bottom_at_y(inner.top() + 35.);
+            actions.set_left(inner.right() - width);
+            actions.set_bottom(inner.bottom() - 6.);
+            (
+                title,
+                actions,
+                egui::Layout::left_to_right(egui::Align::Center),
+            )
+        } else {
+            let (mut title, actions) = inner.split_left_right_at_x(inner.right() - width);
+            title.set_right(title.right() - 10.);
+            (
+                title.shrink2(egui::vec2(0., 12.)),
+                actions,
+                egui::Layout::top_down(egui::Align::Min),
+            )
+        };
+        let mut labels = ui.new_child(egui::UiBuilder::new().max_rect(title).layout(layout));
         labels.set_clip_rect(title.intersect(ui.clip_rect()));
         labels.spacing_mut().item_spacing.y = 3.;
         let heading = tr.with("review-left", &[("count", FluentValue::from(left))]);
@@ -164,7 +168,7 @@ impl ReviewScreen {
         ui: &mut egui::Ui,
         tr: &Translator,
         video: Option<VideoTools>,
-    ) {
+    ) -> Option<ScreenAct> {
         let ctx = ui.ctx().clone();
         let p = *Palette::of(ui);
         if self.thumbnails.is_none() {
@@ -215,13 +219,7 @@ impl ReviewScreen {
                         }
                         let (waiting_all, kept_all): (Vec<&SessionItem>, Vec<&SessionItem>) =
                             review.order.iter().partition(|i| to_review(review, i));
-                        let ready = |item: &&SessionItem| {
-                            review.is_open(item.item)
-                                && review
-                                    .drafts
-                                    .get(&item.item)
-                                    .is_some_and(|d| d.unresolved() == 0)
-                        };
+                        let ready = |item: &&SessionItem| review.is_ready(item);
                         let saved = |item: &&SessionItem| {
                             matches!(review.status(item.item), Status::Saved(_))
                         };
@@ -326,9 +324,20 @@ impl ReviewScreen {
                         }
                     });
             });
-        if let Some(item) = open {
-            self.open_item(item, &ctx);
+        let (item, from) = open?;
+        // Completed videos no longer have tracking records. Reapplying the current
+        // style to the original would also misrepresent earlier or unmasked exports.
+        if let Status::Saved(copy) = review.status(item) {
+            let original = review.order.iter().find(|i| i.item == item)?.input.clone();
+            return Some(ScreenAct::Inspect {
+                original,
+                copy: copy.clone(),
+                status: saved_label(review, item),
+                from,
+            });
         }
+        self.open_item(item, &ctx);
+        None
     }
 }
 
@@ -354,7 +363,7 @@ impl Tiles<'_> {
         ui: &mut egui::Ui,
         items: &[&SessionItem],
         thumbnails: &mut Option<Thumbnails>,
-        open: &mut Option<ItemId>,
+        open: &mut Option<(ItemId, egui::Id)>,
     ) {
         let p = *Palette::of(ui);
         let (gap_x, gap_y) = (14.0, 18.0);
@@ -380,21 +389,40 @@ impl Tiles<'_> {
                         ),
                     egui::vec2(cell, cell_height),
                 );
-                let name = file_name(item);
+                let status = self.review.status(item.item);
+                let path = match status {
+                    Status::Saved(destination) => destination,
+                    _ => &item.input,
+                };
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 let state = badge(self.review, item, self.tr);
+                let enabled = !matches!(status, Status::Rendering);
                 let response = ui
                     .interact(
                         rect,
                         ui.make_persistent_id(("review-item", item.item.0)),
-                        egui::Sense::click(),
+                        if enabled {
+                            egui::Sense::click()
+                        } else {
+                            egui::Sense::hover()
+                        },
                     )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(format!("{name}\n{state}"));
                 response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name}, {state}"))
+                    egui::WidgetInfo::labeled(
+                        egui::Role::Button,
+                        enabled,
+                        format!("{name}, {state}"),
+                    )
                 });
-                if response.clicked() {
-                    *open = Some(item.item);
+                if enabled && response.clicked() {
+                    *open = Some((item.item, response.id));
+                }
+                if enabled && response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if !ui.is_rect_visible(rect) {
                     continue;
@@ -403,10 +431,6 @@ impl Tiles<'_> {
                 let kind = match item.media {
                     StoredMedia::Photo { .. } => MediaKind::Image,
                     StoredMedia::Video { .. } => MediaKind::Video,
-                };
-                let path = match self.review.status(item.item) {
-                    Status::Saved(destination) => destination,
-                    _ => &item.input,
                 };
                 match thumbnails
                     .as_mut()
@@ -462,15 +486,7 @@ impl Tiles<'_> {
                     }
                     Status::Changed | Status::Failed(_) => p.failed,
                     Status::Rendering => p.accent,
-                    Status::Waiting
-                        if self
-                            .review
-                            .drafts
-                            .get(&item.item)
-                            .is_none_or(|d| d.unresolved() == 0) =>
-                    {
-                        p.secondary
-                    }
+                    Status::Waiting if self.review.is_ready(item) => p.secondary,
                     _ => p.needs_review,
                 };
                 let start = picture.left_bottom() + egui::vec2(0., 28.);
@@ -502,6 +518,7 @@ fn badge(review: &Review, item: &SessionItem, tr: &Translator) -> String {
                     "review-badge-problems",
                     &[("count", FluentValue::from(unresolved))],
                 ),
+                _ if item.conflict.is_some() => tr.get("review-badge-conflict"),
                 Group::NothingDetected => tr.get("review-badge-nothing"),
                 Group::Detected => match &item.media {
                     StoredMedia::Photo { detections, .. } => wording::targets(

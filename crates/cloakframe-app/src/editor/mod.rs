@@ -39,15 +39,22 @@ use inspector::{Asked, footer_height, inspector};
 pub enum ScreenAct {
     Done,
     Discard,
+    Inspect {
+        original: PathBuf,
+        copy: PathBuf,
+        status: &'static str,
+        from: egui::Id,
+    },
     /// Show in the file manager, or open with `true`.
     Show(PathBuf, bool),
 }
 
 /// An export the user has to confirm.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Confirm {
     pub item: ItemId,
     pub action: Action,
+    pub rename_to: Option<String>,
 }
 
 pub struct ReviewScreen {
@@ -212,6 +219,12 @@ impl ReviewScreen {
     }
 
     pub fn open_item(&mut self, item: ItemId, ctx: &egui::Context) {
+        if matches!(
+            self.review.status(item),
+            Status::Rendering | Status::Saved(_)
+        ) {
+            return;
+        }
         let style_open = self.editor.as_ref().is_some_and(|e| e.style_open);
         if let Some(stored) = self.review.order.iter().find(|i| i.item == item) {
             let mut editor = Editor::new(stored, self.review.processor(), ctx);
@@ -259,8 +272,7 @@ impl ReviewScreen {
         let act = if self.editor.is_some() {
             self.editor_ui(ui, tr)
         } else {
-            self.queue_ui(ui, tr, video);
-            None
+            self.queue_ui(ui, tr, video)
         };
         self.confirm_dialog(&ctx, tr);
         self.approve_ready_dialog(&ctx, tr);
@@ -297,7 +309,7 @@ impl ReviewScreen {
             }
             Some(Go::Rename(name)) => {
                 if let Some(action) = self.review.last_action(item) {
-                    self.decide(item, action, Some(name), ctx);
+                    self.request_decision(item, action, Some(name), ctx);
                 }
             }
             None => {}
@@ -485,13 +497,32 @@ impl ReviewScreen {
             shortcuts(&ctx, tr, &mut editor.help, video);
         }
         if let Some(action) = asked.decide {
-            match action {
-                Action::Approve => self.decide(item, action, None, &ctx),
-                _ => self.confirm = Some(Confirm { item, action }),
+            self.request_decision(item, action, None, &ctx);
+        } else {
+            self.go(asked.go, item, &ctx);
+        }
+        asked.act
+    }
+
+    fn request_decision(
+        &mut self,
+        item: ItemId,
+        action: Action,
+        rename_to: Option<String>,
+        ctx: &egui::Context,
+    ) {
+        // A name conflict leaves the editor open. The masks or warnings can change
+        // before a retry, and the suggested filename alone says nothing about them.
+        match action {
+            Action::Approve => self.decide(item, action, rename_to, ctx),
+            _ => {
+                self.confirm = Some(Confirm {
+                    item,
+                    action,
+                    rename_to,
+                })
             }
         }
-        self.go(asked.go, item, &ctx);
-        asked.act
     }
 
     /// Decides the item and, once its render has started, moves on to the next item to decide
@@ -517,28 +548,15 @@ impl ReviewScreen {
         if !self.confirm_approve_ready {
             return;
         }
-        let ready: Vec<ItemId> = self
-            .review
-            .order
-            .iter()
-            .filter(|item| {
-                self.review.is_open(item.item)
-                    && self
-                        .review
-                        .drafts
-                        .get(&item.item)
-                        .is_some_and(|d| d.unresolved() == 0)
-            })
-            .map(|item| item.item)
-            .collect();
-        if ready.is_empty() {
+        let ready = self.review.ready_count();
+        if ready == 0 {
             self.confirm_approve_ready = false;
             return;
         }
         let title = tr.get("review-approve-ready-title");
         let body = tr.with(
             "review-approve-ready-body",
-            &[("count", FluentValue::from(ready.len()))],
+            &[("count", FluentValue::from(ready))],
         );
         match style::confirm_modal(
             ctx,
@@ -551,9 +569,7 @@ impl ReviewScreen {
         ) {
             Some(true) => {
                 self.confirm_approve_ready = false;
-                for item in ready {
-                    self.review.decide(item, Action::Approve, None);
-                }
+                self.review.approve_ready();
             }
             Some(false) => self.confirm_approve_ready = false,
             None => {}
@@ -561,7 +577,7 @@ impl ReviewScreen {
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context, tr: &Translator) {
-        let Some(confirm) = self.confirm else {
+        let Some(confirm) = self.confirm.take() else {
             return;
         };
         let unresolved = self
@@ -593,12 +609,9 @@ impl ReviewScreen {
             &tr.get("confirm-cancel"),
             true,
         ) {
-            Some(true) => {
-                self.confirm = None;
-                self.decide(confirm.item, confirm.action, None, ctx);
-            }
-            Some(false) => self.confirm = None,
-            None => {}
+            Some(true) => self.decide(confirm.item, confirm.action, confirm.rename_to, ctx),
+            Some(false) => {}
+            None => self.confirm = Some(confirm),
         }
     }
 }

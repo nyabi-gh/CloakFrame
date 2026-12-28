@@ -81,28 +81,20 @@ impl AppState {
                 }
                 let options = &self.settings.advanced;
                 let photo = (photos > 0 && options.keep_metadata).then_some(if options.keep_gps {
-                    "gps-kept"
+                    ("gps-kept", "retained-gps", p.needs_review)
                 } else {
-                    "metadata-kept"
+                    ("metadata-kept", "retained-metadata", p.needs_review)
                 });
                 let audio = (videos > 0).then_some(if options.remove_audio {
-                    "audio-removed"
+                    ("audio-removed", "audio-removed-hint", p.saved)
                 } else {
-                    "audio-kept"
+                    ("audio-kept", "retained-audio", p.needs_review)
                 });
                 if photo.is_some() || audio.is_some() {
                     let mut output = false;
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.;
-                        for (key, hint) in
-                            [(audio, "remove-audio-hint"), (photo, "keep-metadata-hint")]
-                        {
-                            let Some(key) = key else { continue };
-                            let color = if key == "audio-removed" {
-                                p.saved
-                            } else {
-                                p.needs_review
-                            };
+                        for (key, hint, color) in [audio, photo].into_iter().flatten() {
                             let button = ui
                                 .add(
                                     egui::Button::new(

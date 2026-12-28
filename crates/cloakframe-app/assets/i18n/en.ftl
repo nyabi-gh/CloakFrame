@@ -215,6 +215,7 @@ review-options-guessed = The app did not make this session, so it is saved with 
 review-badge-changed = Original changed
 review-badge-saving = Saving…
 review-badge-again = Decide again
+review-badge-conflict = Output name conflict
 review-badge-problems = { $count ->
     [one] One problem
    *[other] { $count } problems
@@ -534,6 +535,7 @@ sample-after = Mask preview
 sample-hint = Example of the masking style. Detection runs when you start.
 audio-kept = Video audio will be kept
 audio-removed = Video audio will be removed
+audio-removed-hint = Saved videos will have no audio track. The originals stay unchanged.
 gps-kept = Photo location will be kept
 metadata-kept = Camera metadata will be kept
 review-off-hint = Files without warnings will be saved automatically.
@@ -595,7 +597,8 @@ models-open-folder = Open Folder
 model-switch-mit = Use MIT model (YuNet)
 result-compare-split = Split
 result-compare-side = Side by side
-result-compare-drag-hint = Drag the divider to compare original and saved copy.
+result-compare-divider = Original width (%)
+result-compare-drag-hint = Original on the left, saved copy on the right. Drag the divider or use the left and right arrow keys.
 run-open-output = Open Output Folder
 item-compare = Compare
 editor-tool-pan = Pan view (H)

@@ -1184,9 +1184,6 @@ fn timeline(
                             egui::Sense::click_and_drag(),
                         )
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    response.widget_info(|| {
-                        egui::WidgetInfo::slider(true, editor.at as f64, tr.get("editor-timeline"))
-                    });
                     focused = response.has_focus();
                     let span = |first: u64, last: u64, top: f32, height: f32| {
                         egui::Rect::from_min_max(
@@ -1341,19 +1338,15 @@ fn timeline(
                             None => editor.seek(k, frames),
                         }
                     }
-                    if !behind_modal(ui, &response) && response.has_focus() {
-                        let (left, right) = ui.input(|i| {
-                            (
-                                i.key_pressed(egui::Key::ArrowLeft),
-                                i.key_pressed(egui::Key::ArrowRight),
-                            )
-                        });
-                        if left {
-                            editor.seek(editor.at.saturating_sub(1), frames);
-                        }
-                        if right {
-                            editor.seek(editor.at + 1, frames);
-                        }
+                    if let Some(k) = crate::a11y::horizontal_slider(
+                        ui,
+                        &response,
+                        &tr.get("editor-timeline"),
+                        editor.at,
+                        0..=frames.saturating_sub(1),
+                    ) {
+                        editor.seek(k, frames);
+                        ui.ctx().request_repaint();
                     }
 
                     let labels = ui.painter_at(area);

@@ -163,6 +163,10 @@ fn a_batch_can_be_inspected_without_running_or_changing_it() {
     h.key_press(egui::Key::Escape);
     h.run_traced();
     assert!(h.query_by_label("Preview original").is_none());
+    assert!(
+        h.get_by_role_and_label(Role::ListItem, "Photo a.png")
+            .is_focused()
+    );
     h.get_by_role_and_label(Role::Button, "List view").click();
     h.run_traced();
     h.get_by_role_and_label(Role::ListItem, "Photo b.png")
@@ -172,6 +176,10 @@ fn a_batch_can_be_inspected_without_running_or_changing_it() {
     h.get_by_role_and_label(Role::Button, "Close").click();
     h.run_traced();
     assert!(h.query_by_label("Preview original").is_none());
+    assert!(
+        h.get_by_role_and_label(Role::ListItem, "Photo b.png")
+            .is_focused()
+    );
     assert_eq!(
         h.state()
             .found
@@ -233,7 +241,20 @@ fn input_views_share_files_and_surface_output_privacy_before_start() {
         .get_by_role_and_label(Role::Button, "List view")
         .click();
     harness.run_traced();
-    harness.get_by_role_and_label(Role::Button, "Camera metadata will be kept");
+    let check_notice = |h: &Harness<'_, AppState>, label: &str, hint: &str| {
+        let button = h.get_by_role_and_label(Role::Button, label);
+        assert_eq!(
+            button.accesskit_node().description(),
+            Some(h.state().tr().get(hint)),
+            "{label}"
+        );
+    };
+    check_notice(
+        &harness,
+        "Camera metadata will be kept",
+        "retained-metadata",
+    );
+    check_notice(&harness, "Video audio will be kept", "retained-audio");
     harness
         .get_by_role_and_label(Role::Button, "Video audio will be kept")
         .click();
@@ -249,8 +270,12 @@ fn input_views_share_files_and_surface_output_privacy_before_start() {
     harness.run_traced();
     harness.get_by_role_and_label(Role::Button, "Done").click();
     harness.run_traced();
-    harness.get_by_role_and_label(Role::Button, "Photo location will be kept");
-    harness.get_by_role_and_label(Role::Button, "Video audio will be removed");
+    check_notice(&harness, "Photo location will be kept", "retained-gps");
+    check_notice(
+        &harness,
+        "Video audio will be removed",
+        "audio-removed-hint",
+    );
     harness
         .get_by_role_and_label(Role::Button, "Remove voice.mp4")
         .click();
@@ -1005,7 +1030,45 @@ fn start_runs_the_engine_and_shows_the_result() {
         .get_by_role_and_label(Role::CheckBox, comparison)
         .click();
     harness.run_traced();
-    harness.get_by_label("Drag the divider to compare original and saved copy.");
+    harness.get_by_label(&harness.state().tr().get("result-compare-drag-hint"));
+    let divider = "Original width (%)";
+    let position = |h: &Harness<'_, AppState>| {
+        h.get_by_role_and_label(Role::Slider, divider)
+            .accesskit_node()
+            .numeric_value()
+            .unwrap()
+    };
+    assert_eq!(position(&harness), 50.);
+    harness.get_by_role_and_label(Role::Slider, divider).focus();
+    harness.run_traced();
+    for expected in [51., 52.] {
+        harness.key_press(egui::Key::ArrowRight);
+        harness.run_traced();
+        assert_eq!(position(&harness), expected);
+        assert!(
+            harness
+                .get_by_role_and_label(Role::Slider, divider)
+                .is_focused()
+        );
+    }
+    harness
+        .get_by_role_and_label(Role::Slider, divider)
+        .set_value_accesskit(100.);
+    harness.run_traced();
+    assert_eq!(position(&harness), 98.);
+    let badge = |h: &Harness<'_, AppState>, caption: &str| {
+        drawn_texts(h).iter().any(|(text, _, _)| text == caption)
+    };
+    assert!(badge(&harness, "Original") && !badge(&harness, "Saved copy"));
+    harness
+        .get_by_role_and_label(Role::Slider, divider)
+        .decrement_accesskit();
+    harness.run_traced();
+    assert_eq!(position(&harness), 97.);
+    harness.key_press(egui::Key::Home);
+    harness.run_traced();
+    assert_eq!(position(&harness), 2.);
+    assert!(!badge(&harness, "Original") && badge(&harness, "Saved copy"));
     harness
         .get_by_role_and_label(Role::RadioButton, "Side by side")
         .click();
@@ -1947,8 +2010,16 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
     harness.step();
     assert!(draft(&harness).is_excluded(0));
 
+    // Another file appeared after the scan. The results must follow the renamed
+    // copy without replacing the file that got there first.
+    std::fs::create_dir_all(&output).unwrap();
+    let existing = dir.file("out/a.jpg");
     harness
         .get_by_role_and_label(Role::Button, "Approve and Save")
+        .click();
+    harness.run_traced();
+    harness
+        .get_by_role_and_label(Role::Button, "Save as a (2).jpg")
         .click();
     // The next photo opens while this one renders. The render's end repaints, so the harness
     // waits for it too before it settles.
@@ -1966,8 +2037,20 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
         approve.accesskit_node().is_disabled(),
         "not yet, just after it opened"
     );
-    approve.click();
-    harness.step();
+    // Harness::click advances 250 ms for each move, press and release. Keep
+    // both events of this second click within the actual 500 ms guard.
+    let pos = approve.rect().center();
+    for pressed in [true, false] {
+        harness.input_mut().time = Some(harness.ctx.input(|i| i.time) + 0.04);
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.input_mut().time = None;
     assert!(
         harness
             .state()
@@ -2049,7 +2132,8 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
     );
 
     let original = pixels(&input.join("a.jpg"));
-    let masked = pixels(&output.join("a.jpg"));
+    assert_eq!(std::fs::read(existing).unwrap(), b"x");
+    let masked = pixels(&output.join("a (2).jpg"));
     let plain = pixels(&output.join("b.jpg"));
     assert!(
         difference(&original, &masked, face) < 6.0,
@@ -2076,6 +2160,22 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
     harness.run_traced();
     assert_eq!(harness.query_all_by_label("Show in Folder").count(), 1);
     harness.get_by_role_and_label(Role::ListItem, "b.jpg, Saved without masking");
+    harness
+        .get_by_role_and_label(Role::Button, "Compare")
+        .click();
+    harness.step();
+    harness.state_mut().wait_for_thumbnails(&ctx);
+    harness.run_traced();
+    harness.get_by_role_and_label(Role::Dialog, "Compare with original");
+    harness.get_by_role_and_label(Role::Slider, "Original width (%)");
+    harness.get_by_label("Saved without masking");
+    harness.key_press(egui::Key::Escape);
+    harness.run_traced();
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Button, "Compare")
+            .is_focused()
+    );
     harness.get_by_label("Saved  1").click();
     harness.run_traced();
     assert!(
@@ -2083,7 +2183,7 @@ fn the_editor_decides_what_is_masked_and_saves_it() {
             .query_by_label("b.jpg, Saved without masking")
             .is_none()
     );
-    harness.get_by_role_and_label(Role::ListItem, "a.jpg, Saved, Reviewed");
+    harness.get_by_role_and_label(Role::ListItem, "a (2).jpg, Saved, Reviewed, Original a.jpg");
 }
 
 /// Where the test video's square is in frame `k`, in display pixels.
@@ -2310,6 +2410,21 @@ fn the_video_editor_edits_tracks_covers_a_gap_and_saves_it() {
     harness.get_by_label("Timeline").focus();
     harness.step();
     assert!(harness.get_by_label("Timeline").is_focused());
+    harness.get_by_label("Timeline").set_value_accesskit(120.);
+    step(&mut harness);
+    assert_eq!(at(&harness), 119);
+    for expected in [118, 117] {
+        harness.key_press(egui::Key::ArrowLeft);
+        step(&mut harness);
+        assert_eq!(at(&harness), expected);
+        assert!(harness.get_by_label("Timeline").is_focused());
+    }
+    harness.get_by_label("Timeline").increment_accesskit();
+    step(&mut harness);
+    assert_eq!(at(&harness), 118);
+    harness.get_by_label("Timeline").set_value_accesskit(0.);
+    step(&mut harness);
+    assert_eq!(at(&harness), 0);
     harness.key_press(egui::Key::F6);
     harness.run_traced();
     assert!(harness.get_by_label("More").is_focused());
@@ -3995,4 +4110,474 @@ fn choosing_the_same_mask_image_again_reads_its_new_content() {
     review.wait();
     let saved = image::open(dir.0.join("out/0.png")).unwrap().into_rgb8();
     assert_eq!(*saved.get_pixel(22, 22), image::Rgb([0, 0, 255]));
+}
+
+fn settle_queue(h: &mut Harness<'_, AppState>) {
+    let ctx = h.ctx.clone();
+    h.step();
+    h.state_mut()
+        .review
+        .as_mut()
+        .unwrap()
+        .wait_for_thumbnails(&ctx);
+    h.state_mut().wait_for_thumbnails(&ctx);
+    h.run_traced();
+}
+
+#[test]
+fn review_counts_and_output_fit_beside_the_drawer_at_minimum_width() {
+    let dir = Dir::new("queue-header");
+    let mut h = approvable_review(&dir, 5, &RunOptions::of(&Settings::default()));
+    h.state_mut().review.as_mut().unwrap().editor = None;
+    h.set_size(egui::vec2(860., 580.));
+    settle_queue(&mut h);
+    h.get_by_role_and_label(Role::Button, &h.state().tr().get("review-library"))
+        .click();
+    h.run_traced();
+    for language in Language::ALL {
+        h.state_mut().command(Command::Language(Some(language)));
+        h.run_traced();
+        let tr = h.state().tr();
+        let sidebar = h
+            .get_by_role_and_label(Role::Button, &tr.get("hide-reviews"))
+            .rect();
+        let mut previous = sidebar.right();
+        for key in ["review-discard", "review-approve-ready", "review-continue"] {
+            let rect = h.get_by_role_and_label(Role::Button, &tr.get(key)).rect();
+            assert!(rect.left() > previous && h.ctx.content_rect().contains_rect(rect));
+            previous = rect.right();
+        }
+        let heading = tr.with("review-left", &[("count", 5.into())]);
+        let mut found = 0;
+        for shape in &h.output().shapes {
+            if let egui::Shape::Text(t) = &shape.shape
+                && (t.galley.text() == heading || t.galley.text().ends_with("  out"))
+            {
+                assert!(!t.galley.elided, "{language:?} clipped {}", t.galley.text());
+                found += 1;
+            }
+        }
+        assert_eq!(found, 2, "{language:?}");
+    }
+}
+
+#[test]
+fn review_renaming_a_plain_export_requires_confirmation_again() {
+    let dir = Dir::new("rename-plain");
+    let mut h = approvable_review(&dir, 1, &RunOptions::of(&Settings::default()));
+    let original = dir.file("out/0.png");
+    let copy = dir.0.join("out/0 (2).png");
+    h.set_size(egui::vec2(860., 580.));
+    h.run_traced();
+    h.get_by_role_and_label(Role::Button, "More").click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::Button, "Export Without Anonymization…")
+        .click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::Button, "Export Without Anonymization")
+        .click();
+    h.run_traced();
+    let rename = "Save as 0 (2).png";
+    h.get_by_role_and_label(Role::Button, rename).click();
+    h.step();
+    assert!(
+        h.state().review.as_ref().unwrap().confirm.is_some(),
+        "renaming must not silently reuse an earlier unmasked export"
+    );
+    h.run_traced();
+    h.get_by_role_and_label(Role::Dialog, "Export without anonymization?");
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
+    h.run_traced();
+    assert!(!copy.exists());
+    h.get_by_role_and_label(Role::Button, rename).click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::Button, "Export Without Anonymization")
+        .click();
+    h.step();
+    h.state_mut().wait_for_review();
+    settle_queue(&mut h);
+    assert_eq!(std::fs::read(original).unwrap(), b"x");
+    assert_eq!(
+        image::open(copy).unwrap().into_rgb8().get_pixel(22, 22).0,
+        [30, 80, 140]
+    );
+    h.get_by_label("0 (2).png, Saved without masking");
+}
+
+#[test]
+fn review_renaming_an_export_with_warnings_keeps_the_warning() {
+    use cloakframe_app::draft::Draft;
+    use cloakframe_engine::review::Action;
+
+    let dir = Dir::new("rename-warning");
+    let mut h = approvable_review(&dir, 1, &RunOptions::of(&Settings::default()));
+    let existing = dir.file("out/0.png");
+    let review = &mut h.state_mut().review.as_mut().unwrap().review;
+    let item = &mut review.session.items[0];
+    item.evidence
+        .push(CoverageEvidence::unresolved(Problem::CappedCandidates {
+            model: ModelId::Yolo5FaceN,
+            frame: None,
+            kept: 100,
+            found: 259,
+        }));
+    review.order[0] = item.clone();
+    review.drafts.insert(item.item, Draft::new(item));
+    review.decide(ItemId(0), Action::ExportWithWarnings, None);
+    h.set_size(egui::vec2(860., 580.));
+    h.run_traced();
+    h.get_by_role_and_label(Role::Button, "Save as 0 (2).png")
+        .click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::Dialog, "Save with unresolved problems?");
+    h.get_by_label_contains("One problem is not resolved");
+    assert!(!dir.0.join("out/0 (2).png").exists());
+    h.get_by_role_and_label(Role::Button, "Save with Warnings")
+        .click();
+    h.step();
+    h.state_mut().wait_for_review();
+    settle_queue(&mut h);
+    assert_eq!(std::fs::read(existing).unwrap(), b"x");
+    h.get_by_role_and_label(Role::Button, "0 (2).png, Saved with warnings")
+        .click();
+    settle_queue(&mut h);
+    h.get_by_label("Saved with warnings");
+    h.get_by_role_and_label(Role::Image, "Saved copy");
+}
+
+#[test]
+fn review_reopening_a_name_conflict_waits_until_the_photo_has_been_shown() {
+    use cloakframe_engine::review::Action;
+    let dir = Dir::new("guard-rename");
+    let mut h = approvable_review(&dir, 1, &RunOptions::of(&Settings::default()));
+    dir.file("out/0.png");
+    let ctx = h.ctx.clone();
+    let screen = h.state_mut().review.as_mut().unwrap();
+    screen.review.decide(ItemId(0), Action::Approve, None);
+    screen.open_item(ItemId(0), &ctx);
+    screen.wait_for_picture(&ctx);
+    h.step();
+    for label in ["Approve and Save", "Save as 0 (2).png"] {
+        assert!(
+            h.get_by_role_and_label(Role::Button, label)
+                .accesskit_node()
+                .is_disabled(),
+            "{label}"
+        );
+    }
+    h.ctx.input_mut(|i| i.time += 1.);
+    h.step();
+    assert!(
+        !h.get_by_role_and_label(Role::Button, "Save as 0 (2).png")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn review_ready_filter_and_bulk_approval_skip_conflicts_and_retries() {
+    use cloakframe_app::review::Status;
+    use cloakframe_engine::output_plan::Conflict;
+    use cloakframe_engine::review::{Action, Rejection};
+
+    let dir = Dir::new("bulk-ready");
+    let mut h = approvable_review(&dir, 5, &RunOptions::of(&Settings::default()));
+    dir.file("out/0.png");
+    let screen = h.state_mut().review.as_mut().unwrap();
+    screen.editor = None;
+    let review = &mut screen.review;
+    review.decide(ItemId(0), Action::Approve, None);
+    assert!(matches!(
+        review.status(ItemId(0)),
+        Status::Refused(Rejection::NameTaken { .. })
+    ));
+    review.order[1].conflict = Some(Conflict::Duplicate);
+    review.session.items[1].conflict = Some(Conflict::Duplicate);
+    review.status.insert(ItemId(2), Status::Cancelled);
+    settle_queue(&mut h);
+    h.get_by_label("With problems  3");
+    h.get_by_label("Ready  2").click();
+    h.run_traced();
+    assert!(h.query_by_label_contains("0.png").is_none());
+    assert!(h.query_by_label_contains("1.png").is_none());
+    assert!(h.query_by_label_contains("2.png").is_none());
+    h.get_by_role_and_label(Role::Button, "Approve Ready")
+        .click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::Button, "Approve and Save All")
+        .click();
+    h.step();
+    h.state_mut().wait_for_review();
+    settle_queue(&mut h);
+    assert!(dir.0.join("out/3.png").is_file() && dir.0.join("out/4.png").is_file());
+    assert!(!dir.0.join("out/1.png").exists() && !dir.0.join("out/2.png").exists());
+    assert_eq!(
+        h.state()
+            .review
+            .as_ref()
+            .unwrap()
+            .review
+            .session
+            .items
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn review_reserves_a_destination_until_the_render_finishes() {
+    use cloakframe_app::review::Status;
+    use cloakframe_engine::review::{Action, Rejection};
+
+    let dir = Dir::new("reserved-output");
+    let mut h = approvable_review(&dir, 2, &RunOptions::of(&Settings::default()));
+    let review = &mut h.state_mut().review.as_mut().unwrap().review;
+    // The first render has accepted a rename but has not published its file yet.
+    review.session.items[0].destination = "1.png".into();
+    review.status.insert(ItemId(0), Status::Rendering);
+    review.decide(ItemId(1), Action::Approve, None);
+    assert_eq!(
+        review.status(ItemId(1)),
+        &Status::Refused(Rejection::NameTaken {
+            suggestion: "1 (2).png".into()
+        })
+    );
+    review.status.insert(ItemId(0), Status::Cancelled);
+    review.decide(ItemId(1), Action::Approve, None);
+    review.wait();
+    assert!(dir.0.join("out/1.png").is_file());
+}
+
+#[test]
+fn review_saved_tile_shows_the_actual_copy_even_when_the_source_is_gone() {
+    use cloakframe_engine::review::Action;
+    let dir = Dir::new("saved-copy");
+    let mut h = approvable_review(&dir, 1, &RunOptions::of(&Settings::default()));
+    let screen = h.state_mut().review.as_mut().unwrap();
+    screen.editor = None;
+    screen
+        .review
+        .decide(ItemId(0), Action::Approve, Some("copy.png".into()));
+    screen.review.wait();
+    std::fs::remove_file(dir.0.join("0.png")).unwrap();
+    h.set_size(egui::vec2(860., 580.));
+    settle_queue(&mut h);
+    h.get_by_role_and_label(Role::Button, "copy.png, Saved")
+        .click();
+    settle_queue(&mut h);
+    h.get_by_role_and_label(Role::Image, "Saved copy");
+    assert!(h.query_by_label("Photo editor").is_none());
+    assert!(h.query_by_label("Preview unavailable").is_none());
+    h.get_by_role_and_label(Role::Button, "Show in Folder");
+    h.get_by_role_and_label(Role::Button, "Open");
+    h.get_by_role_and_label(Role::CheckBox, "Compare with original")
+        .click();
+    settle_queue(&mut h);
+    h.get_by_label("Preview unavailable");
+    h.get_by_role_and_label(Role::RadioButton, "Side by side")
+        .click();
+    settle_queue(&mut h);
+    h.get_by_label("Preview unavailable");
+    h.get_by_role_and_label(Role::Image, "Saved copy");
+    h.key_press(egui::Key::Escape);
+    h.run_traced();
+    assert!(
+        h.get_by_role_and_label(Role::Button, "copy.png, Saved")
+            .is_focused()
+    );
+    std::fs::remove_file(dir.0.join("out/copy.png")).unwrap();
+    h.key_press(egui::Key::Enter);
+    settle_queue(&mut h);
+    h.get_by_label("Preview unavailable");
+    assert!(
+        h.query_by_role_and_label(Role::Image, "Saved copy")
+            .is_none()
+    );
+}
+
+/// The second window has no run board and different defaults. It must recover
+/// the output policy and video records solely from the session on disk.
+#[test]
+fn mixed_review_survives_restart_rename_and_video_record_cleanup() {
+    use cloakframe_app::settings::{Advanced, FillColor};
+    let dir = Dir::new("mixed-restart");
+    let input = dir.0.join("in");
+    let output = dir.0.join("out");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::create_dir_all(&output).unwrap();
+    let assets = required_env("CLOAKFRAME_TEST_ASSETS");
+    let photo = input.join("portrait.png");
+    let clip = input.join("clip.mov");
+    std::fs::copy(assets.join("astronaut.png"), &photo).unwrap();
+    std::fs::copy(&photo, input.join("skip.png")).unwrap();
+    let existing = dir.file("out/portrait.png");
+    let status = std::process::Command::new(required_env("CLOAKFRAME_TEST_FFMPEG"))
+        .args(["-v", "error", "-loop", "1", "-framerate", "10", "-i"])
+        .arg(&photo)
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=mono",
+            "-t",
+            "1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+        ])
+        .arg(&clip)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let tools = Tools {
+        ort_library: Some(required_env("CLOAKFRAME_ORT_LIBRARY")),
+        ffmpeg: Some(required_env("CLOAKFRAME_FFMPEG")),
+        ffprobe: Some(required_env("CLOAKFRAME_FFPROBE")),
+    };
+    let ffprobe = tools.ffprobe.as_deref().unwrap();
+    let audio = |path: &Path| {
+        source::open(ffprobe, path, &CancelToken::new())
+            .unwrap()
+            .spec
+            .audio
+            .len()
+    };
+    assert_eq!(audio(&clip), 1);
+    let folders = Folders {
+        data: Some(dir.0.join("data")),
+        models: Some(assets),
+        app_models: false,
+    };
+    let store = folders.sessions().unwrap();
+    let mut first = harness(
+        Language::En,
+        Settings {
+            output: Some(output.clone()),
+            advanced: Advanced {
+                gpu: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    first.set_size(egui::vec2(860., 580.));
+    first.state_mut().tools = tools.clone();
+    first.state_mut().set_folders(folders.clone());
+    drop_files(&mut first, &[input]);
+    first
+        .get_by_role_and_label(Role::Button, "Remove skip.png")
+        .click();
+    first.run_traced();
+    first
+        .get_by_role_and_label(Role::Button, "Video audio will be kept")
+        .click();
+    first.run_traced();
+    first
+        .get_by_role_and_label(Role::CheckBox, "Remove audio from videos")
+        .click();
+    first.run_traced();
+    first.get_by_role_and_label(Role::Button, "Done").click();
+    first.run_traced();
+    first.get_by_role_and_label(Role::Button, "Video audio will be removed");
+    first.get_by_role_and_label(Role::Button, "Start").click();
+    first.step();
+    finish_run(&mut first);
+    let id = first.state().sessions.list[0].id.clone();
+    let session = store.load(&id).unwrap();
+    assert_eq!(session.items.len(), 2);
+    let face = session
+        .items
+        .iter()
+        .find_map(|item| match &item.media {
+            StoredMedia::Photo { detections, .. } => Some(detections[0].bbox().center()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(session.items.iter().any(
+        |item| matches!(&item.media, StoredMedia::Video { tracks, .. } if !tracks.is_empty())
+    ));
+    drop(first);
+
+    let mut h = harness(
+        Language::En,
+        Settings {
+            method: Method::Blur,
+            ..Default::default()
+        },
+    );
+    h.state_mut().tools = tools.clone();
+    h.state_mut().set_folders(folders);
+    settle_with_sessions(&mut h);
+    open_session(&mut h);
+    settle_queue(&mut h);
+    h.set_size(egui::vec2(860., 580.));
+    settle_queue(&mut h);
+    assert!(h.state().board.is_none());
+    h.get_by_role_and_label(Role::Button, "portrait.png, Output name conflict")
+        .click();
+    let settle_editor = |h: &mut Harness<'_, AppState>| {
+        let ctx = h.ctx.clone();
+        for _ in 0..3 {
+            h.step();
+            h.state_mut()
+                .review
+                .as_mut()
+                .unwrap()
+                .wait_for_picture(&ctx);
+        }
+        h.ctx.input_mut(|i| i.time += 1.0);
+        h.run_traced();
+    };
+    settle_editor(&mut h);
+    h.get_by_role_and_label(Role::Button, "Mask style").click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::RadioButton, "White").click();
+    settle_editor(&mut h);
+    h.get_by_role_and_label(Role::Button, "Approve and Save")
+        .click();
+    h.run_traced();
+    h.get_by_role_and_label(Role::Button, "Save as portrait (2).png")
+        .click();
+    h.step();
+    h.state_mut().wait_for_review();
+    settle_editor(&mut h);
+    assert_eq!(std::fs::read(&existing).unwrap(), b"x");
+    assert!(!output.join("skip.png").exists());
+    let saved = image::open(output.join("portrait (2).png"))
+        .unwrap()
+        .into_rgb8();
+    assert_eq!(saved.get_pixel(face.x as u32, face.y as u32).0, [255; 3]);
+    let pending = store.load(&id).unwrap();
+    assert_eq!(pending.items.len(), 1);
+    let options: RunOptions = serde_json::from_value(pending.options.unwrap()).unwrap();
+    assert!(options.advanced.remove_audio);
+    assert_eq!(options.fill_color, FillColor::White);
+    h.get_by_label("Video editor");
+    h.get_by_role_and_label(Role::Button, "Approve and Save")
+        .click();
+    h.step();
+    h.state_mut().wait_for_review();
+    settle_queue(&mut h);
+    assert!(store.list().unwrap().is_empty());
+    assert!(!store.records_dir(&id).exists());
+    let movie = output.join("clip.mp4");
+    assert_eq!(audio(&movie), 0);
+    let frames = video_frames(&movie, tools.ffmpeg.as_deref().unwrap(), ffprobe);
+    assert_eq!(frames.len(), 10);
+    for frame in frames {
+        let i = (face.y as usize * frame.width as usize + face.x as usize) * 3;
+        assert!(frame.data[i..i + 3].iter().all(|&c| c > 245));
+    }
+    h.get_by_role_and_label(Role::Button, "clip.mp4, Saved")
+        .click();
+    settle_queue(&mut h);
+    h.get_by_label("First video frame");
+    h.get_by_role_and_label(Role::Image, "Saved copy");
+    h.get_by_role_and_label(Role::CheckBox, "Compare with original")
+        .click();
+    settle_queue(&mut h);
+    h.get_by_label(&h.state().tr().get("result-compare-drag-hint"));
 }

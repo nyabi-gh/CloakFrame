@@ -14,7 +14,9 @@ Check every saved copy before sharing. For video, watch the entire file and list
 - **New Task** has one area for files and a panel for detectors, mask previews and saving.
   Choose files or a folder in the center, or drag them into the window. Use **Add…** to
   extend a batch. In grid or list view, click an item to preview the original. Use `←` and `→`
-  to browse, and `Esc` to return. Videos show their first frame.
+  to browse, `+` and `-` to zoom, `0` to fit and `Esc` to return. Videos show their first frame.
+  **Undo** restores the last removal. The audio and photo metadata notices describe the
+  selected output settings and open them for editing.
   Download missing models after reviewing their terms. Open **Settings** at the top right.
   The black icon with a cream C and orange bar also appears in the workspace.
 - **Mask styles** include Fill, Mosaic, Blur and Image. Mosaic strength increases from 1 to 9.
@@ -27,9 +29,17 @@ Check every saved copy before sharing. For video, watch the entire file and list
 - **Review controls** include `F6` to switch panes and `Cmd/Ctrl+Enter` to approve and save.
   Hold `Space` on a photo or `M` on a paused video for a masked preview. **Mask during playback**
   affects playback in the editor. The app asks before leaving unapproved edits or active saves.
-- **Results** show the saved copies. In a mixed batch, **Check before sharing** collects
-  exports with warnings and exports without anonymization. Compare a single result with its
-  original side by side. For videos the comparison covers the first frame only.
+- **Saving a batch.** Change **Mask style** to adjust pending files in the same review.
+  **Approve Ready** appears for two or more eligible items. It skips known name conflicts,
+  unresolved warnings and items that need an individual retry.
+  Each pending save reserves its output name. If an export with warnings or without masking
+  needs another name, the app asks for confirmation again.
+- **Results** show the saved filenames. Select a saved item in the queue to inspect the
+  copy on disk. Use **Compare with original** or a batch row's **Compare** button for a
+  split view or side-by-side comparison. Use the arrow keys on the divider or video timeline.
+  Closing the preview returns focus to the item that opened it.
+  For videos the comparison covers the first frame only. In a mixed batch,
+  **Check before sharing** collects exports with warnings and exports without anonymization.
 - **Layout and reliability.** Dialogs share a centered layout. The minimum window is 860×580.
   The mask preview adapts to the space below the menu, including the in-window Linux menu.
   Video tracking can reconnect moving subjects across larger gaps. Coarse-view checks on video

@@ -814,7 +814,13 @@ fn footer(
                     "refused-rename",
                     &[("name", FluentValue::from(name.as_str()))],
                 );
-                if style::outlined(ui, label).clicked() {
+                let can_retry = can_approve
+                    && (unresolved == 0 || review.last_action(item) != Some(Action::Approve));
+                if ui
+                    .add_enabled_ui(can_retry, |ui| style::outlined(ui, label))
+                    .inner
+                    .clicked()
+                {
                     asked.go = Some(Go::Rename(name));
                 }
             }

@@ -65,7 +65,7 @@ impl AppState {
             if editor {
                 if let Some(review) = &mut self.review {
                     let act = review.toolbar(ui, bar, bar.left(), &self.tr);
-                    self.screen_act(act);
+                    self.screen_act(act, ui.ctx());
                 }
             } else {
                 self.navigation(ui, reviews);
@@ -90,7 +90,7 @@ impl AppState {
                             egui::Sense::hover(),
                         );
                         let act = review.toolbar(ui, head, head.left(), &self.tr);
-                        self.screen_act(act);
+                        self.screen_act(act, ui.ctx());
                     }
                     self.review_view(ui);
                 }

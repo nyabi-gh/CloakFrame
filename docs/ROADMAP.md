@@ -64,6 +64,10 @@ close it. Check the caller and the full scope before recording a change of state
 
 ## Verification and stable (M8)
 
+The [December 28 review](M8_REVIEW.ko.md) records the local macOS app runs, automated
+minimum-size checks and the scope of the Linux tests. Repeat the workflow with the
+release packages on the supported desktops.
+
 - **Desktop workflow.** Review [the new workspace](UI_UX_REDESIGN.ko.md) in installed builds
   alongside the [user guide](USAGE.ko.md). At the minimum window size, add a folder, remove
   an item, open Settings from a privacy notice and return to the same task. Resume a mixed
@@ -71,10 +75,15 @@ close it. Check the caller and the full scope before recording a change of state
   Check the native Settings menu and Windows click handling from #98 and #105. Earlier
   decisions are in [M6 UX](M6_UX.md#ui-다듬기2026-11-01).
 - **Review accessibility.** Verify keyboard focus and spoken labels with Narrator and VoiceOver
-  in the queue, editor, timeline and save confirmations. The local rendering checks exercise
-  three languages and both themes. Native input and screen reader behavior still need testing.
-- **Comparison with 1.12.1.** Detection quality and speed, long runs, and Windows DML on
-  NVIDIA, Intel and AMD hardware.
+  in the queue, editor, timeline and save confirmations. The Mac accessibility API exposed
+  the privacy settings and accepted slider values. On Linux, check list changes with a
+  screen reader on Wayland after the AT-SPI client reported cache and event warnings on Xvfb.
+- **Linux D-Bus.** Recheck `cargo deny check` for RUSTSEC-2026-0724 before tagging.
+  The [5.19.1 release](https://github.com/z-galaxy/zbus/releases/tag/zbus-5.19.1) includes
+  the fix. The advisory database still reported only 6.9.0 and later at the last local check.
+- **Comparison with 1.12.1.** Repeat the [photo benchmark](../CONTRIBUTING.md#benchmarks-and-additional-tests),
+  measure speed and long runs, and check Windows DML on NVIDIA, Intel and AMD hardware.
+  The video tracking replay matched the reference counts with tiles both on and off.
 - **Real operating systems.** Check input methods, HiDPI, file dialogs and remote desktop.
   Monitor network access during startup, review and export. Compare requests with the
   [documented operations](../README.md#privacy), including the optional Linux GPU download,

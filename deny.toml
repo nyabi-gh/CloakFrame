@@ -39,14 +39,12 @@ unknown-git = "deny"
 
 [advisories]
 yanked = "deny"
-# zbus 6 folded these crates into itself, so the zbus 5 ones are no longer maintained apart. The
-# app's Linux accessibility (AccessKit's AT-SPI) and file dialogs (rfd's xdg-portal) still use
-# zbus 5 and have no release on zbus 6 yet. Not a security defect; remove these once they move
-# (2026-10-25 decision, docs/M6_PLAN.md).
+# zbus 6 folded these crates into itself. Remove the three maintenance exceptions once
+# AccessKit's AT-SPI backend and FileManager1 can migrate together (docs/M8_REVIEW.ko.md).
 ignore = [
-    { id = "RUSTSEC-2026-0370", reason = "zvariant, merged into zbus 6; AccessKit and rfd still on zbus 5" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names, merged into zbus 6; AccessKit and rfd still on zbus 5" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, merged into zbus 6; AccessKit and rfd still on zbus 5" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant, merged into zbus 6. AccessKit and FileManager1 still use zbus 5" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names, merged into zbus 6. AccessKit and FileManager1 still use zbus 5" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, merged into zbus 6. AccessKit and FileManager1 still use zbus 5" },
     # Velopack 1.2.161 pins zip 8, and its SDK copies entries itself instead of calling extract().
     # Only the Windows/Linux updater still uses zip 8. Remove these with a stable SDK on zip 9.
     { id = "RUSTSEC-2026-0367", reason = "zip extract() keeps SUID bits; the Velopack SDK never calls extract()" },

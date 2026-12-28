@@ -426,7 +426,9 @@ crates/
 
 ### M8 — 검증과 stable 전환
 
-- **데스크톱 검증**. [화면별 개편 및 로컬 검사 결과](UI_UX_REDESIGN.ko.md)와 [1.12.1 동작 차이](CHANGES_FROM_1.12.md)를 갱신했다. 설치 환경과 화면 읽기 프로그램 검사는 [로드맵](ROADMAP.md)에 남아 있다.
+- **데스크톱 검증(2026-12-28)**. [화면 개편](UI_UX_REDESIGN.ko.md)과 [1.12.1 동작 차이](CHANGES_FROM_1.12.md)에 이어
+  [검토·저장 검증](M8_REVIEW.ko.md)에 macOS의 혼합 작업 복원, 이름 충돌과 저장 사본 확인, Linux의 가상 화면·D-Bus 결과를 기록했다.
+  설치 환경, 실제 화면 읽기 프로그램과 완료하지 못한 검사는 [로드맵](ROADMAP.md#verification-and-stable-m8)에 남겨 두었다.
 
 - **작업:** 1.12.1 대비 품질·성능 비교, 장시간 안정성, 번역·접근성 점검, `CHANGES_FROM_1.12.md` 정리, 릴리스 문서
 - **완료 기준:** 12장 체크리스트 전부 충족. Windows는 NVIDIA·Intel·AMD 각각에서 DML 결과와 프로세스 소켓 감시를 포함(M0에서 옮김)

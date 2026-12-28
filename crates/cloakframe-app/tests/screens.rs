@@ -451,6 +451,32 @@ fn single_review(video: bool) {
     screen(&mut h).wait_for_thumbnails(&ctx);
     capture(&mut h, "saved");
     assert!(copy.is_file());
+    h.set_size(egui::vec2(860., 580.));
+    h.run_traced();
+    let tile = format!(
+        "{}, {}",
+        copy.file_name().unwrap().to_string_lossy(),
+        h.state().0.tr().get("state-published"),
+    );
+    h.get_by_role_and_label(Role::Button, &tile).click();
+    h.step();
+    h.state_mut().0.wait_for_thumbnails(&ctx);
+    capture(&mut h, "saved-copy-860");
+    h.get_by_role_and_label(Role::Image, &h.state().0.tr().get("result-copy"));
+    h.get_by_role_and_label(Role::CheckBox, &h.state().0.tr().get("result-compare"))
+        .click();
+    h.step();
+    h.state_mut().0.wait_for_thumbnails(&ctx);
+    capture(&mut h, "saved-split-860");
+    h.get_by_role_and_label(
+        Role::Slider,
+        &h.state().0.tr().get("result-compare-divider"),
+    );
+    h.key_press(egui::Key::Escape);
+    h.run_traced();
+    assert!(h.get_by_role_and_label(Role::Button, &tile).is_focused());
+    h.set_size(egui::vec2(1100., 760.));
+    h.run_traced();
     click(&mut h, "done");
     h.state_mut().0.wait_for_sessions();
     h.step();

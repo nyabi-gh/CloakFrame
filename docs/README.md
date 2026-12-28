@@ -10,6 +10,7 @@
 | 처음 실행하고 저장하기 | [설치부터 저장까지](USAGE.ko.md) · [지원 파일 형식](../README.md#supported-files) |
 | 설치와 업데이트 | [공개 프리뷰 설치](USAGE.ko.md#설치와-첫-실행) · [프리뷰 이후 변경](PREVIEW_NOTES.md#since-preview4) · [1.12.1과 달라진 동작](CHANGES_FROM_1.12.md) |
 | 개인정보 확인하기 | [처리 위치와 네트워크 사용](../README.md#privacy) · [보안 문제 비공개 신고](../SECURITY.md) |
+| 검토와 저장 | [검토함에서 이어가기](USAGE.ko.md#나중에-검토-이어가기) · [이름 충돌과 사본 비교](USAGE.ko.md#4-저장과-공유-전-확인) |
 | 화면 동작 이해하기 | [작업 공간과 검토 흐름](UI_UX_REDESIGN.ko.md) · [프로젝트 종합 검토](PROJECT_REVIEW.ko.md) |
 
 사용 안내와 [첫 화면](images/start-ko.png)은 `main`의 2.0.0 개발 버전 기준입니다.
@@ -20,7 +21,7 @@
 | 작업 | 기준 문서 |
 | --- | --- |
 | 빌드, 명령줄 사용, 테스트 | [기여 안내](../CONTRIBUTING.md) · [테스트 자료와 회귀 기준](../tests/fixtures/README.md) |
-| UI 수정 후 확인 | [화면 검사와 캡처](../CONTRIBUTING.md#desktop-ui-and-screenshots) · [앱 아이콘 생성](../CONTRIBUTING.md#app-icon) |
+| UI 수정 후 확인 | [화면 검사와 캡처](../CONTRIBUTING.md#desktop-ui-and-screenshots) · [재시작부터 저장 사본 확인까지](M8_REVIEW.ko.md) · [앱 아이콘 생성](../CONTRIBUTING.md#app-icon) |
 | 출시 준비 | [남은 작업](ROADMAP.md) · [패키지와 업데이트 배포 절차](RELEASING.md) · [2.0.0 배포 글 초안](RELEASE_NOTES.md) |
 | 외부 구성 요소 확인 | [네이티브 의존성](../manifests/README.md) · [고정 버전과 해시](../manifests/native.toml) · [라이선스](../LICENSE) · [외부 구성 요소 고지](../THIRD_PARTY_NOTICES.txt) |
 
@@ -40,3 +41,4 @@
 | M5 영상 분석과 추적 | [계획](M5_PLAN.md) · [추적](M5_TRACK.md) · [분석](M5_ANALYSIS.md) · [출력](M5_RENDER.md) · [검토 세션](M5_REVIEW.md) | [영상 탐지 벤치마크](M5_BENCHMARK.md) · [완료 검증](M5_VERIFY.md) |
 | M6 데스크톱 앱 | [계획](M6_PLAN.md) · [초기 화면 설계](M6_UX.md) | [당시 완료 검증](M6_VERIFY.md) · [CoreML 성능](M6_COREML_SPEED.md) · [이후 화면 개편](UI_UX_REDESIGN.ko.md) |
 | M7 패키지와 업데이트 | [Windows](M7_WINDOWS.md) · [Linux](M7_LINUX.md) · [가속기](M7_ACCELERATORS.md) · [FFmpeg 빌드](M7_FFMPEG.md) | [릴리스 자동화](M7_RELEASE.md) · [업데이트](M7_UPDATES.md) |
+| M8 정식판 검증 | [남은 작업](ROADMAP.md#verification-and-stable-m8) | [검토와 저장, 접근성, 오프라인 동작](M8_REVIEW.ko.md) |

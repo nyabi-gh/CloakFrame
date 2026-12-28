@@ -34,13 +34,20 @@ for the complete technical list of behavioral changes from 1.12.1.
   shrinks to keep the output folder and review checkbox visible above Start.
 - **Updates in Settings.** The startup check appears on Windows and Linux. macOS uses
   manual updates and omits the inactive checkbox.
+- **Privacy notices.** Tooltips and screen reader descriptions in New Task reflect
+  the current choices for video audio, camera metadata and photo location.
 - **Review tools.** Match numbered boxes to the list, zoom, preview masks and step through
   video frames. Use eight resize handles, `F6` to switch panes and `Cmd/Ctrl+Enter` to approve.
+  Adjust the mask style for pending items. **Approve Ready** skips known name conflicts,
+  failed saves and cancelled items. Pending renders reserve their chosen filenames. Saving
+  with warnings or without masking asks for confirmation again after a name conflict.
   The app asks before leaving unsaved edits or active renders.
 - **Results.** Review updates the matching batch once a copy is saved, including when a name
   conflict changes its destination. Filter mixed outcomes by **Check before sharing** to find
-  copies saved with warnings or exported without anonymization. Compare a single saved file
-  with the original side by side. Video comparison uses the first frame.
+  copies saved with warnings or exported without anonymization. Open a saved item in the
+  queue to see the actual copy. Compare it with the original using a movable divider or
+  side by side. The divider and video timeline support arrow keys and accessibility actions.
+  Video comparison uses the first frame.
 - **Custom image masking everywhere:** mask photos and videos with your own PNG, JPEG, WebP, BMP,
   or TIFF image (with EXIF orientation, ICC conversion to sRGB, premultiplied downscaling, and
   live sample/editor previews).
@@ -87,6 +94,9 @@ for the complete technical list of behavioral changes from 1.12.1.
   publishing.
 - Windows and Linux verify signed updates (Ed25519) before installation. The Linux cache is
   under `$XDG_CACHE_HOME/cloakframe/updates`. The Windows Setup installer has no Authenticode signature.
+- Linux uses [zbus 5.19.1](https://github.com/z-galaxy/zbus/releases/tag/zbus-5.19.1)
+  for accessibility and file manager integration. This release fixes a D-Bus connection loss
+  reported in RUSTSEC-2026-0724.
 - The macOS packaging tools prepare a **CloakFrame 2** DMG for Developer ID signing and
   notarization. The current [Mac preview](docs/PREVIEW_NOTES.md#installing-the-preview)
   uses a ZIP. Mac updates are manual.

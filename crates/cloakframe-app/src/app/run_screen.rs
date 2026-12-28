@@ -20,7 +20,7 @@ use crate::style::{self, Palette};
 use crate::summary;
 use crate::wording;
 
-use super::{AppState, Command, Quit};
+use super::{AppState, Command, Quit, result_preview::SavedPreview};
 
 impl AppState {
     pub(super) fn take_run_messages(&mut self) {
@@ -99,9 +99,7 @@ impl AppState {
         let Self {
             board: Some(board),
             result_filter,
-            compare_original,
-            compare_split,
-            compare_mode,
+            comparison,
             thumbnails,
             tr,
             ..
@@ -154,10 +152,20 @@ impl AppState {
                         });
                         match chosen.inner {
                             None => {}
-                            Some(RowAct::Cancel) => act = Act::CancelItem(*item),
-                            Some(RowAct::Show(path, open)) => act = Act::Show(path, open),
-                            Some(RowAct::Compare(orig, copy)) => act = Act::Compare(orig, copy),
-                            Some(RowAct::Review) => {
+                            Some((RowAct::Cancel, _)) => act = Act::CancelItem(*item),
+                            Some((RowAct::Show(path, open), _)) => act = Act::Show(path, open),
+                            Some((RowAct::Compare, from)) => {
+                                if let Some(saved) = board.outcome(*item) {
+                                    act = Act::Compare(SavedPreview {
+                                        original: input.clone(),
+                                        copy: saved.destination.clone(),
+                                        status: state_id(saved.state),
+                                        from,
+                                        from_queue: false,
+                                    });
+                                }
+                            }
+                            Some((RowAct::Review, _)) => {
                                 if let Some(session) = &session {
                                     act = Act::Review(session.clone(), Some(*item));
                                 }
@@ -167,16 +175,7 @@ impl AppState {
                 });
                 if let Some(thumbnails) = thumbnails {
                     let room = height - ROW_HEIGHT - ui.spacing().item_spacing.y;
-                    super::result_preview::show(
-                        ui,
-                        board,
-                        thumbnails,
-                        compare_original,
-                        compare_split,
-                        compare_mode,
-                        tr,
-                        room,
-                    );
+                    super::result_preview::show(ui, board, thumbnails, comparison, tr, room);
                 }
             });
         let list_bottom = ui.min_rect().bottom();
@@ -205,18 +204,12 @@ impl AppState {
             Act::NewRun => {
                 self.board = None;
                 self.result_filter = ResultFilter::All;
-                self.compare_original = false;
+                self.comparison = super::result_preview::Comparison::default();
                 self.compare_modal = None;
             }
             Act::Models => self.command(Command::Models),
             Act::Show(path, open) => self.show(&path, open),
-            Act::Compare(original, copy) => {
-                let video = self.tools.ffmpeg.clone().zip(self.tools.ffprobe.clone());
-                match super::result_preview::CompareModal::open(original, copy, video, ctx) {
-                    Ok(modal) => self.compare_modal = Some(modal),
-                    Err(e) => self.notices.push(e),
-                }
-            }
+            Act::Compare(saved) => self.open_comparison(saved, ctx),
             Act::Review(id, item) => self.open_review(id, item, ctx),
         }
     }
@@ -431,7 +424,7 @@ enum Act {
     Models,
     /// Show in the file manager, or open with `true`.
     Show(PathBuf, bool),
-    Compare(PathBuf, PathBuf),
+    Compare(SavedPreview),
     /// Open the session for review, at an item if given.
     Review(SessionId, Option<ItemId>),
 }
@@ -483,12 +476,13 @@ enum ToolbarButton {
     Text,
 }
 
+#[derive(Clone)]
 enum RowAct {
     Cancel,
     Review,
     /// Show in the file manager, or open with `true`.
     Show(PathBuf, bool),
-    Compare(PathBuf, PathBuf),
+    Compare,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -618,7 +612,7 @@ impl RunRow {
                     if board.items.len() > 1 {
                         buttons.push(RowButton {
                             label: tr.get("item-compare"),
-                            act: RowAct::Compare(input.to_path_buf(), o.destination.clone()),
+                            act: RowAct::Compare,
                             icon: false,
                             plain: true,
                         });
@@ -651,7 +645,17 @@ impl RunRow {
                 _ => {}
             }
         }
-        let name = input
+        let shown = board.saved_path(item).unwrap_or(input);
+        if shown.file_name() != input.file_name()
+            && let Some(original) = input.file_name()
+        {
+            full.push(format!(
+                "{} {}",
+                tr.get("result-original"),
+                original.to_string_lossy()
+            ));
+        }
+        let name = shown
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -689,7 +693,7 @@ fn run_row(
     ui: &mut egui::Ui,
     row: &RunRow,
     thumbnail: Option<&egui::TextureHandle>,
-) -> Option<RowAct> {
+) -> Option<(RowAct, egui::Id)> {
     let p = *Palette::of(ui);
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::hover());
@@ -820,7 +824,7 @@ fn run_row(
                     }
                 });
                 if response.inner.clicked() {
-                    chosen = Some(i);
+                    chosen = Some((button.act.clone(), response.inner.id));
                 }
             }
         },
@@ -838,12 +842,7 @@ fn run_row(
         tip.extend(row.full.iter().cloned());
         response.on_hover_text(tip.join("\n"));
     }
-    chosen.map(|i| match &row.buttons[i].act {
-        RowAct::Cancel => RowAct::Cancel,
-        RowAct::Review => RowAct::Review,
-        RowAct::Show(path, open) => RowAct::Show(path.clone(), *open),
-        RowAct::Compare(orig, copy) => RowAct::Compare(orig.clone(), copy.clone()),
-    })
+    chosen
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]

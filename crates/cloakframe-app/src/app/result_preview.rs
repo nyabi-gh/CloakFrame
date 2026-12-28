@@ -6,52 +6,166 @@ use eframe::egui;
 use crate::i18n::Translator;
 use crate::run::Board;
 use crate::style::{self, Palette, icon};
-use crate::thumbnails::Thumbnails;
+use crate::thumbnails::{Thumbnails, VideoTools};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum CompareMode {
+enum CompareMode {
     #[default]
     Split,
     SideBySide,
 }
 
-pub(super) struct CompareModal {
+pub(super) struct Comparison {
+    compare: bool,
+    mode: CompareMode,
+    split: f32,
+}
+
+impl Default for Comparison {
+    fn default() -> Self {
+        Self {
+            compare: false,
+            mode: CompareMode::Split,
+            split: 0.5,
+        }
+    }
+}
+
+impl Comparison {
+    fn controls(&mut self, ui: &mut egui::Ui, tr: &Translator, toggle: bool) {
+        if toggle {
+            ui.add(style::Check::new(
+                &mut self.compare,
+                tr.get("result-compare"),
+            ));
+        }
+        if self.compare {
+            let modes = [
+                (CompareMode::Split, tr.get("result-compare-split")),
+                (CompareMode::SideBySide, tr.get("result-compare-side")),
+            ];
+            ui.allocate_ui_with_layout(
+                egui::vec2(176., style::BUTTON_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.push_id("result-compare-mode", |ui| {
+                        style::segmented(ui, &mut self.mode, &modes);
+                    });
+                },
+            );
+        }
+    }
+
+    fn paint(
+        &mut self,
+        ui: &mut egui::Ui,
+        body: egui::Rect,
+        input: &Path,
+        saved: Option<&Path>,
+        thumbnails: &mut Thumbnails,
+        tr: &Translator,
+    ) {
+        let kind = MediaKind::of(input).unwrap_or(MediaKind::Image);
+        match saved {
+            Some(copy) if self.compare && self.mode == CompareMode::Split => {
+                paint_split(ui, body, input, copy, kind, thumbnails, &mut self.split, tr);
+            }
+            Some(copy) if self.compare => {
+                let (left, right) = body.split_left_right_at_x(body.center().x);
+                paint_single(
+                    ui,
+                    left.shrink2(egui::vec2(6., 0.)),
+                    input,
+                    kind,
+                    thumbnails,
+                    &tr.get("result-original"),
+                    tr,
+                );
+                paint_single(
+                    ui,
+                    right.shrink2(egui::vec2(6., 0.)),
+                    copy,
+                    kind,
+                    thumbnails,
+                    &tr.get("result-copy"),
+                    tr,
+                );
+            }
+            Some(copy) => {
+                paint_single(ui, body, copy, kind, thumbnails, &tr.get("result-copy"), tr)
+            }
+            None => paint_single(
+                ui,
+                body,
+                input,
+                kind,
+                thumbnails,
+                &tr.get("result-original"),
+                tr,
+            ),
+        }
+    }
+}
+
+pub(super) enum ModalAct {
+    None,
+    Close,
+    Show(bool),
+}
+
+pub(super) struct SavedPreview {
     pub(super) original: PathBuf,
     pub(super) copy: PathBuf,
-    pub(super) kind: MediaKind,
-    pub(super) mode: CompareMode,
-    pub(super) split: f32,
+    pub(super) status: &'static str,
+    pub(super) from: egui::Id,
+    pub(super) from_queue: bool,
+}
+
+pub(super) struct CompareModal {
+    pub(super) saved: SavedPreview,
+    comparison: Comparison,
     pub(super) pictures: Thumbnails,
+}
+
+fn file_label(ui: &mut egui::Ui, text: &str, size: f32) {
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        let color = Palette::of(ui).secondary;
+        ui.add(egui::Label::new(egui::RichText::new(text).size(size).color(color)).truncate())
+            .on_hover_text(text);
+    });
 }
 
 impl CompareModal {
     pub(super) fn open(
-        original: PathBuf,
-        copy: PathBuf,
-        video: Option<(PathBuf, PathBuf)>,
+        saved: SavedPreview,
+        video: Option<VideoTools>,
         ctx: &egui::Context,
     ) -> Result<Self, String> {
-        let kind = MediaKind::of(&original).unwrap_or(MediaKind::Image);
         let pictures = Thumbnails::for_inputs(ctx, video, true).map_err(|e| e.to_string())?;
         Ok(Self {
-            original,
-            copy,
-            kind,
-            mode: CompareMode::Split,
-            split: 0.5,
+            comparison: Comparison {
+                compare: !saved.from_queue,
+                ..Default::default()
+            },
+            saved,
             pictures,
         })
     }
 
-    pub(super) fn show(&mut self, ctx: &egui::Context, tr: &Translator) -> bool {
+    pub(super) fn show(&mut self, ctx: &egui::Context, tr: &Translator) -> ModalAct {
         self.pictures.take(ctx);
-        let mut close = false;
+        let mut act = ModalAct::None;
         let name = self
+            .saved
             .copy
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let title = tr.get("result-compare");
+        let title = tr.get(if self.saved.from_queue {
+            "result-copy"
+        } else {
+            "result-compare"
+        });
         let modal = egui::Modal::new(egui::Id::unique("result-compare-modal"))
             .frame(style::dialog_frame(ctx))
             .backdrop_color(style::dialog_backdrop(ctx))
@@ -70,80 +184,51 @@ impl CompareModal {
                     .inner_margin(egui::Margin::symmetric(16, 8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            style::group_title(ui, &title);
-                            ui.label(egui::RichText::new(&name).size(13.).color(p.secondary));
+                            let status = self.saved.status;
+                            style::status_dot(
+                                ui,
+                                if status == "state-published" {
+                                    p.saved
+                                } else {
+                                    p.needs_review
+                                },
+                            );
+                            style::group_title(ui, &tr.get(status));
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    close = style::toolbar_icon(
+                                    if style::toolbar_icon(
                                         ui,
                                         &tr.get("shortcuts-close"),
                                         true,
                                         icon::close,
                                     )
-                                    .clicked();
-                                    ui.add_space(8.);
-                                    let modes = [
-                                        (CompareMode::Split, tr.get("result-compare-split")),
-                                        (CompareMode::SideBySide, tr.get("result-compare-side")),
-                                    ];
-                                    ui.allocate_ui_with_layout(
-                                        egui::vec2(190., style::BUTTON_HEIGHT),
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            ui.push_id("compare-modal-mode", |ui| {
-                                                style::segmented(ui, &mut self.mode, &modes);
-                                            });
-                                        },
-                                    );
+                                    .clicked()
+                                    {
+                                        act = ModalAct::Close;
+                                    }
+                                    self.comparison.controls(ui, tr, self.saved.from_queue);
+                                    file_label(ui, &name, 13.);
                                 },
                             );
                         });
                     });
                 let (area, _) =
-                    ui.allocate_exact_size(egui::vec2(size.x, size.y - 90.), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(size.x, size.y - 100.), egui::Sense::hover());
                 ui.painter().rect_filled(area, 0, p.canvas);
-                let inner = area.shrink(14.);
-                match self.mode {
-                    CompareMode::Split => {
-                        paint_split(
-                            ui,
-                            inner,
-                            &self.original,
-                            &self.copy,
-                            self.kind,
-                            &mut self.pictures,
-                            &mut self.split,
-                            tr,
-                        );
-                    }
-                    CompareMode::SideBySide => {
-                        let (left, right) = inner.split_left_right_at_x(inner.center().x);
-                        paint_single(
-                            ui,
-                            left.shrink2(egui::vec2(8., 0.)),
-                            &self.original,
-                            self.kind,
-                            &mut self.pictures,
-                            &tr.get("result-original"),
-                            tr,
-                        );
-                        paint_single(
-                            ui,
-                            right.shrink2(egui::vec2(8., 0.)),
-                            &self.copy,
-                            self.kind,
-                            &mut self.pictures,
-                            &tr.get("result-copy"),
-                            tr,
-                        );
-                    }
-                }
+                self.comparison.paint(
+                    ui,
+                    area.shrink(14.),
+                    &self.saved.original,
+                    Some(&self.saved.copy),
+                    &mut self.pictures,
+                    tr,
+                );
                 egui::Frame::NONE
                     .inner_margin(egui::Margin::symmetric(16, 10))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if self.kind == MediaKind::Video {
+                            if MediaKind::of(&self.saved.copy) == Some(MediaKind::Video) {
                                 ui.label(
                                     egui::RichText::new(tr.get("result-first-frame"))
                                         .size(13.)
@@ -151,31 +236,36 @@ impl CompareModal {
                                 );
                                 ui.separator();
                             }
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(self.copy.display().to_string())
-                                        .size(12.)
-                                        .color(p.secondary),
-                                )
-                                .truncate(),
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if style::outlined(ui, tr.get("item-open")).clicked() {
+                                        act = ModalAct::Show(true);
+                                    }
+                                    if style::outlined(ui, tr.get("item-reveal")).clicked() {
+                                        act = ModalAct::Show(false);
+                                    }
+                                    file_label(ui, &self.saved.copy.display().to_string(), 12.);
+                                },
                             );
                         });
                     });
             });
-        close || modal.should_close()
+        if modal.should_close() {
+            ModalAct::Close
+        } else {
+            act
+        }
     }
 }
 
 /// A single file leaves room to inspect the actual output. Never substitute the
 /// original if the saved copy cannot be decoded.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn show(
     ui: &mut egui::Ui,
     board: &Board,
     thumbnails: &mut Thumbnails,
-    compare: &mut bool,
-    split: &mut f32,
-    mode: &mut CompareMode,
+    comparison: &mut Comparison,
     tr: &Translator,
     height: f32,
 ) {
@@ -212,64 +302,19 @@ pub(super) fn show(
             );
             if saved.is_some() {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add(style::Check::new(compare, tr.get("result-compare")));
-                    if *compare {
-                        ui.add_space(10.);
-                        let modes = [
-                            (CompareMode::Split, tr.get("result-compare-split")),
-                            (CompareMode::SideBySide, tr.get("result-compare-side")),
-                        ];
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(176., style::BUTTON_HEIGHT),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.push_id("result-compare-mode", |ui| {
-                                    style::segmented(ui, mode, &modes);
-                                });
-                            },
-                        );
-                    }
+                    comparison.controls(ui, tr, true);
                 });
             }
         },
     );
-    let body = body.shrink2(egui::vec2(0., 5.));
-    match saved {
-        Some(copy) if *compare && *mode == CompareMode::Split => {
-            paint_split(ui, body, input, copy, kind, thumbnails, split, tr);
-        }
-        Some(copy) if *compare => {
-            let (left, right) = body.split_left_right_at_x(body.center().x);
-            paint_single(
-                ui,
-                left.shrink2(egui::vec2(6., 0.)),
-                input,
-                kind,
-                thumbnails,
-                &tr.get("result-original"),
-                tr,
-            );
-            paint_single(
-                ui,
-                right.shrink2(egui::vec2(6., 0.)),
-                copy,
-                kind,
-                thumbnails,
-                &tr.get("result-copy"),
-                tr,
-            );
-        }
-        Some(copy) => paint_single(ui, body, copy, kind, thumbnails, &tr.get("result-copy"), tr),
-        None => paint_single(
-            ui,
-            body,
-            input,
-            kind,
-            thumbnails,
-            &tr.get("result-original"),
-            tr,
-        ),
-    }
+    comparison.paint(
+        ui,
+        body.shrink2(egui::vec2(0., 5.)),
+        input,
+        saved,
+        thumbnails,
+        tr,
+    );
 }
 
 fn paint_single(
@@ -337,6 +382,16 @@ fn paint_split(
             {
                 *split = ((pos.x - fitted.left()) / fitted.width().max(1.0)).clamp(0.02, 0.98);
             }
+            if let Some(percent) = crate::a11y::horizontal_slider(
+                ui,
+                &response,
+                &tr.get("result-compare-divider"),
+                (*split * 100.).round() as u64,
+                2..=98,
+            ) {
+                *split = percent as f32 / 100.;
+            }
+            style::focus_ring(ui, &response);
             let x = fitted.left() + fitted.width() * *split;
             let (left_rect, right_rect) = fitted.split_left_right_at_x(x);
             let left_uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(*split, 1.0));
@@ -379,14 +434,19 @@ fn paint_split(
                 ],
                 arrow_stroke,
             ));
-            let badge = |pos: egui::Pos2, align: egui::Align2, text: String| {
+            let badge = |side: egui::Rect, align: egui::Align2, text: String| {
                 let galley = painter.layout_no_wrap(
                     text,
                     egui::FontId::proportional(11.0),
                     egui::Color32::WHITE,
                 );
                 let size = galley.size() + egui::vec2(10.0, 4.0);
-                let rect = align.anchor_size(pos, size);
+                // A caption must not cross the divider and label the other image.
+                let inset = side.shrink(8.);
+                if inset.width() < size.x || inset.height() < size.y {
+                    return;
+                }
+                let rect = align.align_size_within_rect(size, inset);
                 painter.rect_filled(rect, 4.0, egui::Color32::from_black_alpha(180));
                 painter.galley(
                     rect.min + egui::vec2(5.0, 2.0),
@@ -394,16 +454,8 @@ fn paint_split(
                     egui::Color32::WHITE,
                 );
             };
-            badge(
-                fitted.left_top() + egui::vec2(8.0, 8.0),
-                egui::Align2::LEFT_TOP,
-                tr.get("result-original"),
-            );
-            badge(
-                fitted.right_top() + egui::vec2(-8.0, 8.0),
-                egui::Align2::RIGHT_TOP,
-                tr.get("result-copy"),
-            );
+            badge(left_rect, egui::Align2::LEFT_TOP, tr.get("result-original"));
+            badge(right_rect, egui::Align2::RIGHT_TOP, tr.get("result-copy"));
             ui.put(
                 caption,
                 egui::Label::new(

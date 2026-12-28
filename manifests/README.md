@@ -21,3 +21,19 @@ Rust 구현과 패키지 도구가 참조하는 버전과 출처를 관리한다
 
 - macOS는 수동 업데이트만 지원한다. `native.toml`에 기록된 Sparkle은 앱과 구성 목록에 들어가지 않는다.
 - 엔진과 퍼징 도구는 `zip 9.10.0`을 쓴다. Windows·Linux 앱에는 Velopack 1.2.161이 사용하는 `zip 8.6.0`도 포함된다. [의존성 점검 기록](../docs/M7_WINDOWS.md)을 참고한다.
+- Linux의 파일 관리자와 AccessKit이 공유하는 `zbus`는 5.19.1이다. [M8 검증 기록](../docs/M8_REVIEW.ko.md)에 고정 버전과 보안 권고 검사 결과가 있다.
+
+저장소 루트에서 Python 3.11 이상으로 실행한다. 생성 도구는 Cargo의 로컬 캐시를 읽으므로 대상별 의존성을 먼저 준비한다.
+
+```sh
+mkdir -p target/sbom
+for triple in x86_64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-apple-darwin; do
+  cargo fetch --locked --target "$triple"
+done
+for platform in windows-x64 linux-x86_64 macos-arm64; do
+  python3 -I tools/package/sbom.py "$platform" target/sbom
+done
+```
+
+각 파일의 `metadata.component`에서 앱 버전과 대상을 확인하고, `components`에서 패키지 버전과 해시를 대조한다.
+Linux 목록의 `zbus`와 `zbus_macros`는 같은 버전이어야 한다. Windows와 macOS 빌드에는 두 패키지가 들어가지 않는다.

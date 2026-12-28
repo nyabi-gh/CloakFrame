@@ -49,8 +49,10 @@ already downloaded. See [changes from 1.12.1](docs/CHANGES_FROM_1.12.md).
 1. **Add files.** Start in **New Task**. Use **Choose Files…** or **Choose Folder…** in the
    center of the workspace, or drop files or folders anywhere in the window.
    Use **Add…** to extend a batch. Click an item in the grid or list to preview the original.
-   Use `←` and `→` to browse and `Esc` to return. Videos show their first frame.
-   Select an audio or photo metadata notice to change what the copies will keep.
+   Use `←` and `→` to browse, `+` and `-` to zoom and `0` to fit. Videos show their first
+   frame. Press `Esc` to return. If you remove the wrong file, choose **Undo** in the list.
+   Audio and photo metadata notices describe what the copies will keep. Select a notice
+   to change the setting, then choose **Done** to return to the batch.
 2. **Choose what to hide.** Select faces, license plates, or both. Choose solid fill (the
    default), mosaic, soft-edged blur, or your own image. Expand **Show example** to compare
    the mask on a sample photo. When you add files, the workspace lists any missing models
@@ -63,11 +65,18 @@ already downloaded. See [changes from 1.12.1](docs/CHANGES_FROM_1.12.md).
    for a batch. Match numbered areas to the list, exclude false detections, and draw missed
    areas or video tracks. Zoom in, step through video frames, and toggle **Preview** or hold
    `Space` for photos and `M` for videos. **Mask during playback** controls what you see while
-   the video is playing. Use **Approve and Save** or `Cmd/Ctrl+Enter` to save.
-5. **Check the saved files.** In a mixed batch, use **Check before sharing** to find copies
-   saved with warnings or exported without anonymization. For a single saved file, turn on
-   **Compare with original** to see both versions side by side. Video comparison shows only
-   the first frame. Open the saved video and play it to the end, including the audio.
+   the video is playing. Changing **Mask style** during review affects the remaining files in
+   that review. Use **Approve and Save** or `Cmd/Ctrl+Enter` to save. If a name is taken, check
+   the suggested name before saving. Exports with warnings or without masking require
+   confirmation again after a rename. **Approve Ready** appears for two or more eligible
+   items. It skips unresolved warnings, known name conflicts and individual retries.
+5. **Check the saved files.** Select a saved item in the queue to see the copy on disk.
+   Turn on **Compare with original** or choose **Compare** in a batch result. Drag the divider
+   or focus it and use `←` and `→`. The left side shows the original. Choose **Side by side**
+   to see both images in full. Press `Esc` to close the comparison window.
+   **Check before sharing** groups exports with warnings or without anonymization in mixed
+   results. Video comparison shows only the first frame. Play the entire saved video and
+   check the audio.
 
 The headless CLI (`cloakframe-cli`) supports batch runs and scripted review.
 See [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -123,9 +132,15 @@ back to software encoding otherwise. The app is available in English, Korean, an
 the selected detectors, try increasing **Sensitivity** in Settings → Detection and start a new
 task with **Review before saving** enabled. Draw any missed areas or video tracks by hand.
 
-**Can I finish a review later?** Open **Reviews** and select a saved session. A session keeps
-the analysis and completed decisions. Leaving the editor can discard unapproved edits.
-If the session could not be saved or the source file changed, start a new task.
+**Can I finish a review later?** Open **Reviews** and select a saved session. Only unfinished
+items return. Look in the output folder for saved copies, including any renamed files.
+Leaving the review can discard unapproved edits. If the session could not be saved or the
+source file changed, start a new task.
+
+**Why is a file missing from Ready?** The queue shows filters when it contains more than
+one group. Check the item's status, resolve warnings, check any suggested filename or
+retry an interrupted save individually. A save in progress reserves its chosen name
+and appears under **Saved** only after the write succeeds.
 
 **A video will not start.** HDR and 10-bit videos are not supported. Videos with rare legacy audio
 codecs (such as QDesign or QCELP) can still be processed by turning on **Remove audio from videos**

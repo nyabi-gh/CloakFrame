@@ -149,8 +149,23 @@ Check the original viewer from both grid and list views, keyboard navigation, fi
 labeling for videos, and the review checkbox below an expanded example in a short window.
 The Linux menu occupies space inside the window. Check that **Check for Updates on
 Startup** saves the choice on Windows and Linux and is absent on macOS.
-Verify the saved file after approval. Test native dialogs, window
-scaling and keyboard focus in the packaged app as a separate step.
+At minimum width, open the review drawer and check the counts, destination and actions.
+Inspect `saved-copy-860.png` and `saved-split-860.png`, as well as the corresponding
+`video-saved-*` captures. Move the divider and video timeline with the arrow keys. Close
+each preview with Escape and check focus. Test native dialogs, a renamed output and
+the actual saved video in the [packaged app](docs/RELEASING.md#verify-review-and-export).
+
+For a focused check of saving after a restart, use the same runtime, models and
+video tools as the interaction suite. The [verification record](docs/M8_REVIEW.ko.md)
+lists the checks that also need a real desktop.
+
+```bash
+cargo test --locked --all-features -p cloakframe-engine --lib review::tests
+cargo test --locked --all-features -p cloakframe-app --test main_screen -- \
+  input_views_share_files review_counts_and_output review_renaming_ review_reopening_a_name \
+  review_ready_filter review_reserves_a_destination review_saved_tile mixed_review_survives \
+  saved_filter_ the_video_editor_edits start_runs_the_engine
+```
 
 The guides show the empty workspace and use the public NASA astronaut sample from
 [the test assets](tools/fetch_test_assets.py). The video fixture pans and zooms over that photo.

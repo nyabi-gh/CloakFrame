@@ -211,6 +211,7 @@ pub fn apply(
         decisions,
         |item| fingerprint(&item.input),
         NameRule::probe,
+        |_| false,
     )
 }
 
@@ -219,11 +220,23 @@ pub fn apply_with_processor(
     decisions: &ReviewDecisions,
     processor: &impl crate::run::ItemProcessor,
 ) -> Applied {
+    apply_while_rendering(session, decisions, processor, |_| false)
+}
+
+/// A desktop review can submit more decisions while accepted jobs are still writing
+/// temporary files. Those jobs already own their destinations, including any renames.
+pub fn apply_while_rendering(
+    session: &mut Session,
+    decisions: &ReviewDecisions,
+    processor: &impl crate::run::ItemProcessor,
+    rendering: impl Fn(ItemId) -> bool,
+) -> Applied {
     apply_with_probe(
         session,
         decisions,
         |item| processor.review_fingerprint(&item.input, item.revision.key().settings),
         NameRule::probe,
+        rendering,
     )
 }
 
@@ -256,11 +269,24 @@ fn apply_with_probe(
     decisions: &ReviewDecisions,
     fingerprint: impl Fn(&SessionItem) -> Fingerprint,
     probe: impl Fn(&Path) -> NameRule,
+    rendering: impl Fn(ItemId) -> bool,
 ) -> Applied {
     let mut applied = Applied::default();
     let mut seen = HashSet::new();
     let mut rules = HashMap::new();
     let mut claimed: HashMap<Vec<OsString>, HashSet<String>> = HashMap::new();
+    for item in session.items.iter().filter(|i| rendering(i.item)) {
+        seen.insert(item.item);
+        let path = &item.destination;
+        let folder = path.parent().unwrap_or(Path::new(""));
+        let (key, rule) = folder_key(&session.output, folder, &mut rules, &probe);
+        if let Some(name) = path.file_name() {
+            claimed
+                .entry(key)
+                .or_default()
+                .insert(rule.key(&name.to_string_lossy()));
+        }
+    }
     for decision in &decisions.items {
         if !seen.insert(decision.item) {
             applied
@@ -797,6 +823,7 @@ mod tests {
                         ignores_case: aliases && case_variant,
                         ignores_normalization: aliases && !case_variant,
                     },
+                    |_| false,
                 );
                 if aliases {
                     assert_eq!(applied.jobs.len(), 1);
@@ -815,6 +842,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn pending_jobs_keep_their_renames_across_separate_decisions() {
+        let dir = TestDir::new();
+        let mut s = session(&dir, &["Trip/a.jpg", "trip/b.jpg", "Elsewhere/c.jpg"]);
+        let renamed = |id, name: &str| ItemDecision {
+            rename_to: Some(name.into()),
+            ..decide(id, Action::ExportWithWarnings)
+        };
+        let submit = |s: &mut Session, items, busy| {
+            apply_with_probe(
+                s,
+                &ReviewDecisions { items },
+                |item| same_settings(&item.input),
+                |_| NameRule {
+                    ignores_case: true,
+                    ignores_normalization: true,
+                },
+                |id| busy && id == ItemId(0),
+            )
+        };
+        let first = submit(&mut s, vec![renamed(0, "Café.jpg")], false);
+        assert_eq!(first.jobs.len(), 1);
+        let second = submit(
+            &mut s,
+            vec![
+                renamed(0, "other.jpg"),
+                renamed(1, "cafe\u{301}.jpg"),
+                renamed(2, "Café.jpg"),
+            ],
+            true,
+        );
+        assert_eq!(
+            second.rejected,
+            [
+                (ItemId(0), Rejection::DecidedTwice),
+                (
+                    ItemId(1),
+                    Rejection::NameTaken {
+                        suggestion: "trip/cafe\u{301} (2).jpg".into()
+                    }
+                ),
+            ]
+        );
+        assert_eq!(second.jobs.len(), 1);
+        assert_eq!(
+            second.jobs[0].destination,
+            s.output.join("Elsewhere/Café.jpg")
+        );
+        assert_eq!(s.items[0].destination, Path::new("Trip/Café.jpg"));
     }
 
     #[test]

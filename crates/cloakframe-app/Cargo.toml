@@ -32,9 +32,8 @@ muda = { version = "=0.21.2", default-features = false }
 arboard = { version = "=3.7.0", default-features = false }
 
 [target.'cfg(not(any(target_os = "macos", target_os = "windows")))'.dependencies]
-# Already in the tree for AccessKit and the file dialogs; the blocking API asks a file manager
-# to select a file.
-zbus = { version = "=5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+# Keep the file manager and AccessKit on the same patched 5.x release.
+zbus = { version = "=5.19.1", default-features = false, features = ["async-io", "blocking-api"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 # Windows and Linux use Velopack for installation and updates. macOS uses a manual DMG.

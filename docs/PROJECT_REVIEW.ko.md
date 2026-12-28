@@ -1,10 +1,10 @@
 # CloakFrame 2 프로젝트 종합 분석 및 검토 보고서
 
-> 2026-12-18 갱신. `62f6116` 이후 작업 화면과 검토 흐름은 [최신 UI 분석](UI_UX_REDESIGN.ko.md)과
+> 2026-12-28 갱신. `62f6116` 이후 작업 화면과 검토 흐름은 [최신 UI 분석](UI_UX_REDESIGN.ko.md)과
 > [사용 안내](USAGE.ko.md)에 정리했습니다. 4~8장의 코드 링크는 최초 점검 당시의 줄을 가리킵니다.
 > 현재 코드는 [작업 화면](../crates/cloakframe-app/src/app)과 [검토 편집기](../crates/cloakframe-app/src/editor)로 나뉩니다.
 > 공개 버전은 [1.12.1과 2.0.0-preview.4](USAGE.ko.md#설치와-첫-실행)입니다. 2.0.0은 개발 중입니다.
-> [패키지 검증 기록](M7_RELEASE.md)과 [남은 과제](ROADMAP.md)를 함께 확인하세요.
+> [패키지 검증 기록](M7_RELEASE.md), [12월 28일 검토·저장 재검증](M8_REVIEW.ko.md)과 [남은 과제](ROADMAP.md)를 함께 확인하세요.
 
 - **작성일**: 2026-12-11
 - **최초 분석 기준**: `main` 브랜치 `b9c8ca8` (워크스페이스 버전 `2.0.0-preview.4`)
@@ -59,8 +59,10 @@
 5. **법률 검토**: Linux CUDA GPU 팩의 NVIDIA 약관 동의 흐름 및 AppImage 런타임 정적 링크 `libfuse`(LGPL) 고지 적정성 확인.
 
 ### M8 (검증·기능 완성·안정화)
-1. **1.12.1 대비 종합 비교**: 감지 품질·속도, 장시간 실행, Windows DirectML(NVIDIA/Intel/AMD) 실기기 검증, 네트워크 감시(`netwatch`).
-2. **실제 OS 접근성·다국어 검수**: Windows Narrator/VoiceOver, CJK IME, HiDPI, 원격 데스크톱, `ja.ftl` 일본어 원어민 검수.
+1. [검토·저장 검증](M8_REVIEW.ko.md)에서 macOS의 사진·영상 검토 복원과 저장, 오프라인 실행을 확인했다.
+   Linux 가상 화면에서는 Vulkan과 OpenGL 전환, 파일 관리자 호출, AT-SPI를 통한 설정 조작을 확인했다.
+2. 기존 영상 기록의 추적 결과가 기준과 일치했다. 사진 감지 품질·속도 비교와 장시간 실행, Windows DirectML(NVIDIA/Intel/AMD) 실기기 검증이 남았다.
+3. Windows Narrator와 macOS VoiceOver의 낭독, 실제 Wayland 환경, CJK IME, HiDPI, 원격 데스크톱과 `ja.ftl` 일본어 원어민 검수를 진행해야 한다.
 
 낮은 심각도의 조치 가능 항목 9건은 `707010d`·`16e23fb`에서 완료했고, `app.rs`·`editor.rs` 모듈 분할(`79741ba`)과 2.0 릴리스 문서(`README.md`, `CHANGELOG.md`, `PREVIEW_NOTES.md`) 개정도 완료했다.
 macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](ROADMAP.md#waiting-on-upstream)으로 옮겼다.
@@ -271,14 +273,17 @@ macOS Dock Quit은 `winit` 제약으로 [`ROADMAP.md`의 Waiting on upstream](RO
 3. 배포본의 SBOM과 `manifests/native.toml` 검증, 모델 미러 구축.
 
 ### 3단계: M8 품질·기능·문서 검증
-1. **다음 1순위 — 1.12.1 대비 감지 품질·속도 비교** 및 장시간 실행·Windows DirectML(NVIDIA/Intel/AMD) 실기기 검증.
-2. **실제 OS 접근성·다국어 검수**: Windows Narrator/VoiceOver, CJK IME, HiDPI, 원격 데스크톱, `ja.ftl` 원어민 검수.
+1. [검토와 저장 검증](M8_REVIEW.ko.md)에서 판정을 보류한 Linux 전체 검사와 Windows 빌드, 사진 610장 비교를 마치고 의존성 권고 결과를 재확인한다.
+2. 1.12.1과 속도를 비교하고 장시간 실행과 Windows DirectML(NVIDIA·Intel·AMD)을 실제 장치에서 점검한다.
+3. 화면 읽기 프로그램의 낭독과 CJK IME, HiDPI, 원격 데스크톱을 확인하고 `ja.ftl` 원어민 검수를 받는다.
 
 ### 현재 화면과 패키지의 확인 위치
 
 - [작업 화면](UI_UX_REDESIGN.ko.md)에서 첫 파일 선택, 원본 미리보기, 짧은 창의 검토 설정과 결과 비교를 다룬다.
 - [전체 테스트와 화면 캡처](../CONTRIBUTING.md#desktop-ui-and-screenshots)는 개발 빌드에서 재현할 수 있다. [패키지 기록](M7_RELEASE.md)에는 실제로 검사한 빌드와 아직 실행하지 않은 배포 단계를 구분한다.
 
-### 다음 세션 시작 가이드
-- **먼저 확인할 것**: `gh run list --limit 5`로 최신 `CI` 및 `Benchmark` 워크플로 통과 여부 확인.
-- **권장 시작 작업**: M7 외부 배포 과제(macOS 자동 업데이트, 배포 파일 검증, 모델 미러) 또는 실기기 검증(1.12.1 비교, Windows 10 1903 VM, Linux 데스크톱).
+### 다음 검증을 시작할 때
+
+`gh run list --commit "$(git rev-parse HEAD)"`로 같은 커밋의 CI 실행과 결과를 확인한다.
+이전 빌드의 결과는 [12월 28일 기록](M8_REVIEW.ko.md)에 남겨 두고, 새 검사에서는 사용한 OS와 빌드, 완료한 범위를 구분한다.
+우선 확인할 항목은 [로드맵](ROADMAP.md#verification-and-stable-m8)의 Linux 의존성 권고와 플랫폼별 검증이다.

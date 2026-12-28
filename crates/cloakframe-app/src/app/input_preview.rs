@@ -51,7 +51,7 @@ impl AppState {
         match preview.show(ctx, &found.files, &self.tr) {
             PreviewAct::None => {}
             PreviewAct::Close => {
-                ctx.memory_mut(|memory| memory.request_focus(preview.from));
+                self.preview_return_focus = Some(preview.from);
                 self.input_preview = None;
                 ctx.request_repaint();
             }
