@@ -21,7 +21,7 @@ Rust 구현과 패키지 도구가 참조하는 버전과 출처를 관리한다
 
 - macOS는 수동 업데이트만 지원한다. `native.toml`에 기록된 Sparkle은 앱과 구성 목록에 들어가지 않는다.
 - 엔진과 퍼징 도구는 `zip 9.10.0`을 쓴다. Windows·Linux 앱에는 Velopack 1.2.161이 사용하는 `zip 8.6.0`도 포함된다. [의존성 점검 기록](../docs/M7_WINDOWS.md)을 참고한다.
-- Linux의 파일 관리자와 AccessKit이 공유하는 `zbus`는 5.19.1이다. [M8 검증 기록](../docs/M8_REVIEW.ko.md)에 고정 버전과 보안 권고 검사 결과가 있다.
+- Linux의 파일 관리자와 AccessKit이 공유하는 `zbus`는 5.19.3이다. [M8 검증 기록](../docs/M8_REVIEW.ko.md)에 5.19.1까지의 보안 권고 검사 결과가 있다.
 
 저장소 루트에서 Python 3.11 이상으로 실행한다. 생성 도구는 Cargo의 로컬 캐시를 읽으므로 대상별 의존성을 먼저 준비한다.
 
