@@ -235,9 +235,9 @@ and says why; a change to detection records the detections again with
 `tools/benchmark/record_video.sh` (the clips come from `tools/benchmark/video_fetch.py`).
 See [docs/M5_BENCHMARK.md](docs/M5_BENCHMARK.md).
 
-Changes to the first pass or the detectors also run `.github/workflows/video-throughput.yml`,
-which prints a release first pass's frames per second on every OS. Whole video runs are
-timed against CloakFrame 1.12.1 on a Mac with `tools/benchmark/video_speed.sh`
+After a change to the first pass or the detectors, print a release first pass's frames per
+second with `cargo test --release -p cloakframe-engine --test video_detect first_pass_throughput -- --ignored --nocapture`.
+Whole video runs are timed against CloakFrame 1.12.1 on a Mac with `tools/benchmark/video_speed.sh`
 ([docs/M5_VERIFY.md](docs/M5_VERIFY.md)).
 
 The parser of ffprobe's report has libFuzzer targets in `fuzz/`, a separate
@@ -252,8 +252,7 @@ cargo install cargo-fuzz --version 0.13.2 --locked
 cargo +nightly-2026-10-01 fuzz run --fuzz-dir fuzz probe_fields -s none -- -max_total_time=120
 ```
 
-The video decode pipe's throughput is a test of its own that CI prints on each
-OS; run it locally with
+The video decode pipe's throughput is a test of its own; run it with
 `cargo test -p cloakframe-engine --test media_decode decode_throughput -- --ignored --nocapture`
 (see [docs/M4_DECODE.md](docs/M4_DECODE.md)).
 

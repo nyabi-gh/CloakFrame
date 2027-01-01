@@ -63,8 +63,9 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "15.0"
         run: cargo build --release --locked -p cloakframe-app --features require-simd
 
-      - name: Install cargo-about
-        run: cargo install cargo-about --version "$CARGO_ABOUT" --features cli --locked
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-about@${{ env.CARGO_ABOUT }}
 
       - name: Fetch ONNX Runtime and FFmpeg
         run: |
@@ -98,8 +99,9 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install
 
-      - name: Install cargo-about
-        run: cargo install cargo-about --version "$env:CARGO_ABOUT" --features cli --locked
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-about@${{ env.CARGO_ABOUT }}
 
       - name: Package
         env:
@@ -170,8 +172,9 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install
 
-      - name: Install cargo-about
-        run: cargo install cargo-about --version "$CARGO_ABOUT" --features cli --locked
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
+        with:
+          tool: cargo-about@${{ env.CARGO_ABOUT }}
 
       - name: Package
         env:

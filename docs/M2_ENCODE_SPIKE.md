@@ -1,6 +1,6 @@
 # M2 0단계 spike: JPEG·WebP 코덱과 CI의 ORT 런타임
 
-실행일: 2026-10-18. 장치: Apple M4, macOS 27.0.1. 코드: [`spikes/encode`](../spikes/encode)(`run.sh`), [`tools/fetch_native.py`](../tools/fetch_native.py), [`.github/workflows/ort.yml`](../.github/workflows/ort.yml). [계획](RUST_PORT_PLAN.md) M2의 D6(JPEG q92·원본 서브샘플링, 손실 WebP q90) 구현에 앞서 코덱을 정하는 spike다.
+실행일: 2026-10-18. 장치: Apple M4, macOS 27.0.1. 코드: [`spikes/encode`](../spikes/encode)(`run.sh`), [`tools/fetch_native.py`](../tools/fetch_native.py), `.github/workflows/ort.yml`. [계획](RUST_PORT_PLAN.md) M2의 D6(JPEG q92·원본 서브샘플링, 손실 WebP q90) 구현에 앞서 코덱을 정하는 spike다.
 
 ## 결론
 
@@ -43,7 +43,7 @@
 ## CI의 ORT 런타임
 
 - `tools/fetch_native.py <id> <platform> <dest>`는 `manifests/native.toml`의 URL만 받고, SHA-256이 다르면 멈추며, `library` 항목(`ort::init_from`에 줄 파일)의 경로를 출력한다. 두 번째 호출은 캐시를 쓴다. 이번에 ORT 항목마다 `library`를 추가했다.
-- [`ort.yml`](../.github/workflows/ort.yml): Linux(공식 1.30.0)·macOS(공식 1.30.0)·Windows(Windows ML 2.4.89의 ORT 1.27.1)에서 ORT spike를 `ORT_DISABLE_TELEMETRY=1`로 돌려 감지 fixture 54건과 비교한다. 입력은 1.12.1과 같게 OpenCV 5.0.0(pip)으로 디코드한다.
+- `ort.yml`: Linux(공식 1.30.0)·macOS(공식 1.30.0)·Windows(Windows ML 2.4.89의 ORT 1.27.1)에서 ORT spike를 `ORT_DISABLE_TELEMETRY=1`로 돌려 감지 fixture 54건과 비교한다. 입력은 1.12.1과 같게 OpenCV 5.0.0(pip)으로 디코드한다.
 - 2026-10-18 실행([run 39102924148](https://github.com/nyabi-gh/CloakFrame/actions/runs/39102924148)): 세 OS 모두 세 모델 × 18건이 개수 같고 빠진 감지 없음. 텔레메트리 꺼짐으로 로드됐다.
 
 | OS(runner) | ORT | 최소 IoU(YOLO5Face / YuNet / 번호판) | 최대 score 차 | 최대 roll 차(rad) |
