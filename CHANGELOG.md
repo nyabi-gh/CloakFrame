@@ -94,9 +94,9 @@ for the complete technical list of behavioral changes from 1.12.1.
   publishing.
 - Windows and Linux verify signed updates (Ed25519) before installation. The Linux cache is
   under `$XDG_CACHE_HOME/cloakframe/updates`. The Windows Setup installer has no Authenticode signature.
-- Linux uses [zbus 5.19.1](https://github.com/z-galaxy/zbus/releases/tag/zbus-5.19.1)
-  for accessibility and file manager integration. This release fixes a D-Bus connection loss
-  reported in RUSTSEC-2026-0724.
+- Linux uses zbus 5.19.3 for accessibility and file manager integration. It fixes the D-Bus
+  faults reported in RUSTSEC-2026-0724, RUSTSEC-2026-0740, RUSTSEC-2026-0741 and
+  RUSTSEC-2026-0752.
 - The macOS packaging tools prepare a **CloakFrame 2** DMG for Developer ID signing and
   notarization. The current [Mac preview](docs/PREVIEW_NOTES.md#installing-the-preview)
   uses a ZIP. Mac updates are manual.

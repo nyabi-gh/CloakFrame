@@ -100,7 +100,7 @@ targets = ["windows"]
 evidence = "docs/M0_EGUI.md"
 
 [crates.zbus]
-version = "=5.19.1"
+version = "=5.19.3"
 default-features = false
 features = ["async-io", "blocking-api"]
 targets = ["linux"]
