@@ -279,11 +279,11 @@ fn input_views_share_files_and_surface_output_privacy_before_start() {
     harness
         .get_by_role_and_label(Role::Button, "Remove voice.mp4")
         .click();
-    harness.run_traced();
+    settle_thumbnails(&mut harness);
     harness
         .get_by_role_and_label(Role::Button, "Grid view")
         .click();
-    harness.run_traced();
+    settle_thumbnails(&mut harness);
     assert!(
         harness
             .query_by_label("Video audio will be removed")
